@@ -270,30 +270,7 @@ public class PosService implements PosUseCase {
                 .orElseThrow(() -> new EntityNotFoundException("Filial não encontrada: ", request.companyId()));
 
         // 3. Validação de estoque e montagem dos itens
-        Map<UUID, BigDecimal> eventPriceBySku = new HashMap<>();
-        if (transferRepository != null) {
-            transferRepository.findAllByCompanyId(tenantId, request.companyId()).stream()
-                    .filter(t -> t.getDestinationCompanyId().equals(request.companyId())
-                            && t.getStatus() != TransferStatus.CANCELADO
-                            && t.getTransferType() == TransferType.REMESSA_EVENTO)
-                    .sorted(Comparator.comparing(StockTransfer::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
-                    .forEach(t -> {
-                        for (StockTransferItem item : t.getItems()) {
-                            if (item.getUnitPrice() != null) {
-                                eventPriceBySku.put(item.getSkuId(), item.getUnitPrice());
-                            }
-                        }
-                    });
-        }
-        if (fairEventRepository != null && fairEventProductRepository != null) {
-            fairEventRepository.findByTenantIdAndCompanyId(tenantId, request.companyId())
-                    .ifPresent(ev -> fairEventProductRepository.findAllByEventId(ev.getId())
-                            .forEach(fp -> {
-                                if (fp.getEventPrice() != null) {
-                                    eventPriceBySku.put(fp.getSkuId(), fp.getEventPrice());
-                                }
-                            }));
-        }
+        Map<UUID, BigDecimal> eventPriceBySku = resolveEventPrices(tenantId, request.companyId());
 
         List<PosSaleItem> items = new ArrayList<>();
         UUID saleId = UUID.randomUUID();
@@ -433,34 +410,80 @@ public class PosService implements PosUseCase {
         return saleRepository.findAllByCompanyId(getTenantId(), companyId, page, size);
     }
 
+    private Map<UUID, BigDecimal> resolveEventPrices(UUID tenantId, UUID companyId) {
+        Map<UUID, BigDecimal> eventPriceBySku = new HashMap<>();
+        if (transferRepository != null) {
+            transferRepository.findAllByCompanyId(tenantId, companyId).stream()
+                    .filter(t -> t.getDestinationCompanyId().equals(companyId)
+                            && t.getStatus() != TransferStatus.CANCELADO
+                            && t.getTransferType() == TransferType.REMESSA_EVENTO)
+                    .sorted(Comparator.comparing(StockTransfer::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
+                    .forEach(t -> {
+                        for (StockTransferItem item : t.getItems()) {
+                            if (item.getUnitPrice() != null) {
+                                eventPriceBySku.put(item.getSkuId(), item.getUnitPrice());
+                            }
+                        }
+                    });
+        }
+        if (fairEventRepository != null && fairEventProductRepository != null) {
+            fairEventRepository.findByTenantIdAndCompanyId(tenantId, companyId)
+                    .ifPresent(ev -> fairEventProductRepository.findAllByEventId(ev.getId())
+                            .forEach(fp -> {
+                                if (fp.getEventPrice() != null) {
+                                    eventPriceBySku.put(fp.getSkuId(), fp.getEventPrice());
+                                }
+                            }));
+        }
+        return eventPriceBySku;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public PosDto.OfflineCatalogSyncResponse syncCatalog(UUID companyId, Instant updatedSince) {
         UUID tenantId = getTenantId();
+        Map<UUID, BigDecimal> eventPriceBySku = resolveEventPrices(tenantId, companyId);
+
+        Map<UUID, String> titleByProductId = new HashMap<>();
+        for (ProductJpaEntity prod : productRepository.findAll()) {
+            titleByProductId.put(prod.getId(), prod.getTitle());
+        }
+
         List<SkuJpaEntity> skus = skuRepository.findAll();
         List<PosDto.OfflineCatalogItem> catalogItems = new ArrayList<>();
 
         for (SkuJpaEntity sku : skus) {
-            if (sku.getTenantId().equals(tenantId) && sku.isActive()) {
-                String title = productRepository.findById(sku.getProductId())
-                        .map(ProductJpaEntity::getTitle).orElse(sku.getSkuCode());
-
-                int physicalStock = stockRepository.getPhysicalStock(tenantId, companyId, sku.getId());
-                int availableStock = stockRepository.getAvailableStock(tenantId, companyId, sku.getId());
-
-                catalogItems.add(new PosDto.OfflineCatalogItem(
-                        sku.getId(),
-                        sku.getProductId(),
-                        sku.getSkuCode(),
-                        sku.getBarcode(),
-                        sku.getIsbn(),
-                        title,
-                        sku.getPrice(),
-                        sku.getPromotionalPrice(),
-                        physicalStock,
-                        availableStock
-                ));
+            if (!sku.getTenantId().equals(tenantId) || !sku.isActive()) {
+                continue;
             }
+            if (updatedSince != null
+                    && sku.getUpdatedAt() != null
+                    && sku.getUpdatedAt().isBefore(updatedSince)
+                    && !eventPriceBySku.containsKey(sku.getId())) {
+                continue;
+            }
+
+            String title = titleByProductId.computeIfAbsent(
+                    sku.getProductId(),
+                    id -> productRepository.findById(id).map(ProductJpaEntity::getTitle).orElse(sku.getSkuCode())
+            );
+
+            int physicalStock = stockRepository.getPhysicalStock(tenantId, companyId, sku.getId());
+            int availableStock = stockRepository.getAvailableStock(tenantId, companyId, sku.getId());
+            BigDecimal effectivePrice = eventPriceBySku.getOrDefault(sku.getId(), sku.getPrice());
+
+            catalogItems.add(new PosDto.OfflineCatalogItem(
+                    sku.getId(),
+                    sku.getProductId(),
+                    sku.getSkuCode(),
+                    sku.getBarcode(),
+                    sku.getIsbn(),
+                    title,
+                    effectivePrice,
+                    sku.getPromotionalPrice(),
+                    physicalStock,
+                    availableStock
+            ));
         }
 
         return new PosDto.OfflineCatalogSyncResponse(
@@ -503,8 +526,17 @@ public class PosService implements PosUseCase {
         CompanyJpaEntity company = companyRepository.findById(sale.getCompanyId())
                 .orElse(null);
 
-        String compName = company != null ? company.getTradeName() : "Livraria & Editora";
-        String compCnpj = company != null ? company.getCnpj() : "00.000.000/0001-00";
+        String compName = company != null
+                ? ((company.getTradeName() != null && !company.getTradeName().isBlank())
+                        ? company.getTradeName()
+                        : company.getName())
+                : "Livraria & Editora";
+        String compCnpj = (company != null && company.getCnpj() != null && !company.getCnpj().isBlank())
+                ? company.getCnpj()
+                : "00.000.000/0001-00";
+        String operatorName = sale.getCreatedBy() != null
+                ? userRepository.findById(sale.getCreatedBy()).map(UserJpaEntity::getName).orElse("Operador")
+                : "Operador";
 
         List<PosDto.ThermalReceiptResponse.ReceiptItem> receiptItems = sale.getItems().stream().map(i ->
                 new PosDto.ThermalReceiptResponse.ReceiptItem(
@@ -534,7 +566,7 @@ public class PosService implements PosUseCase {
                 sale.getChangeAmount(),
                 sale.getNfceKey(),
                 qrUrl,
-                "Operador " + sale.getCreatedBy()
+                operatorName
         );
     }
 

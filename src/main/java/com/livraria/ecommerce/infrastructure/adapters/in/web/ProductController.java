@@ -1,8 +1,11 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
+import com.livraria.ecommerce.application.dto.catalog.CatalogResponseMapper;
+import com.livraria.ecommerce.domain.model.catalog.EbookMetadata;
 import com.livraria.ecommerce.domain.model.catalog.FiscalDecompositionItem;
 import com.livraria.ecommerce.domain.model.catalog.Product;
+import com.livraria.ecommerce.domain.model.catalog.ProductImage;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.domain.port.in.BatchImportUseCase;
 import com.livraria.ecommerce.domain.port.in.CatalogUseCase;
@@ -251,13 +254,54 @@ public class ProductController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/{id}/images")
+    @PreAuthorize("hasAnyAuthority('CATALOG_WRITE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Vincular imagem de capa ou galeria enviada ao MinIO/S3 ao produto")
+    public ResponseEntity<CatalogDto.ProductImageResponse> registerProductImage(
+            @PathVariable UUID id,
+            @Valid @RequestBody CatalogDto.RegisterProductImageRequest request,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
+        UUID tenantId = resolveTenantId(null, tenantHeader);
+        ProductImage saved = catalogUseCase.registerProductImage(tenantId, id, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new CatalogDto.ProductImageResponse(
+                saved.getId(), saved.getSkuId(), saved.getImageUrl(), saved.getS3Key(), saved.isPrimary(), saved.getDisplayOrder()
+        ));
+    }
+
+    @DeleteMapping("/{id}/images/{imageId}")
+    @PreAuthorize("hasAnyAuthority('CATALOG_WRITE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Remover vínculo de imagem do produto")
+    public ResponseEntity<Void> deleteProductImage(
+            @PathVariable UUID id,
+            @PathVariable UUID imageId) {
+        catalogUseCase.deleteProductImage(id, imageId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/skus/{skuId}/ebook")
+    @PreAuthorize("hasAnyAuthority('CATALOG_WRITE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Registrar metadados do arquivo digital / e-book após upload no MinIO/S3")
+    public ResponseEntity<CatalogDto.EbookMetadataResponse> registerSkuEbook(
+            @PathVariable UUID skuId,
+            @Valid @RequestBody CatalogDto.RegisterSkuEbookRequest request,
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
+        UUID tenantId = resolveTenantId(null, tenantHeader);
+        EbookMetadata saved = catalogUseCase.registerSkuEbook(tenantId, skuId, request);
+        String key = saved.getFileS3Key();
+        String fileName = key != null && key.contains("/") ? key.substring(key.lastIndexOf('/') + 1) : key;
+        return ResponseEntity.status(HttpStatus.CREATED).body(new CatalogDto.EbookMetadataResponse(
+                saved.getId(), saved.getFileS3Key(), saved.getFileFormat(), saved.getFileSizeBytes(), saved.isDrmEnabled(), fileName
+        ));
+    }
+
     @GetMapping("/skus/{skuId}/download-ebook-url")
     @Operation(summary = "Gerar link temporário pré-assinado de download para cliente com compra autorizada")
     public ResponseEntity<String> generateEbookDownloadUrl(
             @PathVariable UUID skuId,
+            @RequestParam(required = false) String s3Key,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
         UUID tenantId = resolveTenantId(null, tenantHeader);
-        String url = catalogUseCase.generateEbookDownloadUrl(tenantId, skuId);
+        String url = catalogUseCase.generateEbookDownloadUrl(tenantId, skuId, s3Key);
         return ResponseEntity.ok(url);
     }
 
@@ -276,70 +320,11 @@ public class ProductController {
     }
 
     private CatalogDto.ProductResponse toProductResponse(Product product) {
-        List<CatalogDto.AuthorResponse> authors = product.getAuthors().stream()
-                .map(a -> new CatalogDto.AuthorResponse(a.getAuthorId(), a.getAuthorName(), a.getRole(), a.getDisplayOrder()))
-                .toList();
-
-        List<CatalogDto.SkuResponse> skus = product.getSkus().stream()
-                .map(s -> toSkuResponse(s, null))
-                .toList();
-
-        return new CatalogDto.ProductResponse(
-                product.getId(),
-                product.getTenantId(),
-                product.getTitle(),
-                product.getSubtitle(),
-                product.getSlug(),
-                product.getSynopsis(),
-                product.getCategoryId(),
-                product.getCategoryName(),
-                product.getPublisherId(),
-                product.getPublisherName(),
-                product.getProductType(),
-                product.isActive(),
-                authors,
-                skus
-        );
+        return CatalogResponseMapper.toProductResponse(product, null);
     }
 
     private CatalogDto.SkuResponse toSkuResponse(Sku sku, Integer stock) {
-        List<CatalogDto.BundleItemResponse> bundleResponses = sku.getBundleItems().stream()
-                .map(bi -> new CatalogDto.BundleItemResponse(
-                        bi.getItemSkuId(),
-                        bi.getItemSkuCode(),
-                        bi.getItemTitle(),
-                        bi.getItemPrice(),
-                        bi.getQuantity(),
-                        bi.getBundleType(),
-                        bi.getDiscountPercentage()
-                ))
-                .toList();
-
-        return new CatalogDto.SkuResponse(
-                sku.getId(),
-                sku.getTenantId(),
-                sku.getProductId(),
-                sku.getSkuCode(),
-                sku.getBarcode(),
-                sku.getIsbn(),
-                sku.getBindingType(),
-                sku.getEditionYear(),
-                sku.getVolume(),
-                sku.getPages(),
-                sku.getCatalogingSheetText(),
-                sku.getWeightGrams(),
-                sku.getDimensions(),
-                sku.getPrice(),
-                sku.getPromotionalPrice(),
-                sku.getCostPrice(),
-                sku.getNcm(),
-                sku.getCfop(),
-                sku.isActive(),
-                sku.isBundle(),
-                sku.isEbook(),
-                bundleResponses,
-                stock
-        );
+        return CatalogResponseMapper.toSkuResponse(sku, stock);
     }
 
     private UUID resolveTenantId(UUID explicitTenantId, String tenantHeader) {

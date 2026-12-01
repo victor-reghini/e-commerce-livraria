@@ -12,6 +12,7 @@ import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.domain.port.out.SkuRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.EbookMetadataJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductImageJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataEbookMetadataRepository;
@@ -240,8 +241,12 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                         em.isDrmEnabled()
                 )).orElse(null);
 
-        // Load images
-        List<ProductImage> images = productImageRepository.findAllBySkuIdOrderByDisplayOrderAsc(entity.getId()).stream()
+        // Load images (por SKU com fallback para nível do produto pai)
+        List<ProductImageJpaEntity> imageEntities = productImageRepository.findAllBySkuIdOrderByDisplayOrderAsc(entity.getId());
+        if (imageEntities.isEmpty()) {
+            imageEntities = productImageRepository.findAllByProductIdOrderByDisplayOrderAsc(entity.getProductId());
+        }
+        List<ProductImage> images = imageEntities.stream()
                 .map(img -> new ProductImage(
                         img.getId(),
                         img.getTenantId(),

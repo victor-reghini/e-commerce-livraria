@@ -117,6 +117,46 @@ public class CatalogDto {
             long expiresInSeconds
     ) {}
 
+    public record RegisterProductImageRequest(
+            UUID skuId,
+            @NotBlank String s3Key,
+            String imageUrl,
+            boolean primary
+    ) {}
+
+    public record RegisterSkuEbookRequest(
+            @NotBlank String fileS3Key,
+            String fileFormat,
+            long fileSizeBytes,
+            boolean drmEnabled
+    ) {}
+
+    public record ProductImageResponse(
+            UUID id,
+            UUID skuId,
+            String imageUrl,
+            String s3Key,
+            boolean primary,
+            int displayOrder
+    ) {}
+
+    public record EbookMetadataResponse(
+            UUID id,
+            String fileS3Key,
+            String fileFormat,
+            long fileSizeBytes,
+            boolean drmEnabled,
+            String fileName
+    ) {}
+
+    public record AttachmentResponse(
+            String label,
+            String kind,
+            String url,
+            String s3Key,
+            String fileName
+    ) {}
+
     public record ProductResponse(
             UUID id,
             UUID tenantId,
@@ -131,7 +171,9 @@ public class CatalogDto {
             ProductType productType,
             boolean active,
             List<AuthorResponse> authors,
-            List<SkuResponse> skus
+            List<SkuResponse> skus,
+            String coverUrl,
+            List<ProductImageResponse> images
     ) {}
 
     public record AuthorResponse(
@@ -164,7 +206,11 @@ public class CatalogDto {
             boolean isBundle,
             boolean isEbook,
             List<BundleItemResponse> bundleItems,
-            Integer availableStock
+            Integer availableStock,
+            String coverUrl,
+            List<ProductImageResponse> images,
+            EbookMetadataResponse ebookMetadata,
+            List<AttachmentResponse> attachments
     ) {}
 
     public record BundleItemResponse(

@@ -9,12 +9,18 @@ import com.livraria.ecommerce.domain.model.catalog.BindingType;
 import com.livraria.ecommerce.domain.model.catalog.BundleItem;
 import com.livraria.ecommerce.domain.model.catalog.Category;
 import com.livraria.ecommerce.domain.model.catalog.Dimensions;
+import com.livraria.ecommerce.domain.model.catalog.EbookMetadata;
 import com.livraria.ecommerce.domain.model.catalog.FiscalDecompositionItem;
 import com.livraria.ecommerce.domain.model.catalog.IsbnValidator;
 import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.model.catalog.ProductAuthor;
+import com.livraria.ecommerce.domain.model.catalog.ProductImage;
 import com.livraria.ecommerce.domain.model.catalog.Publisher;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.EbookMetadataJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductImageJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataEbookMetadataRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductImageRepository;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.CatalogUseCase;
 import com.livraria.ecommerce.domain.port.out.AuthorRepositoryPort;
@@ -57,6 +63,18 @@ public class CatalogService implements CatalogUseCase {
 
     @Value("${aws.s3.bucket-ebooks:ecommerce-ebooks}")
     private String ebooksBucket;
+
+    @Value("${app.storage.public-endpoint-url:}")
+    private String publicEndpointUrl;
+
+    @Value("${app.storage.endpoint-url:http://localhost:9000}")
+    private String storageEndpointUrl;
+
+    @Autowired(required = false)
+    private SpringDataProductImageRepository productImageRepository;
+
+    @Autowired(required = false)
+    private SpringDataEbookMetadataRepository ebookMetadataRepository;
 
     @Autowired
     public CatalogService(ProductRepositoryPort productRepository,
@@ -473,11 +491,136 @@ public class CatalogService implements CatalogUseCase {
 
     @Override
     public String generateEbookDownloadUrl(UUID tenantId, UUID skuId) {
+        return generateEbookDownloadUrl(tenantId, skuId, null);
+    }
+
+    @Override
+    public String generateEbookDownloadUrl(UUID tenantId, UUID skuId, String s3Key) {
         Sku sku = getSkuById(skuId);
-        if (sku.getEbookMetadata() == null) {
-            throw new BusinessException("Esta variação não possui arquivo digital / e-book associado.");
+        String targetKey;
+        if (s3Key != null && !s3Key.isBlank()) {
+            String expectedPrefix = "tenants/" + tenantId + "/ebooks/" + skuId + "/";
+            if (!s3Key.startsWith(expectedPrefix) || s3Key.contains("..")) {
+                throw new BusinessException("Chave de arquivo digital inválida para esta variação.");
+            }
+            targetKey = s3Key;
+        } else {
+            if (sku.getEbookMetadata() == null) {
+                throw new BusinessException("Esta variação não possui arquivo digital / e-book associado.");
+            }
+            targetKey = sku.getEbookMetadata().getFileS3Key();
         }
-        return storagePort.generatePresignedDownloadUrl(ebooksBucket, sku.getEbookMetadata().getFileS3Key(), Duration.ofMinutes(15));
+        return storagePort.generatePresignedDownloadUrl(ebooksBucket, targetKey, Duration.ofMinutes(15));
+    }
+
+    @Override
+    @Transactional
+    public ProductImage registerProductImage(UUID tenantId, UUID productId, CatalogDto.RegisterProductImageRequest request) {
+        Product product = getProductById(productId);
+        UUID resolvedSkuId = request.skuId();
+        if (resolvedSkuId == null && !product.getSkus().isEmpty()) {
+            resolvedSkuId = product.getSkus().get(0).getId();
+        }
+
+        List<ProductImageJpaEntity> existing = productImageRepository.findAllByProductIdOrderByDisplayOrderAsc(productId);
+        if (request.primary()) {
+            for (ProductImageJpaEntity img : existing) {
+                if (img.isPrimary()) {
+                    img.setPrimary(false);
+                }
+            }
+            if (!existing.isEmpty()) {
+                productImageRepository.saveAll(existing);
+            }
+        }
+
+        String baseUrl = (publicEndpointUrl != null && !publicEndpointUrl.isBlank())
+                ? publicEndpointUrl
+                : storageEndpointUrl;
+        String cleanBase = baseUrl != null ? baseUrl.replaceAll("/+$", "") : "http://localhost:9000";
+        String cleanKey = request.s3Key().replaceAll("^/+", "");
+        String resolvedUrl = (request.imageUrl() != null && !request.imageUrl().isBlank())
+                ? request.imageUrl().trim()
+                : cleanBase + "/" + mediaBucket + "/" + cleanKey;
+
+        int nextOrder = existing.size();
+        boolean shouldBePrimary = request.primary() || existing.isEmpty();
+
+        ProductImageJpaEntity entity = ProductImageJpaEntity.builder()
+                .id(UUID.randomUUID())
+                .tenantId(tenantId)
+                .productId(productId)
+                .skuId(resolvedSkuId)
+                .imageUrl(resolvedUrl)
+                .s3Key(cleanKey)
+                .primary(shouldBePrimary)
+                .displayOrder(nextOrder)
+                .createdAt(Instant.now())
+                .build();
+
+        ProductImageJpaEntity saved = productImageRepository.save(entity);
+        return new ProductImage(
+                saved.getId(),
+                saved.getTenantId(),
+                saved.getProductId(),
+                saved.getSkuId(),
+                saved.getImageUrl(),
+                saved.getS3Key(),
+                saved.isPrimary(),
+                saved.getDisplayOrder()
+        );
+    }
+
+    @Override
+    @Transactional
+    public void deleteProductImage(UUID productId, UUID imageId) {
+        productImageRepository.findById(imageId).ifPresent(img -> {
+            if (!img.getProductId().equals(productId)) {
+                throw new BusinessException("Imagem não pertence ao produto informado.");
+            }
+            productImageRepository.deleteById(imageId);
+        });
+    }
+
+    @Override
+    @Transactional
+    public EbookMetadata registerSkuEbook(UUID tenantId, UUID skuId, CatalogDto.RegisterSkuEbookRequest request) {
+        getSkuById(skuId);
+        String cleanKey = request.fileS3Key().replaceAll("^/+", "");
+        String rawFormat = request.fileFormat();
+        final String format = (rawFormat == null || rawFormat.isBlank())
+                ? (cleanKey.toLowerCase().endsWith(".epub") ? "EPUB" : "PDF")
+                : rawFormat.trim().toUpperCase();
+
+        EbookMetadataJpaEntity entity = ebookMetadataRepository.findBySkuId(skuId)
+                .map(existing -> {
+                    existing.setFileS3Key(cleanKey);
+                    existing.setFileFormat(format);
+                    existing.setFileSizeBytes(Math.max(0L, request.fileSizeBytes()));
+                    existing.setDrmEnabled(request.drmEnabled());
+                    return existing;
+                })
+                .orElseGet(() -> EbookMetadataJpaEntity.builder()
+                        .id(UUID.randomUUID())
+                        .tenantId(tenantId)
+                        .skuId(skuId)
+                        .fileS3Key(cleanKey)
+                        .fileFormat(format)
+                        .fileSizeBytes(Math.max(0L, request.fileSizeBytes()))
+                        .drmEnabled(request.drmEnabled())
+                        .createdAt(Instant.now())
+                        .build());
+
+        EbookMetadataJpaEntity saved = ebookMetadataRepository.save(entity);
+        return new EbookMetadata(
+                saved.getId(),
+                saved.getTenantId(),
+                saved.getSkuId(),
+                saved.getFileS3Key(),
+                saved.getFileFormat(),
+                saved.getFileSizeBytes(),
+                saved.isDrmEnabled()
+        );
     }
 
     @Override

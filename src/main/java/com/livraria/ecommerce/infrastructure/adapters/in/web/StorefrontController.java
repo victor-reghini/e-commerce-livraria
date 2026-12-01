@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
+import com.livraria.ecommerce.application.dto.catalog.CatalogResponseMapper;
 import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.port.in.CatalogUseCase;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
@@ -87,69 +88,9 @@ public class StorefrontController {
                 .map(CompanyJpaEntity::getId)
                 .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
 
-        List<CatalogDto.SkuResponse> skuResponses = product.getSkus().stream().map(s -> {
-            int stock = catalogUseCase.calculateAvailableStock(tenantId, companyId, s.getId());
-            List<CatalogDto.BundleItemResponse> bundleResponses = s.getBundleItems().stream()
-                    .map(bi -> new CatalogDto.BundleItemResponse(
-                            bi.getItemSkuId(),
-                            bi.getItemSkuCode(),
-                            bi.getItemTitle(),
-                            bi.getItemPrice(),
-                            bi.getQuantity(),
-                            bi.getBundleType(),
-                            bi.getDiscountPercentage()
-                    )).toList();
-
-            return new CatalogDto.SkuResponse(
-                    s.getId(),
-                    s.getTenantId(),
-                    s.getProductId(),
-                    s.getSkuCode(),
-                    s.getBarcode(),
-                    s.getIsbn(),
-                    s.getBindingType(),
-                    s.getEditionYear(),
-                    s.getVolume(),
-                    s.getPages(),
-                    s.getCatalogingSheetText(),
-                    s.getWeightGrams(),
-                    s.getDimensions(),
-                    s.getPrice(),
-                    s.getPromotionalPrice(),
-                    s.getCostPrice(),
-                    s.getNcm(),
-                    s.getCfop(),
-                    s.isActive(),
-                    s.isBundle(),
-                    s.isEbook(),
-                    bundleResponses,
-                    stock
-            );
-        }).toList();
-
-        List<CatalogDto.AuthorResponse> authorResponses = product.getAuthors().stream()
-                .map(a -> new CatalogDto.AuthorResponse(
-                        a.getAuthorId(),
-                        a.getAuthorName(),
-                        a.getRole(),
-                        a.getDisplayOrder()
-                )).toList();
-
-        return new CatalogDto.ProductResponse(
-                product.getId(),
-                product.getTenantId(),
-                product.getTitle(),
-                product.getSubtitle(),
-                product.getSlug(),
-                product.getSynopsis(),
-                product.getCategoryId(),
-                product.getCategoryName(),
-                product.getPublisherId(),
-                product.getPublisherName(),
-                product.getProductType(),
-                product.isActive(),
-                authorResponses,
-                skuResponses
+        return CatalogResponseMapper.toProductResponse(
+                product,
+                sku -> catalogUseCase.calculateAvailableStock(tenantId, companyId, sku.getId())
         );
     }
 }

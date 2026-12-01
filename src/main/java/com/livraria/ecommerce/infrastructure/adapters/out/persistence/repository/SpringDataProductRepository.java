@@ -19,7 +19,7 @@ public interface SpringDataProductRepository extends JpaRepository<ProductJpaEnt
     @Query("""
         SELECT p FROM ProductJpaEntity p
         WHERE p.tenantId = :tenantId
-          AND (:query IS NULL OR LOWER(p.title) LIKE LOWER(CONCAT('%', :query, '%')) OR LOWER(p.slug) LIKE LOWER(CONCAT('%', :query, '%')))
+          AND (:query = '' OR LOWER(p.title) LIKE LOWER(CONCAT('%', :query, '%')) OR LOWER(p.slug) LIKE LOWER(CONCAT('%', :query, '%')))
           AND (:categoryId IS NULL OR p.categoryId = :categoryId)
           AND (:publisherId IS NULL OR p.publisherId = :publisherId)
           AND (:active IS NULL OR p.active = :active)

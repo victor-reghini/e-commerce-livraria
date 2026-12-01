@@ -3,8 +3,10 @@ package com.livraria.ecommerce.domain.port.in;
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
 import com.livraria.ecommerce.domain.model.catalog.Author;
 import com.livraria.ecommerce.domain.model.catalog.Category;
+import com.livraria.ecommerce.domain.model.catalog.EbookMetadata;
 import com.livraria.ecommerce.domain.model.catalog.FiscalDecompositionItem;
 import com.livraria.ecommerce.domain.model.catalog.Product;
+import com.livraria.ecommerce.domain.model.catalog.ProductImage;
 import com.livraria.ecommerce.domain.model.catalog.Publisher;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
 
@@ -57,6 +59,14 @@ public interface CatalogUseCase {
     CatalogDto.PresignedUrlResponse generateEbookUploadUrl(UUID tenantId, UUID skuId, String fileName, String contentType);
 
     String generateEbookDownloadUrl(UUID tenantId, UUID skuId);
+
+    String generateEbookDownloadUrl(UUID tenantId, UUID skuId, String s3Key);
+
+    ProductImage registerProductImage(UUID tenantId, UUID productId, CatalogDto.RegisterProductImageRequest request);
+
+    void deleteProductImage(UUID productId, UUID imageId);
+
+    EbookMetadata registerSkuEbook(UUID tenantId, UUID skuId, CatalogDto.RegisterSkuEbookRequest request);
 
     int calculateAvailableStock(UUID tenantId, UUID companyId, UUID skuId);
 

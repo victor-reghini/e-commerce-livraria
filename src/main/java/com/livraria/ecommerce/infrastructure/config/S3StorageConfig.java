@@ -28,6 +28,9 @@ public class S3StorageConfig {
     @Value("${app.storage.endpoint-url:http://localhost:9000}")
     private String endpointUrl;
 
+    @Value("${app.storage.public-endpoint-url:}")
+    private String publicEndpointUrl;
+
     @Value("${app.storage.path-style-access:true}")
     private boolean pathStyleAccess;
 
@@ -60,8 +63,12 @@ public class S3StorageConfig {
                         AwsBasicCredentials.create(accessKey, secretKey)
                 ));
 
-        if (endpointUrl != null && !endpointUrl.isBlank()) {
-            builder.endpointOverride(URI.create(endpointUrl));
+        String presignerEndpoint = (publicEndpointUrl != null && !publicEndpointUrl.isBlank())
+                ? publicEndpointUrl
+                : endpointUrl;
+
+        if (presignerEndpoint != null && !presignerEndpoint.isBlank()) {
+            builder.endpointOverride(URI.create(presignerEndpoint));
         }
 
         if (pathStyleAccess) {

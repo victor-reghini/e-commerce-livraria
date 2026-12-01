@@ -113,8 +113,9 @@ public class ProductPersistenceAdapter implements ProductRepositoryPort {
     @Override
     @Transactional(readOnly = true)
     public List<Product> search(UUID tenantId, String query, UUID categoryId, UUID publisherId, Boolean active, int page, int size) {
+        String safeQuery = (query == null) ? "" : query.trim();
         PageRequest pageRequest = PageRequest.of(page, size);
-        Page<ProductJpaEntity> result = productRepository.search(tenantId, query, categoryId, publisherId, active, pageRequest);
+        Page<ProductJpaEntity> result = productRepository.search(tenantId, safeQuery, categoryId, publisherId, active, pageRequest);
         return result.getContent().stream()
                 .map(this::toDomain)
                 .toList();
@@ -123,8 +124,9 @@ public class ProductPersistenceAdapter implements ProductRepositoryPort {
     @Override
     @Transactional(readOnly = true)
     public long countSearch(UUID tenantId, String query, UUID categoryId, UUID publisherId, Boolean active) {
+        String safeQuery = (query == null) ? "" : query.trim();
         PageRequest pageRequest = PageRequest.of(0, 1);
-        Page<ProductJpaEntity> result = productRepository.search(tenantId, query, categoryId, publisherId, active, pageRequest);
+        Page<ProductJpaEntity> result = productRepository.search(tenantId, safeQuery, categoryId, publisherId, active, pageRequest);
         return result.getTotalElements();
     }
 
