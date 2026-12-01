@@ -453,7 +453,7 @@ public class EcommerceService implements EcommerceUseCase {
         if (auditUseCase != null) {
             auditUseCase.recordEvent("ORDER_STATUS_SHIPPED", "ORDER", saved.getId().toString(), Map.of(
                     "orderNumber", saved.getOrderNumber(),
-                    "trackingCode", trackingCode,
+                    "trackingCode", trackingCode != null ? trackingCode : "",
                     "trackingUrl", trackingUrl != null ? trackingUrl : ""
             ));
         }
@@ -492,7 +492,7 @@ public class EcommerceService implements EcommerceUseCase {
         if (auditUseCase != null) {
             auditUseCase.recordEvent("ORDER_STATUS_CANCELLED", "ORDER", saved.getId().toString(), Map.of(
                     "orderNumber", saved.getOrderNumber(),
-                    "reason", reason,
+                    "reason", reason != null ? reason : "",
                     "previousStatus", oldStatus.name()
             ));
         }

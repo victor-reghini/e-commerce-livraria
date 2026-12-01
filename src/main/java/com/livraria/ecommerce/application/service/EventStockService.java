@@ -35,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -96,6 +97,13 @@ public class EventStockService implements EventStockUseCase {
         return TenantContext.getTenantId().orElse(DEFAULT_TENANT_ID);
     }
 
+    private String resolveCompanyDisplayName(CompanyJpaEntity company) {
+        if (company == null) return "";
+        return (company.getTradeName() != null && !company.getTradeName().isBlank())
+                ? company.getTradeName()
+                : company.getName();
+    }
+
     @Override
     public StockTransfer createTransfer(EventStockDto.CreateTransferRequest request, UUID createdBy) {
         UUID tenantId = getTenantId();
@@ -145,8 +153,8 @@ public class EventStockService implements EventStockUseCase {
 
         StockTransfer transfer = new StockTransfer(
                 transferId, tenantId, transferNumber,
-                origin.getId(), origin.getTradeName(),
-                destination.getId(), destination.getTradeName(),
+                origin.getId(), resolveCompanyDisplayName(origin),
+                destination.getId(), resolveCompanyDisplayName(destination),
                 TransferStatus.RESERVADO,
                 request.transferType() != null ? request.transferType() : TransferType.REMESSA_EVENTO,
                 request.notes(), items, null, null, createdBy, null, Instant.now(), Instant.now()
@@ -324,7 +332,7 @@ public class EventStockService implements EventStockUseCase {
         }
 
         BlindAudit audit = new BlindAudit(
-                auditId, tenantId, company.getId(), company.getTradeName(),
+                auditId, tenantId, company.getId(), resolveCompanyDisplayName(company),
                 request.transferId(), code, AuditStatus.ABERTA,
                 auditorId, request.notes(), items, Instant.now(), null
         );
@@ -424,6 +432,19 @@ public class EventStockService implements EventStockUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public Map<UUID, Integer> getAvailableStockByCompany(UUID companyId) {
+        UUID tenantId = getTenantId();
+        List<StockItemJpaEntity> items = stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, companyId);
+        Map<UUID, Integer> availableBySku = new HashMap<>();
+        for (StockItemJpaEntity item : items) {
+            int available = Math.max(0, item.getQuantity() - item.getReservedQuantity());
+            availableBySku.put(item.getSkuId(), available);
+        }
+        return availableBySku;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public EventDashboard getEventDashboard(UUID companyId) {
         UUID tenantId = getTenantId();
         CompanyJpaEntity company = companyRepository.findById(companyId)
@@ -432,13 +453,22 @@ public class EventStockService implements EventStockUseCase {
         List<StockTransfer> transfers = transferRepository.findAllByCompanyId(tenantId, companyId);
         int totalDispatchedItems = 0;
         BigDecimal totalDispatchedValue = BigDecimal.ZERO;
+        Map<UUID, BigDecimal> eventPriceBySku = new HashMap<>();
 
-        for (StockTransfer t : transfers) {
-            if (t.getDestinationCompanyId().equals(companyId) && t.getStatus() != TransferStatus.CANCELADO) {
-                for (StockTransferItem item : t.getItems()) {
-                    int qty = item.getQuantityDispatched() > 0 ? item.getQuantityDispatched() : item.getQuantityRequested();
-                    totalDispatchedItems += qty;
+        List<StockTransfer> sortedEventTransfers = transfers.stream()
+                .filter(t -> t.getDestinationCompanyId().equals(companyId) && t.getStatus() != TransferStatus.CANCELADO)
+                .sorted(Comparator.comparing(StockTransfer::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
+                .toList();
+
+        for (StockTransfer t : sortedEventTransfers) {
+            for (StockTransferItem item : t.getItems()) {
+                int qty = item.getQuantityDispatched() > 0 ? item.getQuantityDispatched() : item.getQuantityRequested();
+                totalDispatchedItems += qty;
+                if (item.getUnitPrice() != null) {
                     totalDispatchedValue = totalDispatchedValue.add(item.getUnitPrice().multiply(BigDecimal.valueOf(qty)));
+                    if (t.getTransferType() == TransferType.REMESSA_EVENTO) {
+                        eventPriceBySku.put(item.getSkuId(), item.getUnitPrice());
+                    }
                 }
             }
         }
@@ -456,16 +486,25 @@ public class EventStockService implements EventStockUseCase {
             }
         }
 
+        Map<UUID, SkuJpaEntity> skuCache = new HashMap<>();
+        Map<UUID, BigDecimal> resolvedPriceBySku = new HashMap<>();
+        for (Map.Entry<UUID, Integer> entry : salesBySku.entrySet()) {
+            SkuJpaEntity sku = skuCache.computeIfAbsent(entry.getKey(), id -> skuRepository.findById(id).orElse(null));
+            BigDecimal price = eventPriceBySku.getOrDefault(entry.getKey(), sku != null ? sku.getPrice() : BigDecimal.ZERO);
+            resolvedPriceBySku.put(entry.getKey(), price);
+            totalRevenue = totalRevenue.add(price.multiply(BigDecimal.valueOf(entry.getValue())));
+        }
+
         List<EventDashboard.TopSellingItem> topSelling = new ArrayList<>();
         salesBySku.entrySet().stream()
                 .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
                 .limit(5)
                 .forEach(entry -> {
-                    SkuJpaEntity sku = skuRepository.findById(entry.getKey()).orElse(null);
+                    SkuJpaEntity sku = skuCache.get(entry.getKey());
                     String skuCode = sku != null ? sku.getSkuCode() : entry.getKey().toString();
                     String title = sku != null ? productRepository.findById(sku.getProductId())
                             .map(ProductJpaEntity::getTitle).orElse(skuCode) : skuCode;
-                    BigDecimal price = sku != null ? sku.getPrice() : BigDecimal.ZERO;
+                    BigDecimal price = resolvedPriceBySku.getOrDefault(entry.getKey(), BigDecimal.ZERO);
                     BigDecimal rev = price.multiply(BigDecimal.valueOf(entry.getValue()));
 
                     topSelling.add(new EventDashboard.TopSellingItem(entry.getKey(), skuCode, title, entry.getValue(), rev));
@@ -488,7 +527,7 @@ public class EventStockService implements EventStockUseCase {
 
         return new EventDashboard(
                 company.getId(),
-                company.getTradeName(),
+                resolveCompanyDisplayName(company),
                 totalDispatchedItems,
                 totalDispatchedValue,
                 totalSold,

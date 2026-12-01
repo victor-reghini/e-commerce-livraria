@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -168,6 +169,13 @@ public class EventStockController {
                 m.getReferenceId(), m.getReason(), m.getCreatedBy(), m.getCreatedAt()
         )).toList();
         return ResponseEntity.ok(res);
+    }
+
+    @GetMapping("/stock/available")
+    @PreAuthorize("hasAnyAuthority('STOCK_READ', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Consultar saldo de estoque disponível por SKU para uma filial/unidade")
+    public ResponseEntity<Map<UUID, Integer>> getAvailableStockByCompany(@RequestParam UUID companyId) {
+        return ResponseEntity.ok(eventStockUseCase.getAvailableStockByCompany(companyId));
     }
 
     @GetMapping("/events/{companyId}/dashboard")

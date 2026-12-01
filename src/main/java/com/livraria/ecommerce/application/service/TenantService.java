@@ -60,7 +60,7 @@ public class TenantService implements TenantUseCase {
             auditUseCase.recordEvent("TENANT_CREATED", "TENANT", savedTenant.getId().toString(), Map.of(
                     "name", savedTenant.getName(),
                     "slug", savedTenant.getSlug(),
-                    "cnpj", savedTenant.getCnpj()
+                    "cnpj", savedTenant.getCnpj() != null ? savedTenant.getCnpj() : ""
             ));
         }
 

@@ -395,7 +395,11 @@ public class FiscalService implements FiscalUseCase {
                 "FISCAL_INVOICE_CANCELLED",
                 "FISCAL_INVOICE",
                 saved.getId().toString(),
-                Map.of("accessKey", saved.getAccessKey(), "reason", reason, "protocol", result.protocolNumber())
+                Map.of(
+                        "accessKey", saved.getAccessKey(),
+                        "reason", reason != null ? reason : "",
+                        "protocol", result.protocolNumber() != null ? result.protocolNumber() : ""
+                )
         );
 
         return saved;

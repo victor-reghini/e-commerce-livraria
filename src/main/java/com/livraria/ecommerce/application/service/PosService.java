@@ -13,6 +13,10 @@ import com.livraria.ecommerce.domain.model.pos.SaleStatus;
 import com.livraria.ecommerce.domain.model.pos.ShiftStatus;
 import com.livraria.ecommerce.domain.model.stock.MovementType;
 import com.livraria.ecommerce.domain.model.stock.StockMovement;
+import com.livraria.ecommerce.domain.model.stock.StockTransfer;
+import com.livraria.ecommerce.domain.model.stock.StockTransferItem;
+import com.livraria.ecommerce.domain.model.stock.TransferStatus;
+import com.livraria.ecommerce.domain.model.stock.TransferType;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.PosUseCase;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,11 +24,14 @@ import com.livraria.ecommerce.domain.port.out.CashShiftRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.UserJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventProductRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataUserRepository;
@@ -35,6 +42,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -58,6 +67,9 @@ public class PosService implements PosUseCase {
     private final SpringDataProductRepository productRepository;
     private final SpringDataUserRepository userRepository;
     private final AuditUseCase auditUseCase;
+    private final StockTransferRepositoryPort transferRepository;
+    private final SpringDataFairEventRepository fairEventRepository;
+    private final SpringDataFairEventProductRepository fairEventProductRepository;
 
     @Autowired
     public PosService(CashShiftRepositoryPort shiftRepository,
@@ -68,7 +80,10 @@ public class PosService implements PosUseCase {
                       SpringDataSkuRepository skuRepository,
                       SpringDataProductRepository productRepository,
                       SpringDataUserRepository userRepository,
-                      @Autowired(required = false) AuditUseCase auditUseCase) {
+                      @Autowired(required = false) AuditUseCase auditUseCase,
+                      @Autowired(required = false) StockTransferRepositoryPort transferRepository,
+                      @Autowired(required = false) SpringDataFairEventRepository fairEventRepository,
+                      @Autowired(required = false) SpringDataFairEventProductRepository fairEventProductRepository) {
         this.shiftRepository = shiftRepository;
         this.saleRepository = saleRepository;
         this.stockRepository = stockRepository;
@@ -78,6 +93,34 @@ public class PosService implements PosUseCase {
         this.productRepository = productRepository;
         this.userRepository = userRepository;
         this.auditUseCase = auditUseCase;
+        this.transferRepository = transferRepository;
+        this.fairEventRepository = fairEventRepository;
+        this.fairEventProductRepository = fairEventProductRepository;
+    }
+
+    public PosService(CashShiftRepositoryPort shiftRepository,
+                      PosSaleRepositoryPort saleRepository,
+                      StockRepositoryPort stockRepository,
+                      StockMovementRepositoryPort movementRepository,
+                      SpringDataCompanyRepository companyRepository,
+                      SpringDataSkuRepository skuRepository,
+                      SpringDataProductRepository productRepository,
+                      SpringDataUserRepository userRepository,
+                      AuditUseCase auditUseCase,
+                      StockTransferRepositoryPort transferRepository) {
+        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, auditUseCase, transferRepository, null, null);
+    }
+
+    public PosService(CashShiftRepositoryPort shiftRepository,
+                      PosSaleRepositoryPort saleRepository,
+                      StockRepositoryPort stockRepository,
+                      StockMovementRepositoryPort movementRepository,
+                      SpringDataCompanyRepository companyRepository,
+                      SpringDataSkuRepository skuRepository,
+                      SpringDataProductRepository productRepository,
+                      SpringDataUserRepository userRepository,
+                      AuditUseCase auditUseCase) {
+        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, auditUseCase, null, null, null);
     }
 
     public PosService(CashShiftRepositoryPort shiftRepository,
@@ -88,7 +131,7 @@ public class PosService implements PosUseCase {
                       SpringDataSkuRepository skuRepository,
                       SpringDataProductRepository productRepository,
                       SpringDataUserRepository userRepository) {
-        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, null);
+        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, null, null, null, null);
     }
 
     private UUID getTenantId() {
@@ -227,6 +270,31 @@ public class PosService implements PosUseCase {
                 .orElseThrow(() -> new EntityNotFoundException("Filial não encontrada: ", request.companyId()));
 
         // 3. Validação de estoque e montagem dos itens
+        Map<UUID, BigDecimal> eventPriceBySku = new HashMap<>();
+        if (transferRepository != null) {
+            transferRepository.findAllByCompanyId(tenantId, request.companyId()).stream()
+                    .filter(t -> t.getDestinationCompanyId().equals(request.companyId())
+                            && t.getStatus() != TransferStatus.CANCELADO
+                            && t.getTransferType() == TransferType.REMESSA_EVENTO)
+                    .sorted(Comparator.comparing(StockTransfer::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())))
+                    .forEach(t -> {
+                        for (StockTransferItem item : t.getItems()) {
+                            if (item.getUnitPrice() != null) {
+                                eventPriceBySku.put(item.getSkuId(), item.getUnitPrice());
+                            }
+                        }
+                    });
+        }
+        if (fairEventRepository != null && fairEventProductRepository != null) {
+            fairEventRepository.findByTenantIdAndCompanyId(tenantId, request.companyId())
+                    .ifPresent(ev -> fairEventProductRepository.findAllByEventId(ev.getId())
+                            .forEach(fp -> {
+                                if (fp.getEventPrice() != null) {
+                                    eventPriceBySku.put(fp.getSkuId(), fp.getEventPrice());
+                                }
+                            }));
+        }
+
         List<PosSaleItem> items = new ArrayList<>();
         UUID saleId = UUID.randomUUID();
 
@@ -243,7 +311,9 @@ public class PosService implements PosUseCase {
                         + "'. Disponível: " + available + ", Solicitado: " + itemReq.quantity());
             }
 
-            BigDecimal price = itemReq.unitPrice() != null ? itemReq.unitPrice() : sku.getPrice();
+            BigDecimal price = itemReq.unitPrice() != null
+                    ? itemReq.unitPrice()
+                    : eventPriceBySku.getOrDefault(sku.getId(), sku.getPrice());
             BigDecimal discount = itemReq.discount() != null ? itemReq.discount() : BigDecimal.ZERO;
             BigDecimal subtotal = price.multiply(BigDecimal.valueOf(itemReq.quantity())).subtract(discount);
 
@@ -264,7 +334,12 @@ public class PosService implements PosUseCase {
         // 5. Geração da Venda e NFC-e
         String saleNumber = "VD-" + System.currentTimeMillis() % 1000000 + "-" + SALE_SEQ.incrementAndGet();
         long numericSaleNum = System.currentTimeMillis() % 1000000L;
-        String cleanCnpj = company.getCnpj() != null ? company.getCnpj().replaceAll("\\D", "") : "12345678000195";
+        String cleanCnpj = (company.getCnpj() != null && !company.getCnpj().isBlank())
+                ? company.getCnpj().replaceAll("\\D", "")
+                : "12345678000195";
+        if (cleanCnpj.isBlank()) {
+            cleanCnpj = "12345678000195";
+        }
         String accessKey = NfceGenerator.generateAccessKey(cleanCnpj, 1, numericSaleNum, false);
 
         PosSale sale = new PosSale(
@@ -275,7 +350,10 @@ public class PosService implements PosUseCase {
                 items, payments, cashierId, Instant.now(), Instant.now()
         );
 
-        String sampleXml = NfceGenerator.buildSampleNfceXml(accessKey, sale, company.getTradeName(), cleanCnpj);
+        String issuerName = (company.getTradeName() != null && !company.getTradeName().isBlank())
+                ? company.getTradeName()
+                : company.getName();
+        String sampleXml = NfceGenerator.buildSampleNfceXml(accessKey, sale, issuerName, cleanCnpj);
         sale.setNfceData(accessKey, sampleXml, NfceStatus.EMITIDA);
 
         PosSale savedSale = saleRepository.save(sale);

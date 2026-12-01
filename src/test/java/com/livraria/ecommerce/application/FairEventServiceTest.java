@@ -1,0 +1,238 @@
+package com.livraria.ecommerce.application;
+
+import com.livraria.ecommerce.application.dto.stock.FairEventDto;
+import com.livraria.ecommerce.application.service.FairEventService;
+import com.livraria.ecommerce.domain.exception.BusinessException;
+import com.livraria.ecommerce.domain.model.company.Company;
+import com.livraria.ecommerce.domain.model.company.TaxRegime;
+import com.livraria.ecommerce.domain.model.stock.FairEventStatus;
+import com.livraria.ecommerce.domain.model.stock.StockMovement;
+import com.livraria.ecommerce.domain.port.in.CompanyUseCase;
+import com.livraria.ecommerce.domain.port.in.PosUseCase;
+import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventProductJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockItemJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventDeviationRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventFinancialEntryRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventProductRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockItemRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class FairEventServiceTest {
+
+    @Mock private SpringDataFairEventRepository eventRepository;
+    @Mock private SpringDataFairEventProductRepository eventProductRepository;
+    @Mock private SpringDataFairEventDeviationRepository deviationRepository;
+    @Mock private SpringDataFairEventFinancialEntryRepository financialRepository;
+    @Mock private SpringDataCompanyRepository companyRepository;
+    @Mock private SpringDataSkuRepository skuRepository;
+    @Mock private SpringDataProductRepository productRepository;
+    @Mock private SpringDataStockItemRepository stockItemRepository;
+    @Mock private StockRepositoryPort stockRepository;
+    @Mock private StockMovementRepositoryPort movementRepository;
+    @Mock private StockTransferRepositoryPort transferRepository;
+    @Mock private PosSaleRepositoryPort saleRepository;
+    @Mock private CompanyUseCase companyUseCase;
+    @Mock private PosUseCase posUseCase;
+
+    @InjectMocks
+    private FairEventService fairEventService;
+
+    private final UUID tenantId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    private final UUID userId = UUID.randomUUID();
+    private final UUID originCompanyId = UUID.randomUUID();
+    private final UUID eventCompanyId = UUID.randomUUID();
+    private final UUID skuId = UUID.randomUUID();
+    private final UUID productId = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+        TenantContext.setTenantId(tenantId);
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("Deve validar estoque disponível antes de criar unidade do evento")
+    void shouldRejectCreateEventBeforeCreatingCompanyWhenStockIsInsufficient() {
+        SkuJpaEntity sku = SkuJpaEntity.builder()
+                .id(skuId).tenantId(tenantId).productId(productId)
+                .skuCode("SKU-100").price(new BigDecimal("50.00"))
+                .costPrice(new BigDecimal("20.00")).weightGrams(300).active(true)
+                .build();
+
+        when(companyRepository.existsByCodeIgnoreCaseAndTenantId("EVT-USP", tenantId)).thenReturn(false);
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(stockRepository.getAvailableStock(tenantId, originCompanyId, skuId)).thenReturn(2);
+
+        FairEventDto.CreateFairEventRequest req = new FairEventDto.CreateFairEventRequest(
+                "EVT-USP", "Festa USP", "Stand 1",
+                LocalDate.now(), LocalDate.now().plusDays(3), null, originCompanyId,
+                List.of(new FairEventDto.EventProductItemInput(skuId, 11, new BigDecimal("40.00")))
+        );
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> fairEventService.createEvent(req, userId));
+        assertTrue(ex.getMessage().contains("Estoque disponível insuficiente"));
+        verify(companyUseCase, never()).createCompany(any());
+        verify(eventRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Deve atualizar status entre Preparação, Ativo e Fechamento e bloquear Finalizado direto")
+    void shouldTransitionStatusesAndBlockDirectFinalize() {
+        UUID eventId = UUID.randomUUID();
+        FairEventJpaEntity ev = FairEventJpaEntity.builder()
+                .id(eventId).tenantId(tenantId).companyId(eventCompanyId)
+                .originCompanyId(originCompanyId).name("Bienal").status("PREPARACAO")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        CompanyJpaEntity comp = CompanyJpaEntity.builder()
+                .id(eventCompanyId).tenantId(tenantId).code("EVT-BIENAL").name("Bienal")
+                .taxRegime(TaxRegime.SIMPLES_NACIONAL).active(true).headquarters(false)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(ev));
+        when(companyRepository.findById(eventCompanyId)).thenReturn(Optional.of(comp));
+        when(companyRepository.findById(originCompanyId)).thenReturn(Optional.empty());
+        when(eventProductRepository.findAllByEventId(eventId)).thenReturn(Collections.emptyList());
+        when(deviationRepository.findAllByEventIdOrderByCreatedAtDesc(eventId)).thenReturn(Collections.emptyList());
+        when(financialRepository.findAllByEventIdOrderByCreatedAtAsc(eventId)).thenReturn(Collections.emptyList());
+        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId, 0, 500)).thenReturn(Collections.emptyList());
+        when(stockItemRepository.findAllByTenantIdAndCompanyId(eq(tenantId), any())).thenReturn(Collections.emptyList());
+
+        assertThrows(BusinessException.class, () -> fairEventService.updateStatus(eventId, FairEventStatus.FINALIZADO));
+
+        FairEventDto.FairEventDetailResponse detail = fairEventService.updateStatus(eventId, FairEventStatus.ATIVO);
+        assertEquals(FairEventStatus.ATIVO, detail.status());
+    }
+
+    @Test
+    @DisplayName("Deve editar preço e acrescentar estoque de produto no evento")
+    void shouldUpdateProductPriceAndAddStock() {
+        UUID eventId = UUID.randomUUID();
+        FairEventJpaEntity ev = FairEventJpaEntity.builder()
+                .id(eventId).tenantId(tenantId).companyId(eventCompanyId)
+                .originCompanyId(originCompanyId).name("Feira").status("ATIVO")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        FairEventProductJpaEntity fp = FairEventProductJpaEntity.builder()
+                .id(UUID.randomUUID()).tenantId(tenantId).eventId(eventId).skuId(skuId)
+                .initialQuantity(5).returnedQuantity(0).eventPrice(new BigDecimal("40.00"))
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        SkuJpaEntity sku = SkuJpaEntity.builder()
+                .id(skuId).tenantId(tenantId).productId(productId)
+                .skuCode("SKU-100").price(new BigDecimal("50.00"))
+                .costPrice(new BigDecimal("20.00")).weightGrams(300).active(true)
+                .build();
+        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).tenantId(tenantId).title("Livro Teste").build();
+        CompanyJpaEntity comp = CompanyJpaEntity.builder()
+                .id(eventCompanyId).tenantId(tenantId).code("EVT-FEIRA").name("Feira")
+                .taxRegime(TaxRegime.SIMPLES_NACIONAL).active(true).headquarters(false)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(ev));
+        when(eventProductRepository.findByEventIdAndSkuId(eventId, skuId)).thenReturn(Optional.of(fp));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(stockRepository.getAvailableStock(tenantId, originCompanyId, skuId)).thenReturn(20);
+        when(stockRepository.getPhysicalStock(tenantId, originCompanyId, skuId)).thenReturn(20);
+        when(stockRepository.getPhysicalStock(tenantId, eventCompanyId, skuId)).thenReturn(5);
+        when(companyRepository.findById(eventCompanyId)).thenReturn(Optional.of(comp));
+        when(companyRepository.findById(originCompanyId)).thenReturn(Optional.empty());
+        when(eventProductRepository.findAllByEventId(eventId)).thenReturn(List.of(fp));
+        when(skuRepository.findAllByIdIn(anyList())).thenReturn(List.of(sku));
+        when(productRepository.findById(productId)).thenReturn(Optional.of(prod));
+        when(deviationRepository.findAllByEventIdOrderByCreatedAtDesc(eventId)).thenReturn(Collections.emptyList());
+        when(financialRepository.findAllByEventIdOrderByCreatedAtAsc(eventId)).thenReturn(Collections.emptyList());
+        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId, 0, 500)).thenReturn(Collections.emptyList());
+        when(stockItemRepository.findAllByTenantIdAndCompanyId(eq(tenantId), any())).thenReturn(Collections.emptyList());
+
+        FairEventDto.FairEventDetailResponse res = fairEventService.updateProduct(
+                eventId, skuId, new FairEventDto.UpdateEventProductRequest(new BigDecimal("35.00"), 3, originCompanyId), userId
+        );
+
+        assertEquals(new BigDecimal("35.00"), fp.getEventPrice());
+        assertEquals(8, fp.getInitialQuantity());
+        verify(stockRepository).setStockQuantity(tenantId, originCompanyId, skuId, 17);
+        verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 8);
+        verify(movementRepository, times(2)).save(any(StockMovement.class));
+        assertEquals(1, res.products().size());
+    }
+
+    @Test
+    @DisplayName("Deve finalizar evento devolvendo saldo restante ao estoque principal e inativando unidade")
+    void shouldFinalizeEventReturningRemainingStockAndDeactivatingCompany() {
+        UUID eventId = UUID.randomUUID();
+        FairEventJpaEntity ev = FairEventJpaEntity.builder()
+                .id(eventId).tenantId(tenantId).companyId(eventCompanyId)
+                .originCompanyId(originCompanyId).name("Feira Encerrada").status("FECHAMENTO")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        FairEventProductJpaEntity fp = FairEventProductJpaEntity.builder()
+                .id(UUID.randomUUID()).tenantId(tenantId).eventId(eventId).skuId(skuId)
+                .initialQuantity(10).returnedQuantity(0).eventPrice(new BigDecimal("45.00"))
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        StockItemJpaEntity eventStockItem = StockItemJpaEntity.builder()
+                .id(UUID.randomUUID()).tenantId(tenantId).companyId(eventCompanyId)
+                .skuId(skuId).quantity(4).reservedQuantity(0).minThreshold(0)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        CompanyJpaEntity comp = CompanyJpaEntity.builder()
+                .id(eventCompanyId).tenantId(tenantId).code("EVT-END").name("Feira Encerrada")
+                .taxRegime(TaxRegime.SIMPLES_NACIONAL).active(true).headquarters(false)
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(ev));
+        when(stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, eventCompanyId)).thenReturn(List.of(eventStockItem));
+        when(stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, originCompanyId)).thenReturn(Collections.emptyList());
+        when(stockRepository.getPhysicalStock(tenantId, eventCompanyId, skuId)).thenReturn(4);
+        when(stockRepository.getPhysicalStock(tenantId, originCompanyId, skuId)).thenReturn(12);
+        when(eventProductRepository.findAllByEventId(eventId)).thenReturn(List.of(fp));
+        when(financialRepository.findAllByEventIdOrderByCreatedAtAsc(eventId)).thenReturn(Collections.emptyList());
+        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId, 0, 500)).thenReturn(Collections.emptyList());
+        when(companyRepository.findById(eventCompanyId)).thenReturn(Optional.of(comp));
+        when(companyRepository.findById(originCompanyId)).thenReturn(Optional.empty());
+        when(skuRepository.findAllByIdIn(anyList())).thenReturn(Collections.emptyList());
+        when(deviationRepository.findAllByEventIdOrderByCreatedAtDesc(eventId)).thenReturn(Collections.emptyList());
+
+        FairEventDto.FairEventDetailResponse res = fairEventService.finalizeEvent(
+                eventId, new FairEventDto.FinalizeFairEventRequest(originCompanyId), userId
+        );
+
+        assertEquals(FairEventStatus.FINALIZADO, res.status());
+        assertEquals(4, fp.getReturnedQuantity());
+        verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 0);
+        verify(stockRepository).setStockQuantity(tenantId, originCompanyId, skuId, 16);
+        verify(companyUseCase).toggleCompanyStatus(eventCompanyId, false);
+    }
+}

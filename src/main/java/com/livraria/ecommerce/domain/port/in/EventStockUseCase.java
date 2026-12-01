@@ -7,6 +7,7 @@ import com.livraria.ecommerce.domain.model.stock.StockMovement;
 import com.livraria.ecommerce.domain.model.stock.StockTransfer;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public interface EventStockUseCase {
@@ -40,5 +41,7 @@ public interface EventStockUseCase {
     List<StockMovement> listMovementsByCompany(UUID companyId, int page, int size);
 
     EventDashboard getEventDashboard(UUID companyId);
+
+    Map<UUID, Integer> getAvailableStockByCompany(UUID companyId);
 }
 

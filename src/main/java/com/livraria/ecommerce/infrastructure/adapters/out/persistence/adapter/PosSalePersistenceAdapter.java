@@ -52,43 +52,44 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
     @Override
     @Transactional
     public PosSale save(PosSale sale) {
-        PosSaleJpaEntity entity = PosSaleJpaEntity.builder()
-                .id(sale.getId())
-                .tenantId(sale.getTenantId())
-                .companyId(sale.getCompanyId())
-                .shiftId(sale.getShiftId())
-                .saleNumber(sale.getSaleNumber())
-                .clientUuid(sale.getClientUuid())
-                .customerName(sale.getCustomerName())
-                .customerCpfCnpj(sale.getCustomerCpfCnpj())
-                .subtotal(sale.getSubtotal())
-                .discount(sale.getDiscount())
-                .total(sale.getTotal())
-                .totalPaid(sale.getTotalPaid())
-                .changeAmount(sale.getChangeAmount())
-                .status(sale.getStatus().name())
-                .nfceKey(sale.getNfceKey())
-                .nfceXml(sale.getNfceXml())
-                .nfceStatus(sale.getNfceStatus().name())
-                .createdBy(sale.getCreatedBy())
-                .createdAt(sale.getCreatedAt())
-                .updatedAt(sale.getUpdatedAt())
-                .items(new ArrayList<>())
-                .payments(new ArrayList<>())
-                .build();
+        PosSaleJpaEntity entity = saleRepository.findById(sale.getId()).orElse(null);
+        if (entity == null) {
+            entity = PosSaleJpaEntity.builder()
+                    .id(sale.getId())
+                    .tenantId(sale.getTenantId())
+                    .companyId(sale.getCompanyId())
+                    .shiftId(sale.getShiftId())
+                    .saleNumber(sale.getSaleNumber())
+                    .clientUuid(sale.getClientUuid())
+                    .createdBy(sale.getCreatedBy())
+                    .createdAt(sale.getCreatedAt())
+                    .items(new ArrayList<>())
+                    .payments(new ArrayList<>())
+                    .build();
+        } else {
+            entity.getItems().clear();
+            entity.getPayments().clear();
+            saleRepository.saveAndFlush(entity);
+        }
 
-        PosSaleJpaEntity savedEntity = saleRepository.save(entity);
+        entity.setCustomerName(sale.getCustomerName());
+        entity.setCustomerCpfCnpj(sale.getCustomerCpfCnpj());
+        entity.setSubtotal(sale.getSubtotal());
+        entity.setDiscount(sale.getDiscount());
+        entity.setTotal(sale.getTotal());
+        entity.setTotalPaid(sale.getTotalPaid());
+        entity.setChangeAmount(sale.getChangeAmount());
+        entity.setStatus(sale.getStatus().name());
+        entity.setNfceKey(sale.getNfceKey());
+        entity.setNfceXml(sale.getNfceXml());
+        entity.setNfceStatus(sale.getNfceStatus().name());
+        entity.setUpdatedAt(sale.getUpdatedAt());
 
-        // Delete existing items & payments if updating
-        itemRepository.deleteAll(itemRepository.findAllBySaleId(sale.getId()));
-        paymentRepository.deleteAll(paymentRepository.findAllBySaleId(sale.getId()));
-
-        List<PosSaleItemJpaEntity> itemEntities = new ArrayList<>();
         for (PosSaleItem item : sale.getItems()) {
-            itemEntities.add(PosSaleItemJpaEntity.builder()
+            entity.getItems().add(PosSaleItemJpaEntity.builder()
                     .id(item.getId())
                     .tenantId(sale.getTenantId())
-                    .sale(savedEntity)
+                    .sale(entity)
                     .skuId(item.getSkuId())
                     .quantity(item.getQuantity())
                     .unitPrice(item.getUnitPrice())
@@ -97,21 +98,19 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
                     .createdAt(sale.getCreatedAt())
                     .build());
         }
-        itemRepository.saveAll(itemEntities);
 
-        List<PosSalePaymentJpaEntity> paymentEntities = new ArrayList<>();
         for (PosSalePayment payment : sale.getPayments()) {
-            paymentEntities.add(PosSalePaymentJpaEntity.builder()
+            entity.getPayments().add(PosSalePaymentJpaEntity.builder()
                     .id(payment.getId())
                     .tenantId(sale.getTenantId())
-                    .sale(savedEntity)
+                    .sale(entity)
                     .paymentMethod(payment.getPaymentMethod().name())
                     .amount(payment.getAmount())
                     .createdAt(sale.getCreatedAt())
                     .build());
         }
-        paymentRepository.saveAll(paymentEntities);
 
+        saleRepository.saveAndFlush(entity);
         return findById(sale.getId()).orElse(sale);
     }
 

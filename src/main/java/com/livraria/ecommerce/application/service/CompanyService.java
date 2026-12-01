@@ -55,8 +55,9 @@ public class CompanyService implements CompanyUseCase {
         if (auditUseCase != null) {
             auditUseCase.recordEvent("COMPANY_CREATED", "COMPANY", saved.getId().toString(), Map.of(
                     "code", saved.getCode(),
-                    "tradeName", saved.getTradeName(),
-                    "cnpj", saved.getCnpj()
+                    "name", saved.getName(),
+                    "tradeName", saved.getTradeName() != null ? saved.getTradeName() : "",
+                    "cnpj", saved.getCnpj() != null ? saved.getCnpj() : ""
             ));
         }
         return saved;
@@ -101,8 +102,9 @@ public class CompanyService implements CompanyUseCase {
         Company saved = companyRepository.save(company);
         if (auditUseCase != null) {
             auditUseCase.recordEvent("COMPANY_UPDATED", "COMPANY", saved.getId().toString(), Map.of(
-                    "tradeName", saved.getTradeName(),
-                    "cnpj", saved.getCnpj()
+                    "name", saved.getName(),
+                    "tradeName", saved.getTradeName() != null ? saved.getTradeName() : "",
+                    "cnpj", saved.getCnpj() != null ? saved.getCnpj() : ""
             ));
         }
         return saved;
@@ -121,7 +123,7 @@ public class CompanyService implements CompanyUseCase {
         if (auditUseCase != null) {
             auditUseCase.recordEvent("COMPANY_STATUS_TOGGLED", "COMPANY", id.toString(), Map.of(
                     "active", active,
-                    "tradeName", company.getTradeName()
+                    "tradeName", company.getTradeName() != null ? company.getTradeName() : company.getName()
             ));
         }
     }

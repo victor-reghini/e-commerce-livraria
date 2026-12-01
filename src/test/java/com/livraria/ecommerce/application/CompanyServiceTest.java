@@ -6,6 +6,7 @@ import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.company.Address;
 import com.livraria.ecommerce.domain.model.company.Company;
 import com.livraria.ecommerce.domain.model.company.TaxRegime;
+import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.CompanyUseCase;
 import com.livraria.ecommerce.domain.port.out.CompanyRepositoryPort;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -151,6 +153,55 @@ class CompanyServiceTest {
 
         companyService.toggleCompanyStatus(companyId, true);
         assertTrue(company.isActive());
+    }
+
+    @Test
+    @DisplayName("Deve auditar criação, atualização e alteração de status com tradeName e cnpj nulos")
+    void shouldAuditCreateUpdateAndToggleWhenTradeNameAndCnpjAreNull() {
+        AuditUseCase auditUseCase = mock(AuditUseCase.class);
+        CompanyService auditedService = new CompanyService(companyRepository, auditUseCase);
+
+        when(companyRepository.existsByCodeAndTenantId("EVT-FEIRA", tenantId)).thenReturn(false);
+        when(companyRepository.save(any(Company.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CompanyUseCase.CreateCompanyCommand eventCmd = new CompanyUseCase.CreateCompanyCommand(
+                tenantId,
+                "EVT-FEIRA",
+                "Feira do Livro",
+                null,
+                null,
+                null,
+                null,
+                TaxRegime.SIMPLES_NACIONAL,
+                false,
+                null
+        );
+
+        Company created = auditedService.createCompany(eventCmd);
+        assertNotNull(created);
+        assertNull(created.getTradeName());
+        assertNull(created.getCnpj());
+
+        when(companyRepository.findById(created.getId())).thenReturn(Optional.of(created));
+
+        CompanyUseCase.UpdateCompanyCommand updateCmd = new CompanyUseCase.UpdateCompanyCommand(
+                created.getId(),
+                "Feira do Livro Atualizada",
+                null,
+                null,
+                null,
+                null,
+                TaxRegime.SIMPLES_NACIONAL,
+                false,
+                null
+        );
+        Company updated = auditedService.updateCompany(updateCmd);
+        assertEquals("Feira do Livro Atualizada", updated.getName());
+
+        auditedService.toggleCompanyStatus(created.getId(), false);
+        assertFalse(created.isActive());
+
+        verify(auditUseCase, times(3)).recordEvent(anyString(), eq("COMPANY"), eq(created.getId().toString()), any(Map.class));
     }
 }
 
