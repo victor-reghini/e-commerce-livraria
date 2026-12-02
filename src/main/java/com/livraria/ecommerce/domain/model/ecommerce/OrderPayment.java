@@ -69,6 +69,22 @@ public class OrderPayment {
         this.updatedAt = Instant.now();
     }
 
+    public void updateBoleto(String boletoBarcode, String boletoUrl, LocalDate boletoDueDate, String gatewayTransactionId) {
+        if (boletoBarcode != null && !boletoBarcode.isBlank()) {
+            this.boletoBarcode = boletoBarcode;
+        }
+        if (boletoUrl != null && !boletoUrl.isBlank()) {
+            this.boletoUrl = boletoUrl;
+        }
+        if (boletoDueDate != null) {
+            this.boletoDueDate = boletoDueDate;
+        }
+        if (gatewayTransactionId != null && !gatewayTransactionId.isBlank()) {
+            this.gatewayTransactionId = gatewayTransactionId;
+        }
+        this.updatedAt = Instant.now();
+    }
+
     public UUID getId() { return id; }
     public EcommercePaymentMethod getPaymentMethod() { return paymentMethod; }
     public PaymentGateway getGateway() { return gateway; }

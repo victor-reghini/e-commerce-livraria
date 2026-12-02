@@ -4,6 +4,7 @@ import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,5 +30,7 @@ public interface CorporateBudgetUseCase {
      * debitando o estoque e gerando o boleto faturado.
      */
     Order invoiceBudget(UUID tenantId, UUID budgetId);
+
+    Order invoiceBudget(UUID tenantId, UUID budgetId, Integer dueDays, LocalDate dueDate);
 }
 

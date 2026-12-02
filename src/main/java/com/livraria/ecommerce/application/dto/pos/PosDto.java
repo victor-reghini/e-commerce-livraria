@@ -135,7 +135,10 @@ public class PosDto {
             BigDecimal price,
             BigDecimal promotionalPrice,
             int physicalStock,
-            int availableStock
+            int availableStock,
+            BigDecimal catalogPrice,
+            BigDecimal eventPrice,
+            String coverUrl
     ) {}
 
     public record OfflineCatalogSyncResponse(

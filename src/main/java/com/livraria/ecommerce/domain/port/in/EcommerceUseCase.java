@@ -5,6 +5,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,5 +36,9 @@ public interface EcommerceUseCase {
     Order deliverOrder(UUID tenantId, UUID orderId);
 
     Order cancelOrder(UUID tenantId, UUID orderId, String reason);
+
+    Order generateOrderBoleto(UUID tenantId, UUID orderId, Integer dueDays, LocalDate dueDate);
+
+    Order confirmOrderPayment(UUID tenantId, UUID orderId, String transactionId);
 }
 

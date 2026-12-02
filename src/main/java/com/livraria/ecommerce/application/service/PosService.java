@@ -26,12 +26,14 @@ import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductImageJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.UserJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductImageRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataUserRepository;
@@ -70,6 +72,9 @@ public class PosService implements PosUseCase {
     private final StockTransferRepositoryPort transferRepository;
     private final SpringDataFairEventRepository fairEventRepository;
     private final SpringDataFairEventProductRepository fairEventProductRepository;
+
+    @Autowired(required = false)
+    private SpringDataProductImageRepository productImageRepository;
 
     @Autowired
     public PosService(CashShiftRepositoryPort shiftRepository,
@@ -290,7 +295,7 @@ public class PosService implements PosUseCase {
 
             BigDecimal price = itemReq.unitPrice() != null
                     ? itemReq.unitPrice()
-                    : eventPriceBySku.getOrDefault(sku.getId(), sku.getPrice());
+                    : resolveEffectiveUnitPrice(sku, eventPriceBySku);
             BigDecimal discount = itemReq.discount() != null ? itemReq.discount() : BigDecimal.ZERO;
             BigDecimal subtotal = price.multiply(BigDecimal.valueOf(itemReq.quantity())).subtract(discount);
 
@@ -438,6 +443,19 @@ public class PosService implements PosUseCase {
         return eventPriceBySku;
     }
 
+    private BigDecimal resolveEffectiveUnitPrice(SkuJpaEntity sku, Map<UUID, BigDecimal> eventPriceBySku) {
+        if (eventPriceBySku != null && eventPriceBySku.containsKey(sku.getId())) {
+            return eventPriceBySku.get(sku.getId());
+        }
+        if (sku.getPromotionalPrice() != null
+                && sku.getPromotionalPrice().compareTo(BigDecimal.ZERO) > 0
+                && sku.getPrice() != null
+                && sku.getPromotionalPrice().compareTo(sku.getPrice()) < 0) {
+            return sku.getPromotionalPrice();
+        }
+        return sku.getPrice();
+    }
+
     @Override
     @Transactional(readOnly = true)
     public PosDto.OfflineCatalogSyncResponse syncCatalog(UUID companyId, Instant updatedSince) {
@@ -447,6 +465,24 @@ public class PosService implements PosUseCase {
         Map<UUID, String> titleByProductId = new HashMap<>();
         for (ProductJpaEntity prod : productRepository.findAll()) {
             titleByProductId.put(prod.getId(), prod.getTitle());
+        }
+
+        Map<UUID, String> coverBySkuId = new HashMap<>();
+        Map<UUID, String> coverByProductId = new HashMap<>();
+        if (productImageRepository != null) {
+            productImageRepository.findAll().stream()
+                    .filter(img -> img.getTenantId() != null && img.getTenantId().equals(tenantId))
+                    .filter(img -> img.getImageUrl() != null && !img.getImageUrl().isBlank())
+                    .sorted(Comparator.comparing(ProductImageJpaEntity::isPrimary).reversed()
+                            .thenComparingInt(ProductImageJpaEntity::getDisplayOrder))
+                    .forEach(img -> {
+                        if (img.getSkuId() != null) {
+                            coverBySkuId.putIfAbsent(img.getSkuId(), img.getImageUrl());
+                        }
+                        if (img.getProductId() != null) {
+                            coverByProductId.putIfAbsent(img.getProductId(), img.getImageUrl());
+                        }
+                    });
         }
 
         List<SkuJpaEntity> skus = skuRepository.findAll();
@@ -470,7 +506,9 @@ public class PosService implements PosUseCase {
 
             int physicalStock = stockRepository.getPhysicalStock(tenantId, companyId, sku.getId());
             int availableStock = stockRepository.getAvailableStock(tenantId, companyId, sku.getId());
-            BigDecimal effectivePrice = eventPriceBySku.getOrDefault(sku.getId(), sku.getPrice());
+            BigDecimal eventPrice = eventPriceBySku.get(sku.getId());
+            BigDecimal effectivePrice = resolveEffectiveUnitPrice(sku, eventPriceBySku);
+            String coverUrl = coverBySkuId.getOrDefault(sku.getId(), coverByProductId.get(sku.getProductId()));
 
             catalogItems.add(new PosDto.OfflineCatalogItem(
                     sku.getId(),
@@ -482,7 +520,10 @@ public class PosService implements PosUseCase {
                     effectivePrice,
                     sku.getPromotionalPrice(),
                     physicalStock,
-                    availableStock
+                    availableStock,
+                    sku.getPrice(),
+                    eventPrice,
+                    coverUrl
             ));
         }
 

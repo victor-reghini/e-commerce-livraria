@@ -126,7 +126,9 @@ public class Order {
         if (this.status == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível aprovar pagamento de um pedido cancelado.");
         }
-        this.status = OrderStatus.PAGO;
+        if (this.status == OrderStatus.AGUARDANDO_PAGAMENTO || this.status == OrderStatus.FATURADO_A_PRAZO) {
+            this.status = OrderStatus.PAGO;
+        }
         this.paidAt = Instant.now();
         this.updatedAt = Instant.now();
         for (OrderPayment payment : payments) {

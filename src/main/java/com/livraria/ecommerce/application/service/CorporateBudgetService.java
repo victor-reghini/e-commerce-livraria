@@ -11,6 +11,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentGateway;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
+import com.livraria.ecommerce.domain.model.ecommerce.PaymentTransactionResult;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
@@ -18,6 +19,7 @@ import com.livraria.ecommerce.domain.model.stock.MovementType;
 import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
@@ -30,6 +32,7 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockMovementRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +40,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -55,6 +59,10 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
     private final SpringDataStockMovementRepository stockMovementRepository;
     private final SpringDataCompanyRepository companyRepository;
 
+    @Autowired(required = false)
+    private PagarmeGatewayPort pagarmeGateway;
+
+    @Autowired
     public CorporateBudgetService(CorporateBudgetRepositoryPort budgetRepository,
                                   OrderRepositoryPort orderRepository,
                                   SpringDataSkuRepository skuRepository,
@@ -171,17 +179,36 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         return budgetRepository.save(budget);
     }
 
-    /**
-     * Faturamento do Orçamento Aprovado:
-     * Converte em pedido formal faturado a prazo, dá baixa no estoque e gera boleto a prazo (ex.: 30 dias).
-     */
     @Override
     @Transactional
     public Order invoiceBudget(UUID tenantId, UUID budgetId) {
+        return invoiceBudget(tenantId, budgetId, null, null);
+    }
+
+    /**
+     * Faturamento do Orçamento Aprovado:
+     * Converte em pedido formal faturado a prazo, dá baixa no estoque e gera boleto com vencimento editável.
+     */
+    @Override
+    @Transactional
+    public Order invoiceBudget(UUID tenantId, UUID budgetId, Integer dueDays, LocalDate dueDate) {
         CorporateBudget budget = getBudget(tenantId, budgetId);
         if (budget.getStatus() != com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus.APROVADO) {
             throw new BusinessException("Apenas orçamentos aprovados podem ser faturados.");
         }
+
+        LocalDate today = LocalDate.now();
+        LocalDate effectiveDueDate;
+        if (dueDate != null) {
+            effectiveDueDate = dueDate;
+        } else if (dueDays != null && dueDays > 0) {
+            effectiveDueDate = today.plusDays(dueDays);
+        } else if (budget.getDueDate() != null) {
+            effectiveDueDate = budget.getDueDate();
+        } else {
+            effectiveDueDate = today.plusDays(Math.max(1, budget.getPaymentTermsDays()));
+        }
+        int effectiveDueDays = Math.max(1, (int) ChronoUnit.DAYS.between(today, effectiveDueDate));
 
         CompanyJpaEntity fulfillmentCompany = companyRepository.findAllByTenantId(tenantId).stream()
                 .filter(CompanyJpaEntity::isHeadquarters)
@@ -257,7 +284,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 dummyAddress,
                 orderItems,
                 new ArrayList<>(),
-                "Faturado a prazo conforme orçamento " + budget.getBudgetNumber() + " - Prazo " + budget.getPaymentTermsDays() + " dias",
+                "Faturado a prazo conforme orçamento " + budget.getBudgetNumber() + " - Prazo " + effectiveDueDays + " dias",
                 Instant.now(),
                 Instant.now(),
                 null,
@@ -266,20 +293,41 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 null
         );
 
-        // Criar Pagamento Faturado a Prazo (com data de vencimento)
+        String txId = "fat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        String barcode = "34191" + String.format("%010d", System.currentTimeMillis() % 10000000000L) + "9876543210";
+        String boletoUrl = "https://sistema.livraria.com/faturas/" + order.getId() + "/boleto.pdf";
+        PaymentGateway gateway = PaymentGateway.FATURAMENTO_INTERNO;
+
+        if (pagarmeGateway != null) {
+            PaymentTransactionResult txResult = pagarmeGateway.processBoleto(
+                    tenantId,
+                    orderNumber,
+                    budget.getTotalAmount(),
+                    effectiveDueDays,
+                    budget.getCorporateName(),
+                    budget.getContactEmail(),
+                    budget.getCnpj()
+            );
+            txId = txResult.gatewayTransactionId();
+            barcode = txResult.boletoBarcode();
+            boletoUrl = txResult.boletoUrl();
+            gateway = PaymentGateway.PAGARME;
+        }
+
+        // Criar Pagamento Faturado a Prazo (com data de vencimento editável e status PENDENTE)
         OrderPayment payment = new OrderPayment(
                 UUID.randomUUID(),
                 EcommercePaymentMethod.FATURAMENTO_A_PRAZO,
-                PaymentGateway.FATURAMENTO_INTERNO,
-                "fat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
+                gateway,
+                txId,
                 PaymentStatus.PENDENTE,
                 budget.getTotalAmount(),
                 1,
                 null,
                 null,
-                "34191" + String.format("%010d", System.currentTimeMillis() % 10000000000L) + "9876543210",
-                "https://sistema.livraria.com/faturas/" + order.getId() + "/boleto.pdf",
-                budget.getDueDate(),
+                barcode,
+                boletoUrl,
+                effectiveDueDate,
                 null,
                 null,
                 Instant.now(),
@@ -295,7 +343,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         budgetRepository.save(budget);
 
         log.info("Orçamento {} faturado com sucesso em pedido {}. Vencimento: {}",
-                budget.getBudgetNumber(), order.getOrderNumber(), budget.getDueDate());
+                budget.getBudgetNumber(), order.getOrderNumber(), effectiveDueDate);
         return order;
     }
 }

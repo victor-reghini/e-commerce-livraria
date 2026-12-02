@@ -6,6 +6,7 @@ import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.CartItem;
+import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
@@ -44,6 +45,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -494,6 +496,106 @@ public class EcommerceService implements EcommerceUseCase {
                     "orderNumber", saved.getOrderNumber(),
                     "reason", reason != null ? reason : "",
                     "previousStatus", oldStatus.name()
+            ));
+        }
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public Order generateOrderBoleto(UUID tenantId, UUID orderId, Integer dueDays, LocalDate dueDate) {
+        Order order = getOrder(tenantId, orderId);
+        if (order.getStatus() == OrderStatus.CANCELADO) {
+            throw new BusinessException("Não é possível gerar boleto para pedido cancelado.");
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate effectiveDueDate;
+        if (dueDate != null) {
+            effectiveDueDate = dueDate;
+        } else {
+            int days = (dueDays != null && dueDays > 0) ? dueDays : 30;
+            effectiveDueDate = today.plusDays(days);
+        }
+        int effectiveDueDays = Math.max(1, (int) ChronoUnit.DAYS.between(today, effectiveDueDate));
+
+        PaymentTransactionResult txResult = pagarmeGateway.processBoleto(
+                tenantId,
+                order.getOrderNumber(),
+                order.getTotalAmount(),
+                effectiveDueDays,
+                order.getCustomerName(),
+                order.getCustomerEmail(),
+                order.getCustomerDocument()
+        );
+
+        OrderPayment targetPayment = order.getPayments().stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PENDENTE)
+                .findFirst()
+                .orElse(null);
+
+        if (targetPayment != null) {
+            targetPayment.updateBoleto(
+                    txResult.boletoBarcode(),
+                    txResult.boletoUrl(),
+                    effectiveDueDate,
+                    txResult.gatewayTransactionId()
+            );
+        } else {
+            OrderPayment newPayment = new OrderPayment(
+                    UUID.randomUUID(),
+                    EcommercePaymentMethod.BOLETO,
+                    PaymentGateway.PAGARME,
+                    txResult.gatewayTransactionId(),
+                    PaymentStatus.PENDENTE,
+                    order.getTotalAmount(),
+                    1,
+                    null,
+                    null,
+                    txResult.boletoBarcode(),
+                    txResult.boletoUrl(),
+                    effectiveDueDate,
+                    null,
+                    null,
+                    Instant.now(),
+                    Instant.now(),
+                    null
+            );
+            order.addPayment(newPayment);
+        }
+
+        Order saved = orderRepository.save(order);
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent("ORDER_BOLETO_GENERATED", "ORDER", saved.getId().toString(), Map.of(
+                    "orderNumber", saved.getOrderNumber(),
+                    "dueDate", effectiveDueDate.toString(),
+                    "dueDays", effectiveDueDays
+            ));
+        }
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public Order confirmOrderPayment(UUID tenantId, UUID orderId, String transactionId) {
+        Order order = getOrder(tenantId, orderId);
+        if (order.getStatus() == OrderStatus.CANCELADO) {
+            throw new BusinessException("Não é possível confirmar pagamento de pedido cancelado.");
+        }
+        if (order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO && order.getOriginCompanyId() != null) {
+            releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
+        }
+        String effectiveTxId = (transactionId != null && !transactionId.isBlank())
+                ? transactionId.trim()
+                : "manual_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+
+        order.markAsPaid(effectiveTxId);
+        Order saved = orderRepository.save(order);
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent("ORDER_PAYMENT_CONFIRMED", "ORDER", saved.getId().toString(), Map.of(
+                    "orderNumber", saved.getOrderNumber(),
+                    "transactionId", effectiveTxId,
+                    "status", saved.getStatus().name()
             ));
         }
         return saved;

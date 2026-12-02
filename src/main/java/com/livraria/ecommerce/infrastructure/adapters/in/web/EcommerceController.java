@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -180,6 +181,41 @@ public class EcommerceController {
         Order order = ecommerceUseCase.cancelOrder(tenantId, id, request.reason());
         return ResponseEntity.ok(toOrderResponse(order));
     }
+
+    @PostMapping("/orders/{id}/boleto")
+    @Operation(summary = "Gerar ou atualizar boleto do pedido com prazo de vencimento editável")
+    public ResponseEntity<EcommerceDto.OrderResponse> generateOrderBoleto(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @PathVariable UUID id,
+            @RequestBody(required = false) GenerateBoletoRequest request) {
+        UUID tenantId = getTenantId(tenantIdHeader);
+        Order order = ecommerceUseCase.generateOrderBoleto(
+                tenantId,
+                id,
+                request != null ? request.dueDays() : null,
+                request != null ? request.dueDate() : null
+        );
+        return ResponseEntity.ok(toOrderResponse(order));
+    }
+
+    @PostMapping("/orders/{id}/confirm-payment")
+    @Operation(summary = "Confirmar recebimento financeiro do pedido independentemente do status de envio")
+    public ResponseEntity<EcommerceDto.OrderResponse> confirmOrderPayment(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @PathVariable UUID id,
+            @RequestBody(required = false) ConfirmPaymentRequest request) {
+        UUID tenantId = getTenantId(tenantIdHeader);
+        Order order = ecommerceUseCase.confirmOrderPayment(
+                tenantId,
+                id,
+                request != null ? request.transactionId() : null
+        );
+        return ResponseEntity.ok(toOrderResponse(order));
+    }
+
+    public record GenerateBoletoRequest(Integer dueDays, LocalDate dueDate) {}
+
+    public record ConfirmPaymentRequest(String transactionId) {}
 
     private EcommerceDto.CartResponse toCartResponse(Cart cart) {
         List<EcommerceDto.CartItemResponse> items = cart.getItems().stream().map(i ->

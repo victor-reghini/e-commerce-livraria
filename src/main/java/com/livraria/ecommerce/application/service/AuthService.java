@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -178,8 +179,30 @@ public class AuthService implements AuthUseCase {
                 tenant.getSlug(),
                 tenant.getName(),
                 tenant.getTradeName(),
-                tenant.getSettings()
+                filterPublicSettings(tenant.getSettings())
         );
+    }
+
+    private Map<String, Object> filterPublicSettings(Map<String, Object> settings) {
+        if (settings == null || settings.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        java.util.Set<String> allowedKeys = java.util.Set.of(
+                "logoUrl", "logo_url",
+                "primaryColor", "primary_color",
+                "secondaryColor", "secondary_color",
+                "faviconUrl", "tagline", "topBarMessage",
+                "freeShippingThreshold", "supportEmail", "supportPhone",
+                "whatsappNumber", "instagramUrl", "facebookUrl",
+                "address", "footerText"
+        );
+        Map<String, Object> safe = new java.util.LinkedHashMap<>();
+        settings.forEach((key, value) -> {
+            if (key != null && value != null && allowedKeys.contains(key)) {
+                safe.put(key, value);
+            }
+        });
+        return safe;
     }
 
     private void storeRefreshToken(UUID userId, String refreshToken) {

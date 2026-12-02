@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -103,15 +104,23 @@ public class CorporateBudgetController {
     }
 
     @PostMapping("/{id}/invoice")
-    @Operation(summary = "Faturar orçamento aprovado: cria pedido a prazo com boleto de 30 dias e debita estoque")
+    @Operation(summary = "Faturar orçamento aprovado: cria pedido a prazo com boleto de vencimento editável e debita estoque")
     public ResponseEntity<CorporateBudgetDto.BudgetResponse> invoiceBudget(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
-            @PathVariable UUID id) {
+            @PathVariable UUID id,
+            @RequestBody(required = false) InvoiceBudgetRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        budgetUseCase.invoiceBudget(tenantId, id);
+        budgetUseCase.invoiceBudget(
+                tenantId,
+                id,
+                request != null ? request.dueDays() : null,
+                request != null ? request.dueDate() : null
+        );
         CorporateBudget updatedBudget = budgetUseCase.getBudget(tenantId, id);
         return ResponseEntity.ok(toResponse(updatedBudget));
     }
+
+    public record InvoiceBudgetRequest(Integer dueDays, LocalDate dueDate) {}
 
     private CorporateBudgetDto.BudgetResponse toResponse(CorporateBudget budget) {
         List<CorporateBudgetDto.BudgetItemResponse> items = budget.getItems().stream().map(i ->

@@ -20,6 +20,28 @@ public interface TenantUseCase {
 
     void linkDomain(UUID tenantId, String domain, boolean primary);
 
+    Tenant updateCurrentTenant(UUID tenantId, UpdateTenantCommand command);
+
+    AssetUploadResponse generateAssetUploadUrl(UUID tenantId, String folder, String fileName, String contentType);
+
+    Map<String, Object> sanitizeSettingsForAdmin(Map<String, Object> rawSettings);
+
+    record UpdateTenantCommand(
+            String name,
+            String tradeName,
+            String cnpj,
+            String email,
+            String phone,
+            Map<String, Object> settings
+    ) {}
+
+    record AssetUploadResponse(
+            String uploadUrl,
+            String s3Key,
+            String publicUrl,
+            long expiresInSeconds
+    ) {}
+
     record CreateTenantCommand(
             String slug,
             String name,
