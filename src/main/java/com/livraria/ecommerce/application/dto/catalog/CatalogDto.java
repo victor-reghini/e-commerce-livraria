@@ -93,7 +93,9 @@ public class CatalogDto {
             @NotNull UUID itemSkuId,
             int quantity,
             BundleType bundleType,
-            BigDecimal discountPercentage
+            BigDecimal discountPercentage,
+            BigDecimal fiscalAllocationPercentage,
+            BigDecimal fiscalAllocatedAmount
     ) {}
 
     public record CategoryRequest(
@@ -220,7 +222,13 @@ public class CatalogDto {
             BigDecimal itemPrice,
             int quantity,
             BundleType bundleType,
-            BigDecimal discountPercentage
+            BigDecimal discountPercentage,
+            BigDecimal fiscalAllocationPercentage,
+            BigDecimal fiscalAllocatedAmount,
+            UUID itemProductId,
+            String itemProductSlug,
+            String itemCoverUrl,
+            BigDecimal itemPromotionalPrice
     ) {}
 
     public record BatchImportRowError(

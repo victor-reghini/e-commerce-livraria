@@ -243,11 +243,17 @@ public class CatalogService implements CatalogUseCase {
             }
         }
 
-        Dimensions dimensions = new Dimensions(
-                request.height() != null ? request.height() : 0.0,
-                request.width() != null ? request.width() : 0.0,
-                request.depth() != null ? request.depth() : 0.0
-        );
+        BindingType resolvedBinding = request.bindingType() != null ? request.bindingType() : BindingType.BROCHURA;
+        boolean isDigital = resolvedBinding == BindingType.DIGITAL_EBOOK;
+
+        Dimensions dimensions = isDigital
+                ? Dimensions.zero()
+                : new Dimensions(
+                        request.height() != null ? request.height() : 0.0,
+                        request.width() != null ? request.width() : 0.0,
+                        request.depth() != null ? request.depth() : 0.0
+                );
+        int resolvedWeightGrams = isDigital ? 0 : Math.max(0, request.weightGrams());
 
         List<BundleItem> bundleItems = new ArrayList<>();
         if (request.bundleItems() != null && !request.bundleItems().isEmpty()) {
@@ -255,19 +261,25 @@ public class CatalogService implements CatalogUseCase {
                 Sku itemSku = skuRepository.findById(bReq.itemSkuId())
                         .orElseThrow(() -> new BusinessException("Item constituinte do kit não encontrado: " + bReq.itemSkuId()));
 
+                String itemTitle = productRepository.findById(itemSku.getProductId())
+                        .map(Product::getTitle)
+                        .orElse("Componente " + itemSku.getSkuCode());
+
                 bundleItems.add(new BundleItem(
                         UUID.randomUUID(),
                         product.getTenantId(),
                         null,
                         itemSku.getId(),
                         itemSku.getSkuCode(),
-                        "Componente " + itemSku.getSkuCode(),
+                        itemTitle,
                         itemSku.getPrice(),
                         itemSku.getNcm(),
                         itemSku.getCfop(),
                         bReq.quantity(),
                         bReq.bundleType(),
-                        bReq.discountPercentage()
+                        bReq.discountPercentage(),
+                        bReq.fiscalAllocationPercentage(),
+                        bReq.fiscalAllocatedAmount()
                 ));
             }
         }
@@ -279,12 +291,12 @@ public class CatalogService implements CatalogUseCase {
                 request.skuCode().trim(),
                 request.barcode(),
                 request.isbn(),
-                request.bindingType() != null ? request.bindingType() : BindingType.BROCHURA,
+                resolvedBinding,
                 request.editionYear(),
                 request.volume(),
                 request.pages(),
                 request.catalogingSheetText(),
-                request.weightGrams(),
+                resolvedWeightGrams,
                 dimensions,
                 request.price(),
                 request.promotionalPrice(),
@@ -322,11 +334,17 @@ public class CatalogService implements CatalogUseCase {
         BigDecimal oldPromo = sku.getPromotionalPrice();
         BigDecimal oldCost = sku.getCostPrice();
 
-        Dimensions dimensions = new Dimensions(
-                request.height() != null ? request.height() : sku.getDimensions().height(),
-                request.width() != null ? request.width() : sku.getDimensions().width(),
-                request.depth() != null ? request.depth() : sku.getDimensions().depth()
-        );
+        BindingType effectiveBinding = request.bindingType() != null ? request.bindingType() : sku.getBindingType();
+        boolean isDigital = effectiveBinding == BindingType.DIGITAL_EBOOK;
+
+        Dimensions dimensions = isDigital
+                ? Dimensions.zero()
+                : new Dimensions(
+                        request.height() != null ? request.height() : sku.getDimensions().height(),
+                        request.width() != null ? request.width() : sku.getDimensions().width(),
+                        request.depth() != null ? request.depth() : sku.getDimensions().depth()
+                );
+        int resolvedWeightGrams = isDigital ? 0 : Math.max(0, request.weightGrams());
 
         if (request.bundleItems() != null) {
             List<BundleItem> bundleItems = new ArrayList<>();
@@ -334,19 +352,25 @@ public class CatalogService implements CatalogUseCase {
                 Sku itemSku = skuRepository.findById(bReq.itemSkuId())
                         .orElseThrow(() -> new BusinessException("Item constituinte do kit não encontrado: " + bReq.itemSkuId()));
 
+                String itemTitle = productRepository.findById(itemSku.getProductId())
+                        .map(Product::getTitle)
+                        .orElse("Componente " + itemSku.getSkuCode());
+
                 bundleItems.add(new BundleItem(
                         UUID.randomUUID(),
                         sku.getTenantId(),
                         sku.getId(),
                         itemSku.getId(),
                         itemSku.getSkuCode(),
-                        "Componente " + itemSku.getSkuCode(),
+                        itemTitle,
                         itemSku.getPrice(),
                         itemSku.getNcm(),
                         itemSku.getCfop(),
                         bReq.quantity(),
                         bReq.bundleType(),
-                        bReq.discountPercentage()
+                        bReq.discountPercentage(),
+                        bReq.fiscalAllocationPercentage(),
+                        bReq.fiscalAllocatedAmount()
                 ));
             }
             sku.setBundleItems(bundleItems);
@@ -360,7 +384,7 @@ public class CatalogService implements CatalogUseCase {
                 request.volume(),
                 request.pages(),
                 request.catalogingSheetText(),
-                request.weightGrams(),
+                resolvedWeightGrams,
                 dimensions,
                 request.price(),
                 request.promotionalPrice(),
@@ -483,7 +507,8 @@ public class CatalogService implements CatalogUseCase {
 
     @Override
     public CatalogDto.PresignedUrlResponse generateEbookUploadUrl(UUID tenantId, UUID skuId, String fileName, String contentType) {
-        String key = "tenants/" + tenantId + "/ebooks/" + skuId + "/" + UUID.randomUUID() + "-" + fileName;
+        String safeFileName = (fileName != null && !fileName.isBlank()) ? fileName.replace(",", "_") : "ebook.pdf";
+        String key = "tenants/" + tenantId + "/ebooks/" + skuId + "/" + UUID.randomUUID() + "-" + safeFileName;
         Duration duration = Duration.ofMinutes(15);
         String uploadUrl = storagePort.generatePresignedUploadUrl(ebooksBucket, key, duration);
         return new CatalogDto.PresignedUrlResponse(uploadUrl, key, duration.toSeconds());

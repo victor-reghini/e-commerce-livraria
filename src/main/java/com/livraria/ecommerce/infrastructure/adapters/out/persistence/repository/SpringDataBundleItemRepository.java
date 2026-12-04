@@ -10,6 +10,7 @@ import java.util.UUID;
 @Repository
 public interface SpringDataBundleItemRepository extends JpaRepository<BundleItemJpaEntity, UUID> {
     List<BundleItemJpaEntity> findAllByBundleSkuId(UUID bundleSkuId);
+    List<BundleItemJpaEntity> findAllByTenantId(UUID tenantId);
     void deleteAllByBundleSkuId(UUID bundleSkuId);
 }
 

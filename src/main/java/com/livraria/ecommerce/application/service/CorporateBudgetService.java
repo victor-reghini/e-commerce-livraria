@@ -20,11 +20,13 @@ import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockMovementJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
@@ -42,7 +44,10 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -61,6 +66,9 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
 
     @Autowired(required = false)
     private PagarmeGatewayPort pagarmeGateway;
+
+    @Autowired(required = false)
+    private SpringDataBundleItemRepository bundleItemRepository;
 
     @Autowired
     public CorporateBudgetService(CorporateBudgetRepositoryPort budgetRepository,
@@ -216,15 +224,45 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 .orElseGet(() -> companyRepository.findAllByTenantId(tenantId).stream().findFirst()
                         .orElseThrow(() -> new BusinessException("Nenhuma empresa configurada para expedição.")));
 
-        // Verificar e debitar estoque para os itens do orçamento
+        // Verificar e debitar estoque para os itens do orçamento (expandindo kits)
+        record BudgetStockDemand(UUID skuId, int quantity, String reasonSuffix, String label) {}
+        List<BudgetStockDemand> expandedDemands = new ArrayList<>();
+        Map<UUID, Integer> totalRequiredBySku = new LinkedHashMap<>();
+        Map<UUID, String> labelBySku = new HashMap<>();
+
         for (CorporateBudgetItem item : budget.getItems()) {
-            StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), item.getSkuId())
-                    .orElseThrow(() -> new BusinessException("Estoque não localizado para: " + item.getProductTitle()));
-            if (stock.getQuantity() - stock.getReservedQuantity() < item.getQuantity()) {
-                throw new BusinessException("Estoque insuficiente para faturar item: " + item.getProductTitle());
+            List<BundleItemJpaEntity> bundleItems = bundleItemRepository != null
+                    ? bundleItemRepository.findAllByBundleSkuId(item.getSkuId())
+                    : List.of();
+            if (bundleItems.isEmpty()) {
+                expandedDemands.add(new BudgetStockDemand(item.getSkuId(), item.getQuantity(), "", item.getProductTitle()));
+                totalRequiredBySku.merge(item.getSkuId(), item.getQuantity(), Integer::sum);
+                labelBySku.putIfAbsent(item.getSkuId(), item.getProductTitle());
+            } else {
+                for (BundleItemJpaEntity bi : bundleItems) {
+                    int qty = item.getQuantity() * Math.max(1, bi.getQuantity());
+                    expandedDemands.add(new BudgetStockDemand(bi.getItemSkuId(), qty, " (Kit " + item.getSkuCode() + ")", item.getProductTitle()));
+                    totalRequiredBySku.merge(bi.getItemSkuId(), qty, Integer::sum);
+                    labelBySku.putIfAbsent(bi.getItemSkuId(), item.getProductTitle());
+                }
             }
-            stock.setQuantity(stock.getQuantity() - item.getQuantity());
+        }
+
+        for (Map.Entry<UUID, Integer> entry : totalRequiredBySku.entrySet()) {
+            String label = labelBySku.getOrDefault(entry.getKey(), entry.getKey().toString());
+            StockItemJpaEntity stock = stockItemRepository
+                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), entry.getKey())
+                    .orElseThrow(() -> new BusinessException("Estoque não localizado para: " + label));
+            if (stock.getQuantity() - stock.getReservedQuantity() < entry.getValue()) {
+                throw new BusinessException("Estoque insuficiente para faturar item: " + label);
+            }
+        }
+
+        for (BudgetStockDemand demand : expandedDemands) {
+            StockItemJpaEntity stock = stockItemRepository
+                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), demand.skuId())
+                    .orElseThrow(() -> new BusinessException("Estoque não localizado para: " + demand.label()));
+            stock.setQuantity(stock.getQuantity() - demand.quantity());
             stock.setUpdatedAt(Instant.now());
             stockItemRepository.save(stock);
 
@@ -232,12 +270,12 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                     .id(UUID.randomUUID())
                     .tenantId(tenantId)
                     .companyId(fulfillmentCompany.getId())
-                    .skuId(item.getSkuId())
+                    .skuId(demand.skuId())
                     .movementType(MovementType.VENDA_ECOMMERCE.name())
-                    .quantityChange(-item.getQuantity())
+                    .quantityChange(-demand.quantity())
                     .balanceAfter(stock.getQuantity())
                     .referenceId(budget.getId())
-                    .reason("Faturamento a Prazo Orçamento " + budget.getBudgetNumber())
+                    .reason("Faturamento a Prazo Orçamento " + budget.getBudgetNumber() + demand.reasonSuffix())
                     .createdAt(Instant.now())
                     .build();
             stockMovementRepository.save(movement);

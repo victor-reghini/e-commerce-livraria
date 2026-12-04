@@ -178,5 +178,49 @@ class SkuTest {
         // A soma dos centavos reconciliados DEVE fechar perfeitamente em 100.00
         assertEquals(new BigDecimal("100.00"), sum);
     }
+
+    @Test
+    void shouldHonorCustomFiscalAllocationAndNeverProduceNegativeOnZeroPricedItems() {
+        UUID bundleSkuId = UUID.randomUUID();
+
+        // Itens sem preço (R$ 0,00) no final não podem receber ajuste negativo (-0,01)
+        BundleItem item1 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I1", "Vol I", new BigDecimal("50.00"), "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO);
+        BundleItem item2 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I2", "Vol II", new BigDecimal("30.00"), "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO);
+        BundleItem item3 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I3", "Vol III", BigDecimal.ZERO, "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO);
+        BundleItem item4 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I4", "Vol IV", BigDecimal.ZERO, "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO);
+
+        Sku autoBundle = new Sku(
+                bundleSkuId, tenantId, productId, "KIT-ZERO-TAIL", null, null,
+                BindingType.OUTRO, null, null, null, null, 300,
+                Dimensions.zero(), new BigDecimal("25.00"), null, BigDecimal.ZERO,
+                "4901.99.00", "5102", true,
+                List.of(item1, item2, item3, item4), null, Collections.emptyList(), Instant.now(), Instant.now()
+        );
+
+        List<FiscalDecompositionItem> autoDecomp = autoBundle.decomposeBundleForFiscal(new BigDecimal("25.00"));
+        assertEquals(new BigDecimal("15.63"), autoDecomp.get(0).proportionalTotal());
+        assertEquals(new BigDecimal("9.37"), autoDecomp.get(1).proportionalTotal());
+        assertEquals(new BigDecimal("0.00"), autoDecomp.get(2).proportionalTotal());
+        assertEquals(new BigDecimal("0.00"), autoDecomp.get(3).proportionalTotal());
+
+        // Agora com rateio fiscal customizado igualitário (R$ 6,25 cada)
+        BundleItem custom1 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I1", "Vol I", new BigDecimal("50.00"), "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO, new BigDecimal("25.00"), new BigDecimal("6.25"));
+        BundleItem custom2 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I2", "Vol II", new BigDecimal("30.00"), "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO, new BigDecimal("25.00"), new BigDecimal("6.25"));
+        BundleItem custom3 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I3", "Vol III", BigDecimal.ZERO, "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO, new BigDecimal("25.00"), new BigDecimal("6.25"));
+        BundleItem custom4 = new BundleItem(UUID.randomUUID(), tenantId, bundleSkuId, UUID.randomUUID(), "I4", "Vol IV", BigDecimal.ZERO, "4901.99.00", "5102", 1, BundleType.DYNAMIC_VIRTUAL, BigDecimal.ZERO, new BigDecimal("25.00"), new BigDecimal("6.25"));
+
+        Sku customBundle = new Sku(
+                bundleSkuId, tenantId, productId, "KIT-CUSTOM", null, null,
+                BindingType.OUTRO, null, null, null, null, 300,
+                Dimensions.zero(), new BigDecimal("25.00"), null, BigDecimal.ZERO,
+                "4901.99.00", "5102", true,
+                List.of(custom1, custom2, custom3, custom4), null, Collections.emptyList(), Instant.now(), Instant.now()
+        );
+
+        List<FiscalDecompositionItem> customDecomp = customBundle.decomposeBundleForFiscal(new BigDecimal("25.00"));
+        for (FiscalDecompositionItem fi : customDecomp) {
+            assertEquals(new BigDecimal("6.25"), fi.proportionalTotal());
+        }
+    }
 }
 

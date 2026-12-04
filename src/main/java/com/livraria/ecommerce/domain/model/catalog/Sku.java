@@ -156,35 +156,98 @@ public class Sku {
         if (invoicedTotal == null || invoicedTotal.compareTo(BigDecimal.ZERO) <= 0) {
             invoicedTotal = getEffectivePrice();
         }
+        invoicedTotal = invoicedTotal.setScale(2, RoundingMode.HALF_UP);
 
-        BigDecimal originalItemsTotal = BigDecimal.ZERO;
-        for (BundleItem item : bundleItems) {
-            BigDecimal lineTotal = item.getItemPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
-            originalItemsTotal = originalItemsTotal.add(lineTotal);
+        int count = bundleItems.size();
+        BigDecimal[] lineTotals = new BigDecimal[count];
+
+        boolean hasCustomAmount = bundleItems.stream().anyMatch(it -> it.getFiscalAllocatedAmount() != null);
+        boolean hasCustomPct = bundleItems.stream().anyMatch(it -> it.getFiscalAllocationPercentage() != null);
+
+        BigDecimal customAmountSum = BigDecimal.ZERO;
+        if (hasCustomAmount) {
+            for (BundleItem item : bundleItems) {
+                if (item.getFiscalAllocatedAmount() != null && item.getFiscalAllocatedAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    customAmountSum = customAmountSum.add(item.getFiscalAllocatedAmount().setScale(2, RoundingMode.HALF_UP));
+                }
+            }
+        }
+
+        if (hasCustomAmount && customAmountSum.compareTo(invoicedTotal) == 0) {
+            for (int i = 0; i < count; i++) {
+                BigDecimal amt = bundleItems.get(i).getFiscalAllocatedAmount();
+                lineTotals[i] = (amt != null && amt.compareTo(BigDecimal.ZERO) > 0)
+                        ? amt.setScale(2, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            }
+        } else {
+            BigDecimal[] weights = new BigDecimal[count];
+            BigDecimal totalWeight = BigDecimal.ZERO;
+
+            if (hasCustomAmount && customAmountSum.compareTo(BigDecimal.ZERO) > 0) {
+                for (int i = 0; i < count; i++) {
+                    BigDecimal amt = bundleItems.get(i).getFiscalAllocatedAmount();
+                    weights[i] = (amt != null && amt.compareTo(BigDecimal.ZERO) > 0) ? amt : BigDecimal.ZERO;
+                    totalWeight = totalWeight.add(weights[i]);
+                }
+            } else if (hasCustomPct) {
+                for (int i = 0; i < count; i++) {
+                    BigDecimal pct = bundleItems.get(i).getFiscalAllocationPercentage();
+                    weights[i] = (pct != null && pct.compareTo(BigDecimal.ZERO) > 0) ? pct : BigDecimal.ZERO;
+                    totalWeight = totalWeight.add(weights[i]);
+                }
+            }
+
+            if (totalWeight.compareTo(BigDecimal.ZERO) <= 0) {
+                for (int i = 0; i < count; i++) {
+                    BundleItem item = bundleItems.get(i);
+                    weights[i] = item.getItemPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
+                    if (weights[i].compareTo(BigDecimal.ZERO) < 0) {
+                        weights[i] = BigDecimal.ZERO;
+                    }
+                    totalWeight = totalWeight.add(weights[i]);
+                }
+            }
+
+            if (totalWeight.compareTo(BigDecimal.ZERO) <= 0) {
+                for (int i = 0; i < count; i++) {
+                    weights[i] = BigDecimal.ONE;
+                }
+                totalWeight = BigDecimal.valueOf(count);
+            }
+
+            BigDecimal sumRounded = BigDecimal.ZERO;
+            for (int i = 0; i < count; i++) {
+                lineTotals[i] = invoicedTotal.multiply(weights[i]).divide(totalWeight, 2, RoundingMode.HALF_UP);
+                sumRounded = sumRounded.add(lineTotals[i]);
+            }
+
+            BigDecimal diff = invoicedTotal.subtract(sumRounded);
+            if (diff.compareTo(BigDecimal.ZERO) != 0) {
+                int targetIdx = -1;
+                for (int i = count - 1; i >= 0; i--) {
+                    if (lineTotals[i].add(diff).compareTo(BigDecimal.ZERO) >= 0
+                            && (lineTotals[i].compareTo(BigDecimal.ZERO) > 0 || diff.compareTo(BigDecimal.ZERO) > 0)) {
+                        targetIdx = i;
+                        break;
+                    }
+                }
+                if (targetIdx < 0) {
+                    targetIdx = 0;
+                    for (int i = 1; i < count; i++) {
+                        if (lineTotals[i].compareTo(lineTotals[targetIdx]) > 0) {
+                            targetIdx = i;
+                        }
+                    }
+                }
+                lineTotals[targetIdx] = lineTotals[targetIdx].add(diff);
+            }
         }
 
         List<FiscalDecompositionItem> results = new ArrayList<>();
-        BigDecimal accumulatedProportionalTotal = BigDecimal.ZERO;
-
-        for (int i = 0; i < bundleItems.size(); i++) {
+        for (int i = 0; i < count; i++) {
             BundleItem item = bundleItems.get(i);
-            boolean isLast = (i == bundleItems.size() - 1);
-
-            BigDecimal lineProportionalTotal;
-            if (isLast) {
-                // Ajuste de arredondamento no último item para soma exata
-                lineProportionalTotal = invoicedTotal.subtract(accumulatedProportionalTotal);
-            } else {
-                if (originalItemsTotal.compareTo(BigDecimal.ZERO) > 0) {
-                    BigDecimal lineOriginal = item.getItemPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
-                    lineProportionalTotal = invoicedTotal.multiply(lineOriginal)
-                            .divide(originalItemsTotal, 2, RoundingMode.HALF_UP);
-                } else {
-                    lineProportionalTotal = invoicedTotal.divide(BigDecimal.valueOf(bundleItems.size()), 2, RoundingMode.HALF_UP);
-                }
-                accumulatedProportionalTotal = accumulatedProportionalTotal.add(lineProportionalTotal);
-            }
-
+            BigDecimal lineProportionalTotal = lineTotals[i];
             BigDecimal unitPrice = lineProportionalTotal.divide(BigDecimal.valueOf(item.getQuantity()), 2, RoundingMode.HALF_UP);
 
             results.add(new FiscalDecompositionItem(

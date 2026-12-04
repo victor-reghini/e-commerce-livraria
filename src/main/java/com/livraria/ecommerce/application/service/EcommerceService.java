@@ -15,7 +15,9 @@ import com.livraria.ecommerce.domain.model.ecommerce.PaymentGateway;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentTransactionResult;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
+import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
+import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
 import com.livraria.ecommerce.domain.model.stock.MovementType;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
@@ -24,11 +26,13 @@ import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
 import com.livraria.ecommerce.domain.port.out.ShippingCalculatorPort;
 import com.livraria.ecommerce.domain.port.out.WebhookEventRepositoryPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockMovementJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
@@ -47,6 +51,8 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,6 +77,9 @@ public class EcommerceService implements EcommerceUseCase {
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper objectMapper;
     private final AuditUseCase auditUseCase;
+
+    @Autowired(required = false)
+    private SpringDataBundleItemRepository bundleItemRepository;
 
     @Autowired
     public EcommerceService(CartRepositoryPort cartRepository,
@@ -186,13 +195,28 @@ public class EcommerceService implements EcommerceUseCase {
 
         int totalWeight = 0;
         double maxHeight = 23.0, maxWidth = 16.0, totalDepth = 0;
+        boolean allDigital = true;
 
         for (CartItem item : cart.getItems()) {
             SkuJpaEntity sku = skuRepository.findById(item.getSkuId()).orElse(null);
+            if (sku != null && isDigitalSku(sku)) {
+                continue;
+            }
+            allDigital = false;
             if (sku != null) {
                 totalWeight += (sku.getWeightGrams() * item.getQuantity());
                 totalDepth += (2.5 * item.getQuantity());
             }
+        }
+
+        if (allDigital) {
+            return List.of(ShippingQuote.available(
+                    ShippingCarrier.RETIRADA,
+                    ShippingService.RETIRADA_BALCAO,
+                    "Entrega Digital (Download Imediato)",
+                    BigDecimal.ZERO,
+                    0
+            ));
         }
 
         return shippingCalculator.calculate(tenantId, originZip, destinationZip,
@@ -214,13 +238,22 @@ public class EcommerceService implements EcommerceUseCase {
                 .orElseGet(() -> companyRepository.findAllByTenantId(tenantId).stream().findFirst()
                         .orElseThrow(() -> new BusinessException("Nenhuma empresa configurada para expedição.")));
 
-        // Validar estoque disponível para todos os itens
+        // Validar estoque disponível para todos os itens (expandindo kits para seus componentes)
+        Map<UUID, Integer> requiredBySku = new LinkedHashMap<>();
+        Map<UUID, String> labelBySku = new HashMap<>();
         for (CartItem item : cart.getItems()) {
+            for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
+                requiredBySku.merge(demand.skuId(), demand.quantity(), Integer::sum);
+                labelBySku.putIfAbsent(demand.skuId(), demand.label());
+            }
+        }
+        for (Map.Entry<UUID, Integer> entry : requiredBySku.entrySet()) {
+            String label = labelBySku.getOrDefault(entry.getKey(), entry.getKey().toString());
             StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), item.getSkuId())
-                    .orElseThrow(() -> new BusinessException("Item " + item.getProductTitle() + " sem estoque disponível para expedição."));
-            if (stock.getQuantity() - stock.getReservedQuantity() < item.getQuantity()) {
-                throw new BusinessException("Estoque insuficiente para o produto: " + item.getProductTitle());
+                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), entry.getKey())
+                    .orElseThrow(() -> new BusinessException("Item " + label + " sem estoque disponível para expedição."));
+            if (stock.getQuantity() - stock.getReservedQuantity() < entry.getValue()) {
+                throw new BusinessException("Estoque insuficiente para o produto: " + label);
             }
         }
 
@@ -603,102 +636,48 @@ public class EcommerceService implements EcommerceUseCase {
 
     // --- Auxiliares de Estoque ---
 
+    private record StockDemand(UUID skuId, int quantity, String reasonSuffix, String label) {}
+
+    private boolean isDigitalSku(SkuJpaEntity sku) {
+        return sku != null && "DIGITAL_EBOOK".equalsIgnoreCase(sku.getBindingType());
+    }
+
+    private List<StockDemand> expandStockDemands(UUID skuId, int quantity, String skuCode, String title) {
+        List<BundleItemJpaEntity> bundleItems = bundleItemRepository != null
+                ? bundleItemRepository.findAllByBundleSkuId(skuId)
+                : List.of();
+        if (bundleItems.isEmpty()) {
+            boolean digital = skuRepository.findById(skuId).map(this::isDigitalSku).orElse(false);
+            if (digital) {
+                return List.of();
+            }
+            return List.of(new StockDemand(skuId, quantity, "", title != null ? title : skuCode));
+        }
+        List<StockDemand> demands = new ArrayList<>();
+        for (BundleItemJpaEntity bi : bundleItems) {
+            boolean componentDigital = skuRepository.findById(bi.getItemSkuId())
+                    .map(this::isDigitalSku)
+                    .orElse(false);
+            if (componentDigital) {
+                continue;
+            }
+            demands.add(new StockDemand(
+                    bi.getItemSkuId(),
+                    quantity * Math.max(1, bi.getQuantity()),
+                    " (Kit " + skuCode + ")",
+                    title != null ? title : skuCode
+            ));
+        }
+        return demands;
+    }
+
     private void decrementStockForOrder(UUID tenantId, UUID companyId, Order order) {
         for (OrderItem item : order.getItems()) {
-            StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, item.getSkuId())
-                    .orElseThrow(() -> new BusinessException("Estoque não localizado para SKU: " + item.getSkuCode()));
-            stock.setQuantity(stock.getQuantity() - item.getQuantity());
-            stock.setUpdatedAt(Instant.now());
-            stockItemRepository.save(stock);
-
-            StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
-                    .id(UUID.randomUUID())
-                    .tenantId(tenantId)
-                    .companyId(companyId)
-                    .skuId(item.getSkuId())
-                    .movementType(MovementType.VENDA_ECOMMERCE.name())
-                    .quantityChange(-item.getQuantity())
-                    .balanceAfter(stock.getQuantity())
-                    .referenceId(order.getId())
-                    .reason("Venda E-commerce Pedido " + order.getOrderNumber())
-                    .createdAt(Instant.now())
-                    .build();
-            stockMovementRepository.save(movement);
-        }
-    }
-
-    private void reserveStockForOrder(UUID tenantId, UUID companyId, Order order) {
-        for (OrderItem item : order.getItems()) {
-            StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, item.getSkuId())
-                    .orElseThrow(() -> new BusinessException("Estoque não localizado para SKU: " + item.getSkuCode()));
-            stock.setReservedQuantity(stock.getReservedQuantity() + item.getQuantity());
-            stock.setUpdatedAt(Instant.now());
-            stockItemRepository.save(stock);
-
-            StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
-                    .id(UUID.randomUUID())
-                    .tenantId(tenantId)
-                    .companyId(companyId)
-                    .skuId(item.getSkuId())
-                    .movementType(MovementType.RESERVA.name())
-                    .quantityChange(item.getQuantity())
-                    .balanceAfter(stock.getQuantity() - stock.getReservedQuantity())
-                    .referenceId(order.getId())
-                    .reason("Reserva para Pedido E-commerce " + order.getOrderNumber())
-                    .createdAt(Instant.now())
-                    .build();
-            stockMovementRepository.save(movement);
-        }
-    }
-
-    private void releaseReservationAndDecrementStock(UUID tenantId, UUID companyId, Order order) {
-        for (OrderItem item : order.getItems()) {
-            StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, item.getSkuId())
-                    .orElseThrow();
-            stock.setReservedQuantity(Math.max(0, stock.getReservedQuantity() - item.getQuantity()));
-            stock.setQuantity(stock.getQuantity() - item.getQuantity());
-            stock.setUpdatedAt(Instant.now());
-            stockItemRepository.save(stock);
-
-            StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
-                    .id(UUID.randomUUID())
-                    .tenantId(tenantId)
-                    .companyId(companyId)
-                    .skuId(item.getSkuId())
-                    .movementType(MovementType.VENDA_ECOMMERCE.name())
-                    .quantityChange(-item.getQuantity())
-                    .balanceAfter(stock.getQuantity())
-                    .referenceId(order.getId())
-                    .reason("Compensação de Pagamento Pedido " + order.getOrderNumber())
-                    .createdAt(Instant.now())
-                    .build();
-            stockMovementRepository.save(movement);
-        }
-    }
-
-    private void cancelReservationForOrder(UUID tenantId, UUID companyId, Order order) {
-        for (OrderItem item : order.getItems()) {
-            StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, item.getSkuId())
-                    .orElse(null);
-            if (stock != null) {
-                stock.setReservedQuantity(Math.max(0, stock.getReservedQuantity() - item.getQuantity()));
-                stock.setUpdatedAt(Instant.now());
-                stockItemRepository.save(stock);
-            }
-        }
-    }
-
-    private void restockOrder(UUID tenantId, UUID companyId, Order order) {
-        for (OrderItem item : order.getItems()) {
-            StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, item.getSkuId())
-                    .orElse(null);
-            if (stock != null) {
-                stock.setQuantity(stock.getQuantity() + item.getQuantity());
+            for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
+                StockItemJpaEntity stock = stockItemRepository
+                        .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
+                        .orElseThrow(() -> new BusinessException("Estoque não localizado para SKU: " + item.getSkuCode()));
+                stock.setQuantity(stock.getQuantity() - demand.quantity());
                 stock.setUpdatedAt(Instant.now());
                 stockItemRepository.save(stock);
 
@@ -706,15 +685,114 @@ public class EcommerceService implements EcommerceUseCase {
                         .id(UUID.randomUUID())
                         .tenantId(tenantId)
                         .companyId(companyId)
-                        .skuId(item.getSkuId())
-                        .movementType(MovementType.ENTRADA_AVULSA.name())
-                        .quantityChange(item.getQuantity())
+                        .skuId(demand.skuId())
+                        .movementType(MovementType.VENDA_ECOMMERCE.name())
+                        .quantityChange(-demand.quantity())
                         .balanceAfter(stock.getQuantity())
                         .referenceId(order.getId())
-                        .reason("Estorno / Cancelamento Pedido " + order.getOrderNumber())
+                        .reason("Venda E-commerce Pedido " + order.getOrderNumber() + demand.reasonSuffix())
                         .createdAt(Instant.now())
                         .build();
                 stockMovementRepository.save(movement);
+            }
+        }
+    }
+
+    private void reserveStockForOrder(UUID tenantId, UUID companyId, Order order) {
+        for (OrderItem item : order.getItems()) {
+            for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
+                StockItemJpaEntity stock = stockItemRepository
+                        .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
+                        .orElseThrow(() -> new BusinessException("Estoque não localizado para SKU: " + item.getSkuCode()));
+                stock.setReservedQuantity(stock.getReservedQuantity() + demand.quantity());
+                stock.setUpdatedAt(Instant.now());
+                stockItemRepository.save(stock);
+
+                StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
+                        .id(UUID.randomUUID())
+                        .tenantId(tenantId)
+                        .companyId(companyId)
+                        .skuId(demand.skuId())
+                        .movementType(MovementType.RESERVA.name())
+                        .quantityChange(demand.quantity())
+                        .balanceAfter(stock.getQuantity() - stock.getReservedQuantity())
+                        .referenceId(order.getId())
+                        .reason("Reserva para Pedido E-commerce " + order.getOrderNumber() + demand.reasonSuffix())
+                        .createdAt(Instant.now())
+                        .build();
+                stockMovementRepository.save(movement);
+            }
+        }
+    }
+
+    private void releaseReservationAndDecrementStock(UUID tenantId, UUID companyId, Order order) {
+        for (OrderItem item : order.getItems()) {
+            for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
+                StockItemJpaEntity stock = stockItemRepository
+                        .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
+                        .orElseThrow();
+                stock.setReservedQuantity(Math.max(0, stock.getReservedQuantity() - demand.quantity()));
+                stock.setQuantity(stock.getQuantity() - demand.quantity());
+                stock.setUpdatedAt(Instant.now());
+                stockItemRepository.save(stock);
+
+                StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
+                        .id(UUID.randomUUID())
+                        .tenantId(tenantId)
+                        .companyId(companyId)
+                        .skuId(demand.skuId())
+                        .movementType(MovementType.VENDA_ECOMMERCE.name())
+                        .quantityChange(-demand.quantity())
+                        .balanceAfter(stock.getQuantity())
+                        .referenceId(order.getId())
+                        .reason("Compensação de Pagamento Pedido " + order.getOrderNumber() + demand.reasonSuffix())
+                        .createdAt(Instant.now())
+                        .build();
+                stockMovementRepository.save(movement);
+            }
+        }
+    }
+
+    private void cancelReservationForOrder(UUID tenantId, UUID companyId, Order order) {
+        for (OrderItem item : order.getItems()) {
+            for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
+                StockItemJpaEntity stock = stockItemRepository
+                        .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
+                        .orElse(null);
+                if (stock != null) {
+                    stock.setReservedQuantity(Math.max(0, stock.getReservedQuantity() - demand.quantity()));
+                    stock.setUpdatedAt(Instant.now());
+                    stockItemRepository.save(stock);
+                }
+            }
+        }
+    }
+
+    private void restockOrder(UUID tenantId, UUID companyId, Order order) {
+        for (OrderItem item : order.getItems()) {
+            for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
+                StockItemJpaEntity stock = stockItemRepository
+                        .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
+                        .orElse(null);
+                if (stock != null) {
+                    stock.setQuantity(stock.getQuantity() + demand.quantity());
+                    stock.setUpdatedAt(Instant.now());
+                    stockItemRepository.save(stock);
+
+                    StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
+                            .id(UUID.randomUUID())
+                            .tenantId(tenantId)
+                            .companyId(companyId)
+                            .skuId(demand.skuId())
+                            .movementType(MovementType.ENTRADA_AVULSA.name())
+                            .quantityChange(demand.quantity())
+                            .balanceAfter(stock.getQuantity())
+                            .referenceId(order.getId())
+                            .reason("Estorno / Cancelamento Pedido " + order.getOrderNumber() + demand.reasonSuffix())
+                            .createdAt(Instant.now())
+                            .build();
+                    stockMovementRepository.save(movement);
+                }
             }
         }
     }

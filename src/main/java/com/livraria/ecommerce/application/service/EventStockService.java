@@ -20,10 +20,12 @@ import com.livraria.ecommerce.domain.port.out.BlindAuditRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockItemJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
@@ -60,6 +62,9 @@ public class EventStockService implements EventStockUseCase {
     private final SpringDataSkuRepository skuRepository;
     private final SpringDataProductRepository productRepository;
     private final AuditUseCase auditUseCase;
+
+    @Autowired(required = false)
+    private SpringDataBundleItemRepository bundleItemRepository;
 
     @Autowired
     public EventStockService(StockTransferRepositoryPort transferRepository,
@@ -439,6 +444,23 @@ public class EventStockService implements EventStockUseCase {
         for (StockItemJpaEntity item : items) {
             int available = Math.max(0, item.getQuantity() - item.getReservedQuantity());
             availableBySku.put(item.getSkuId(), available);
+        }
+        if (bundleItemRepository != null) {
+            Map<UUID, List<BundleItemJpaEntity>> byBundle = new HashMap<>();
+            for (BundleItemJpaEntity bi : bundleItemRepository.findAllByTenantId(tenantId)) {
+                byBundle.computeIfAbsent(bi.getBundleSkuId(), k -> new ArrayList<>()).add(bi);
+            }
+            for (Map.Entry<UUID, List<BundleItemJpaEntity>> entry : byBundle.entrySet()) {
+                UUID bundleSkuId = entry.getKey();
+                if (availableBySku.getOrDefault(bundleSkuId, 0) <= 0) {
+                    int minKits = Integer.MAX_VALUE;
+                    for (BundleItemJpaEntity bi : entry.getValue()) {
+                        int compAvail = availableBySku.getOrDefault(bi.getItemSkuId(), 0);
+                        minKits = Math.min(minKits, compAvail / Math.max(1, bi.getQuantity()));
+                    }
+                    availableBySku.put(bundleSkuId, minKits == Integer.MAX_VALUE ? 0 : Math.max(0, minKits));
+                }
+            }
         }
         return availableBySku;
     }

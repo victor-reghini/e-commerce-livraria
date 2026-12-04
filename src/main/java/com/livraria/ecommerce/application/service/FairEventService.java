@@ -24,6 +24,7 @@ import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventDeviationJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventFinancialEntryJpaEntity;
@@ -32,6 +33,7 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.Fai
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.StockItemJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventDeviationRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventFinancialEntryRepository;
@@ -41,6 +43,7 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,6 +87,9 @@ public class FairEventService {
     private final PosSaleRepositoryPort saleRepository;
     private final CompanyUseCase companyUseCase;
     private final PosUseCase posUseCase;
+
+    @Autowired(required = false)
+    private SpringDataBundleItemRepository bundleItemRepository;
 
     public FairEventService(SpringDataFairEventRepository eventRepository,
                             SpringDataFairEventProductRepository eventProductRepository,
@@ -174,15 +180,25 @@ public class FairEventService {
             priceBySku.put(sku.getId(), eventPrice);
         }
 
-        if (!requestedBySku.isEmpty()) {
+        Map<UUID, Integer> physicalOriginDemand = new LinkedHashMap<>();
+        Map<UUID, String> sourceCodeByPhysical = new HashMap<>();
+        for (Map.Entry<UUID, Integer> entry : requestedBySku.entrySet()) {
+            SkuJpaEntity sourceSku = skuById.get(entry.getKey());
+            for (Map.Entry<UUID, Integer> exp : expandBundleStock(entry.getKey(), entry.getValue()).entrySet()) {
+                physicalOriginDemand.merge(exp.getKey(), exp.getValue(), Integer::sum);
+                sourceCodeByPhysical.putIfAbsent(exp.getKey(), sourceSku.getSkuCode());
+            }
+        }
+
+        if (!physicalOriginDemand.isEmpty()) {
             if (originCompanyId == null) {
                 throw new BusinessException("Selecione o estoque principal de origem para separar os produtos.");
             }
-            for (Map.Entry<UUID, Integer> entry : requestedBySku.entrySet()) {
-                SkuJpaEntity sku = skuById.get(entry.getKey());
-                int available = stockRepository.getAvailableStock(tenantId, originCompanyId, sku.getId());
+            for (Map.Entry<UUID, Integer> entry : physicalOriginDemand.entrySet()) {
+                int available = stockRepository.getAvailableStock(tenantId, originCompanyId, entry.getKey());
                 if (available < entry.getValue()) {
-                    throw new BusinessException("Estoque disponível insuficiente para o SKU '" + sku.getSkuCode()
+                    String missingSkuCode = sourceCodeByPhysical.getOrDefault(entry.getKey(), entry.getKey().toString());
+                    throw new BusinessException("Estoque disponível insuficiente para o SKU '" + missingSkuCode
                             + "'. Disponível: " + available + ", Solicitado: " + entry.getValue());
                 }
             }
@@ -222,8 +238,10 @@ public class FairEventService {
         for (Map.Entry<UUID, Integer> entry : requestedBySku.entrySet()) {
             UUID skuId = entry.getKey();
             int qty = entry.getValue();
-            movePhysicalStock(tenantId, originCompanyId, createdCompany.getId(), skuId, qty,
-                    ev.getId(), "Separação inicial para evento " + ev.getName(), userId);
+            for (Map.Entry<UUID, Integer> exp : expandBundleStock(skuId, qty).entrySet()) {
+                movePhysicalStock(tenantId, originCompanyId, createdCompany.getId(), exp.getKey(), exp.getValue(),
+                        ev.getId(), "Separação inicial para evento " + ev.getName(), userId);
+            }
 
             eventProductRepository.save(FairEventProductJpaEntity.builder()
                     .id(UUID.randomUUID())
@@ -313,11 +331,21 @@ public class FairEventService {
             priceBySku.put(sku.getId(), eventPrice);
         }
 
+        Map<UUID, Integer> physicalAddDemand = new LinkedHashMap<>();
+        Map<UUID, String> sourceCodeByPhysical = new HashMap<>();
         for (Map.Entry<UUID, Integer> entry : requestedBySku.entrySet()) {
             SkuJpaEntity sku = skuById.get(entry.getKey());
-            int available = stockRepository.getAvailableStock(tenantId, originCompanyId, sku.getId());
+            for (Map.Entry<UUID, Integer> exp : expandBundleStock(entry.getKey(), entry.getValue()).entrySet()) {
+                physicalAddDemand.merge(exp.getKey(), exp.getValue(), Integer::sum);
+                sourceCodeByPhysical.putIfAbsent(exp.getKey(), sku.getSkuCode());
+            }
+        }
+
+        for (Map.Entry<UUID, Integer> entry : physicalAddDemand.entrySet()) {
+            int available = stockRepository.getAvailableStock(tenantId, originCompanyId, entry.getKey());
             if (available < entry.getValue()) {
-                throw new BusinessException("Estoque disponível insuficiente para o SKU '" + sku.getSkuCode()
+                String code = sourceCodeByPhysical.getOrDefault(entry.getKey(), entry.getKey().toString());
+                throw new BusinessException("Estoque disponível insuficiente para o SKU '" + code
                         + "'. Disponível: " + available + ", Solicitado: " + entry.getValue());
             }
         }
@@ -326,8 +354,10 @@ public class FairEventService {
         for (Map.Entry<UUID, Integer> entry : requestedBySku.entrySet()) {
             UUID skuId = entry.getKey();
             int qty = entry.getValue();
-            movePhysicalStock(tenantId, originCompanyId, ev.getCompanyId(), skuId, qty,
-                    ev.getId(), "Reposição de estoque para evento " + ev.getName(), userId);
+            for (Map.Entry<UUID, Integer> exp : expandBundleStock(skuId, qty).entrySet()) {
+                movePhysicalStock(tenantId, originCompanyId, ev.getCompanyId(), exp.getKey(), exp.getValue(),
+                        ev.getId(), "Reposição de estoque para evento " + ev.getName(), userId);
+            }
 
             FairEventProductJpaEntity existing = eventProductRepository.findByEventIdAndSkuId(ev.getId(), skuId).orElse(null);
             if (existing != null) {
@@ -376,23 +406,33 @@ public class FairEventService {
             }
             int delta = request.stockDelta();
             if (delta > 0) {
-                int available = stockRepository.getAvailableStock(tenantId, originCompanyId, skuId);
-                if (available < delta) {
-                    throw new BusinessException("Estoque disponível insuficiente na origem para o SKU '" + sku.getSkuCode()
-                            + "'. Disponível: " + available + ", Solicitado: " + delta);
+                Map<UUID, Integer> expanded = expandBundleStock(skuId, delta);
+                for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
+                    int available = stockRepository.getAvailableStock(tenantId, originCompanyId, exp.getKey());
+                    if (available < exp.getValue()) {
+                        throw new BusinessException("Estoque disponível insuficiente na origem para o SKU '" + sku.getSkuCode()
+                                + "'. Disponível: " + available + ", Solicitado: " + exp.getValue());
+                    }
                 }
-                movePhysicalStock(tenantId, originCompanyId, ev.getCompanyId(), skuId, delta,
-                        ev.getId(), "Ajuste (+) de estoque no evento " + ev.getName(), userId);
+                for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
+                    movePhysicalStock(tenantId, originCompanyId, ev.getCompanyId(), exp.getKey(), exp.getValue(),
+                            ev.getId(), "Ajuste (+) de estoque no evento " + ev.getName(), userId);
+                }
                 fp.setInitialQuantity(fp.getInitialQuantity() + delta);
             } else {
                 int returnQty = Math.abs(delta);
-                int eventAvailable = stockRepository.getAvailableStock(tenantId, ev.getCompanyId(), skuId);
-                if (eventAvailable < returnQty) {
-                    throw new BusinessException("Saldo insuficiente no evento para devolver ao estoque principal. Disponível no evento: "
-                            + eventAvailable + ", Solicitado: " + returnQty);
+                Map<UUID, Integer> expanded = expandBundleStock(skuId, returnQty);
+                for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
+                    int eventAvailable = stockRepository.getAvailableStock(tenantId, ev.getCompanyId(), exp.getKey());
+                    if (eventAvailable < exp.getValue()) {
+                        throw new BusinessException("Saldo insuficiente no evento para devolver ao estoque principal. Disponível no evento: "
+                                + eventAvailable + ", Solicitado: " + exp.getValue());
+                    }
                 }
-                movePhysicalStock(tenantId, ev.getCompanyId(), originCompanyId, skuId, returnQty,
-                        ev.getId(), "Devolução parcial (-) do evento " + ev.getName(), userId);
+                for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
+                    movePhysicalStock(tenantId, ev.getCompanyId(), originCompanyId, exp.getKey(), exp.getValue(),
+                            ev.getId(), "Devolução parcial (-) do evento " + ev.getName(), userId);
+                }
                 fp.setInitialQuantity(Math.max(0, fp.getInitialQuantity() - returnQty));
             }
         }
@@ -560,10 +600,12 @@ public class FairEventService {
             throw new BusinessException("Não é possível editar uma venda já cancelada.");
         }
 
-        // Compute stock quantity deltas per SKU
-        Map<UUID, Integer> oldQtyBySku = new HashMap<>();
+        // Compute stock quantity deltas per physical SKU (expanding kits to components)
+        Map<UUID, Integer> oldPhysicalBySku = new LinkedHashMap<>();
         for (PosSaleItem item : existing.getItems()) {
-            oldQtyBySku.merge(item.getSkuId(), item.getQuantity(), Integer::sum);
+            for (Map.Entry<UUID, Integer> exp : expandBundleStock(item.getSkuId(), item.getQuantity()).entrySet()) {
+                oldPhysicalBySku.merge(exp.getKey(), exp.getValue(), Integer::sum);
+            }
         }
 
         Map<UUID, Integer> newQtyBySku = new HashMap<>();
@@ -572,25 +614,35 @@ public class FairEventService {
         }
 
         Map<UUID, SkuJpaEntity> skuById = new HashMap<>();
+        Map<UUID, Integer> newPhysicalBySku = new LinkedHashMap<>();
+        Map<UUID, String> sourceCodeByPhysical = new HashMap<>();
         for (UUID skuId : newQtyBySku.keySet()) {
             SkuJpaEntity sku = skuRepository.findById(skuId)
                     .orElseThrow(() -> new EntityNotFoundException("SKU não encontrado", skuId));
             skuById.put(skuId, sku);
 
-            int delta = newQtyBySku.get(skuId) - oldQtyBySku.getOrDefault(skuId, 0);
+            for (Map.Entry<UUID, Integer> exp : expandBundleStock(skuId, newQtyBySku.get(skuId)).entrySet()) {
+                newPhysicalBySku.merge(exp.getKey(), exp.getValue(), Integer::sum);
+                sourceCodeByPhysical.putIfAbsent(exp.getKey(), sku.getSkuCode());
+            }
+        }
+
+        for (Map.Entry<UUID, Integer> entry : newPhysicalBySku.entrySet()) {
+            int delta = entry.getValue() - oldPhysicalBySku.getOrDefault(entry.getKey(), 0);
             if (delta > 0) {
-                int available = stockRepository.getAvailableStock(tenantId, ev.getCompanyId(), skuId);
+                int available = stockRepository.getAvailableStock(tenantId, ev.getCompanyId(), entry.getKey());
                 if (available < delta) {
-                    throw new BusinessException("Estoque disponível insuficiente no evento para o SKU '" + sku.getSkuCode()
+                    String code = sourceCodeByPhysical.getOrDefault(entry.getKey(), entry.getKey().toString());
+                    throw new BusinessException("Estoque disponível insuficiente no evento para o SKU '" + code
                             + "'. Disponível adicional: " + available + ", Solicitado: " + delta);
                 }
             }
         }
 
         // Apply stock deltas (both additions back and further deductions)
-        for (Map.Entry<UUID, Integer> entry : oldQtyBySku.entrySet()) {
+        for (Map.Entry<UUID, Integer> entry : oldPhysicalBySku.entrySet()) {
             UUID skuId = entry.getKey();
-            if (!newQtyBySku.containsKey(skuId)) {
+            if (!newPhysicalBySku.containsKey(skuId)) {
                 int returnQty = entry.getValue();
                 int current = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
                 int updatedStock = current + returnQty;
@@ -602,9 +654,9 @@ public class FairEventService {
                 ));
             }
         }
-        for (Map.Entry<UUID, Integer> entry : newQtyBySku.entrySet()) {
+        for (Map.Entry<UUID, Integer> entry : newPhysicalBySku.entrySet()) {
             UUID skuId = entry.getKey();
-            int delta = entry.getValue() - oldQtyBySku.getOrDefault(skuId, 0);
+            int delta = entry.getValue() - oldPhysicalBySku.getOrDefault(skuId, 0);
             if (delta != 0) {
                 int current = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
                 int updatedStock = Math.max(0, current - delta);
@@ -768,9 +820,14 @@ public class FairEventService {
         }
 
         Instant now = Instant.now();
+        Map<UUID, List<BundleItemJpaEntity>> bundleItemsByBundleSku = loadBundleItemsByBundleSku(tenantId);
         List<FairEventProductJpaEntity> eventProducts = eventProductRepository.findAllByEventId(ev.getId());
         for (FairEventProductJpaEntity fp : eventProducts) {
-            fp.setReturnedQuantity(returnedBySku.getOrDefault(fp.getSkuId(), 0));
+            int returned = returnedBySku.getOrDefault(fp.getSkuId(), 0);
+            if (returned <= 0 && bundleItemsByBundleSku.containsKey(fp.getSkuId())) {
+                returned = computeVirtualBundleCount(bundleItemsByBundleSku.get(fp.getSkuId()), returnedBySku);
+            }
+            fp.setReturnedQuantity(returned);
             fp.setUpdatedAt(now);
             eventProductRepository.save(fp);
         }
@@ -1104,6 +1161,7 @@ public class FairEventService {
         BigDecimal totalInitialCatalogValue = BigDecimal.ZERO;
 
         List<FairEventDto.EventProductResponse> productResponses = new ArrayList<>();
+        Map<UUID, List<BundleItemJpaEntity>> bundleItemsByBundleSku = loadBundleItemsByBundleSku(tenantId);
         for (FairEventProductJpaEntity fp : fpList) {
             SkuJpaEntity sku = skuMap.get(fp.getSkuId());
             ProductJpaEntity prod = productBySkuId.get(fp.getSkuId());
@@ -1113,7 +1171,15 @@ public class FairEventService {
             String isbn = sku != null ? sku.getIsbn() : null;
             BigDecimal coverPrice = sku != null ? sku.getPrice() : BigDecimal.ZERO;
 
+            List<BundleItemJpaEntity> bundleItems = bundleItemsByBundleSku.get(fp.getSkuId());
             int currentStock = eventStockBySku.getOrDefault(fp.getSkuId(), 0);
+            if (currentStock <= 0 && bundleItems != null && !bundleItems.isEmpty()) {
+                currentStock = computeVirtualBundleCount(bundleItems, eventStockBySku);
+            }
+            int originAvailable = originAvailableBySku.getOrDefault(fp.getSkuId(), 0);
+            if (originAvailable <= 0 && bundleItems != null && !bundleItems.isEmpty()) {
+                originAvailable = computeVirtualBundleCount(bundleItems, originAvailableBySku);
+            }
             int soldQty = soldBySku.getOrDefault(fp.getSkuId(), 0);
             int donatedQty = donatedBySku.getOrDefault(fp.getSkuId(), 0);
             int devQty = devBySku.getOrDefault(fp.getSkuId(), 0);
@@ -1142,7 +1208,7 @@ public class FairEventService {
                     fp.getInitialQuantity(),
                     currentStock,
                     fp.getReturnedQuantity(),
-                    originAvailableBySku.getOrDefault(fp.getSkuId(), 0),
+                    originAvailable,
                     coverPrice,
                     fp.getEventPrice(),
                     soldQty,
@@ -1305,6 +1371,41 @@ public class FairEventService {
         return BigDecimal.valueOf(part)
                 .multiply(BigDecimal.valueOf(100))
                 .divide(divisor, 2, RoundingMode.HALF_UP);
+    }
+
+    private Map<UUID, Integer> expandBundleStock(UUID skuId, int quantity) {
+        List<BundleItemJpaEntity> bundleItems = bundleItemRepository != null
+                ? bundleItemRepository.findAllByBundleSkuId(skuId)
+                : List.of();
+        Map<UUID, Integer> expanded = new LinkedHashMap<>();
+        if (bundleItems.isEmpty()) {
+            expanded.put(skuId, quantity);
+            return expanded;
+        }
+        for (BundleItemJpaEntity bi : bundleItems) {
+            expanded.merge(bi.getItemSkuId(), quantity * Math.max(1, bi.getQuantity()), Integer::sum);
+        }
+        return expanded;
+    }
+
+    private Map<UUID, List<BundleItemJpaEntity>> loadBundleItemsByBundleSku(UUID tenantId) {
+        Map<UUID, List<BundleItemJpaEntity>> map = new HashMap<>();
+        if (bundleItemRepository != null) {
+            for (BundleItemJpaEntity bi : bundleItemRepository.findAllByTenantId(tenantId)) {
+                map.computeIfAbsent(bi.getBundleSkuId(), k -> new ArrayList<>()).add(bi);
+            }
+        }
+        return map;
+    }
+
+    private int computeVirtualBundleCount(List<BundleItemJpaEntity> bundleItems, Map<UUID, Integer> stockMap) {
+        if (bundleItems == null || bundleItems.isEmpty()) return 0;
+        int min = Integer.MAX_VALUE;
+        for (BundleItemJpaEntity bi : bundleItems) {
+            int avail = stockMap.getOrDefault(bi.getItemSkuId(), 0);
+            min = Math.min(min, avail / Math.max(1, bi.getQuantity()));
+        }
+        return min == Integer.MAX_VALUE ? 0 : Math.max(0, min);
     }
 
     private String paymentMethodLabel(PaymentMethod pm) {

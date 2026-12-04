@@ -44,6 +44,12 @@ public class BundleItemJpaEntity {
     @Column(name = "discount_percentage", precision = 5, scale = 2)
     private BigDecimal discountPercentage;
 
+    @Column(name = "fiscal_allocation_percentage", precision = 6, scale = 2)
+    private BigDecimal fiscalAllocationPercentage;
+
+    @Column(name = "fiscal_allocated_amount", precision = 10, scale = 2)
+    private BigDecimal fiscalAllocatedAmount;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 }

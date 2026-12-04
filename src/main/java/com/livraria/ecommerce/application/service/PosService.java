@@ -25,11 +25,13 @@ import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductImageJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.UserJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataFairEventRepository;
@@ -46,6 +48,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -75,6 +78,9 @@ public class PosService implements PosUseCase {
 
     @Autowired(required = false)
     private SpringDataProductImageRepository productImageRepository;
+
+    @Autowired(required = false)
+    private SpringDataBundleItemRepository bundleItemRepository;
 
     @Autowired
     public PosService(CashShiftRepositoryPort shiftRepository,
@@ -279,6 +285,8 @@ public class PosService implements PosUseCase {
 
         List<PosSaleItem> items = new ArrayList<>();
         UUID saleId = UUID.randomUUID();
+        Map<UUID, Integer> requiredBySku = new LinkedHashMap<>();
+        Map<UUID, String> sourceCodeBySku = new HashMap<>();
 
         for (PosDto.SaleItemRequest itemReq : request.items()) {
             SkuJpaEntity sku = skuRepository.findById(itemReq.skuId())
@@ -287,10 +295,9 @@ public class PosService implements PosUseCase {
             String title = productRepository.findById(sku.getProductId())
                     .map(ProductJpaEntity::getTitle).orElse(sku.getSkuCode());
 
-            int available = stockRepository.getAvailableStock(tenantId, request.companyId(), sku.getId());
-            if (available < itemReq.quantity()) {
-                throw new BusinessException("Estoque disponível insuficiente no balcão para o SKU '" + sku.getSkuCode()
-                        + "'. Disponível: " + available + ", Solicitado: " + itemReq.quantity());
+            for (BundleDemand demand : expandBundleItems(sku.getId(), itemReq.quantity(), sku.getSkuCode())) {
+                requiredBySku.merge(demand.skuId(), demand.quantity(), Integer::sum);
+                sourceCodeBySku.putIfAbsent(demand.skuId(), sku.getSkuCode());
             }
 
             BigDecimal price = itemReq.unitPrice() != null
@@ -303,6 +310,15 @@ public class PosService implements PosUseCase {
                     UUID.randomUUID(), tenantId, saleId, sku.getId(), sku.getSkuCode(), title,
                     itemReq.quantity(), price, discount, subtotal
             ));
+        }
+
+        for (Map.Entry<UUID, Integer> entry : requiredBySku.entrySet()) {
+            int available = stockRepository.getAvailableStock(tenantId, request.companyId(), entry.getKey());
+            if (available < entry.getValue()) {
+                String code = sourceCodeBySku.getOrDefault(entry.getKey(), entry.getKey().toString());
+                throw new BusinessException("Estoque disponível insuficiente no balcão para o SKU '" + code
+                        + "'. Disponível: " + available + ", Solicitado: " + entry.getValue());
+            }
         }
 
         // 4. Montagem dos pagamentos
@@ -340,17 +356,19 @@ public class PosService implements PosUseCase {
 
         PosSale savedSale = saleRepository.save(sale);
 
-        // 6. Baixa de estoque física e registro no ledger contábil
+        // 6. Baixa de estoque física (expandindo kits) e registro no ledger contábil
         for (PosSaleItem item : items) {
-            int currentStock = stockRepository.getPhysicalStock(tenantId, request.companyId(), item.getSkuId());
-            int newStock = Math.max(0, currentStock - item.getQuantity());
-            stockRepository.setStockQuantity(tenantId, request.companyId(), item.getSkuId(), newStock);
+            for (BundleDemand demand : expandBundleItems(item.getSkuId(), item.getQuantity(), item.getSkuCode())) {
+                int currentStock = stockRepository.getPhysicalStock(tenantId, request.companyId(), demand.skuId());
+                int newStock = Math.max(0, currentStock - demand.quantity());
+                stockRepository.setStockQuantity(tenantId, request.companyId(), demand.skuId(), newStock);
 
-            movementRepository.save(new StockMovement(
-                    UUID.randomUUID(), tenantId, request.companyId(), item.getSkuId(),
-                    MovementType.VENDA_PDV, -item.getQuantity(), newStock,
-                    savedSale.getId(), "Venda PDV " + savedSale.getSaleNumber(), cashierId, Instant.now()
-            ));
+                movementRepository.save(new StockMovement(
+                        UUID.randomUUID(), tenantId, request.companyId(), demand.skuId(),
+                        MovementType.VENDA_PDV, -demand.quantity(), newStock,
+                        savedSale.getId(), "Venda PDV " + savedSale.getSaleNumber() + demand.reasonSuffix(), cashierId, Instant.now()
+                ));
+            }
         }
 
         // 7. Registro dos pagamentos no turno de caixa
@@ -370,18 +388,20 @@ public class PosService implements PosUseCase {
 
         sale.cancel();
 
-        // Estorno no estoque físico
+        // Estorno no estoque físico (expandindo kits)
         for (PosSaleItem item : sale.getItems()) {
-            int currentStock = stockRepository.getPhysicalStock(tenantId, sale.getCompanyId(), item.getSkuId());
-            int newStock = currentStock + item.getQuantity();
-            stockRepository.setStockQuantity(tenantId, sale.getCompanyId(), item.getSkuId(), newStock);
+            for (BundleDemand demand : expandBundleItems(item.getSkuId(), item.getQuantity(), item.getSkuCode())) {
+                int currentStock = stockRepository.getPhysicalStock(tenantId, sale.getCompanyId(), demand.skuId());
+                int newStock = currentStock + demand.quantity();
+                stockRepository.setStockQuantity(tenantId, sale.getCompanyId(), demand.skuId(), newStock);
 
-            movementRepository.save(new StockMovement(
-                    UUID.randomUUID(), tenantId, sale.getCompanyId(), item.getSkuId(),
-                    MovementType.ENTRADA_AVULSA, item.getQuantity(), newStock,
-                    sale.getId(), "Cancelamento da venda " + sale.getSaleNumber() + ": " + (reason != null ? reason : "Estorno balcão"),
-                    operatorId, Instant.now()
-            ));
+                movementRepository.save(new StockMovement(
+                        UUID.randomUUID(), tenantId, sale.getCompanyId(), demand.skuId(),
+                        MovementType.ENTRADA_AVULSA, demand.quantity(), newStock,
+                        sale.getId(), "Cancelamento da venda " + sale.getSaleNumber() + demand.reasonSuffix() + ": " + (reason != null ? reason : "Estorno balcão"),
+                        operatorId, Instant.now()
+                ));
+            }
         }
 
         PosSale saved = saleRepository.save(sale);
@@ -486,6 +506,12 @@ public class PosService implements PosUseCase {
         }
 
         List<SkuJpaEntity> skus = skuRepository.findAll();
+        Map<UUID, List<BundleItemJpaEntity>> bundleItemsByBundleSku = new HashMap<>();
+        if (bundleItemRepository != null) {
+            for (BundleItemJpaEntity bi : bundleItemRepository.findAllByTenantId(tenantId)) {
+                bundleItemsByBundleSku.computeIfAbsent(bi.getBundleSkuId(), k -> new ArrayList<>()).add(bi);
+            }
+        }
         List<PosDto.OfflineCatalogItem> catalogItems = new ArrayList<>();
 
         for (SkuJpaEntity sku : skus) {
@@ -506,6 +532,20 @@ public class PosService implements PosUseCase {
 
             int physicalStock = stockRepository.getPhysicalStock(tenantId, companyId, sku.getId());
             int availableStock = stockRepository.getAvailableStock(tenantId, companyId, sku.getId());
+            List<BundleItemJpaEntity> bundleItems = bundleItemsByBundleSku.get(sku.getId());
+            if (bundleItems != null && !bundleItems.isEmpty() && availableStock <= 0) {
+                int minAvail = Integer.MAX_VALUE;
+                int minPhys = Integer.MAX_VALUE;
+                for (BundleItemJpaEntity bi : bundleItems) {
+                    int qty = Math.max(1, bi.getQuantity());
+                    minAvail = Math.min(minAvail, stockRepository.getAvailableStock(tenantId, companyId, bi.getItemSkuId()) / qty);
+                    minPhys = Math.min(minPhys, stockRepository.getPhysicalStock(tenantId, companyId, bi.getItemSkuId()) / qty);
+                }
+                availableStock = minAvail == Integer.MAX_VALUE ? 0 : Math.max(0, minAvail);
+                if (physicalStock <= 0) {
+                    physicalStock = minPhys == Integer.MAX_VALUE ? 0 : Math.max(0, minPhys);
+                }
+            }
             BigDecimal eventPrice = eventPriceBySku.get(sku.getId());
             BigDecimal effectivePrice = resolveEffectiveUnitPrice(sku, eventPriceBySku);
             String coverUrl = coverBySkuId.getOrDefault(sku.getId(), coverByProductId.get(sku.getProductId()));
@@ -630,5 +670,25 @@ public class PosService implements PosUseCase {
                 s.getChangeAmount(), s.getStatus(), s.getNfceKey(), s.getNfceStatus(),
                 items, payments, s.getCreatedBy(), s.getCreatedAt()
         );
+    }
+
+    private record BundleDemand(UUID skuId, int quantity, String reasonSuffix) {}
+
+    private List<BundleDemand> expandBundleItems(UUID skuId, int quantity, String skuCode) {
+        List<BundleItemJpaEntity> bundleItems = bundleItemRepository != null
+                ? bundleItemRepository.findAllByBundleSkuId(skuId)
+                : List.of();
+        if (bundleItems.isEmpty()) {
+            return List.of(new BundleDemand(skuId, quantity, ""));
+        }
+        List<BundleDemand> demands = new ArrayList<>();
+        for (BundleItemJpaEntity bi : bundleItems) {
+            demands.add(new BundleDemand(
+                    bi.getItemSkuId(),
+                    quantity * Math.max(1, bi.getQuantity()),
+                    " (Kit " + skuCode + ")"
+            ));
+        }
+        return demands;
     }
 }

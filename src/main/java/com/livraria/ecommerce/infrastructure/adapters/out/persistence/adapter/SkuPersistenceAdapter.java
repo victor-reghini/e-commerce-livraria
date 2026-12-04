@@ -13,13 +13,16 @@ import com.livraria.ecommerce.domain.port.out.SkuRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.EbookMetadataJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductImageJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataBundleItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataEbookMetadataRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductImageRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +46,9 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
     private final SpringDataProductImageRepository productImageRepository;
     private final ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private SpringDataProductRepository productRepository;
+
     public SkuPersistenceAdapter(SpringDataSkuRepository skuRepository,
                                  SpringDataBundleItemRepository bundleItemRepository,
                                  SpringDataEbookMetadataRepository ebookMetadataRepository,
@@ -63,6 +69,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
 
         // Bundle items
         bundleItemRepository.deleteAllByBundleSkuId(saved.getId());
+        bundleItemRepository.flush();
         if (sku.isBundle()) {
             List<BundleItemJpaEntity> bundleEntities = sku.getBundleItems().stream()
                     .map(item -> BundleItemJpaEntity.builder()
@@ -73,6 +80,8 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                             .quantity(item.getQuantity())
                             .bundleType(item.getBundleType() != null ? item.getBundleType().name() : BundleType.DYNAMIC_VIRTUAL.name())
                             .discountPercentage(item.getDiscountPercentage())
+                            .fiscalAllocationPercentage(item.getFiscalAllocationPercentage())
+                            .fiscalAllocatedAmount(item.getFiscalAllocatedAmount())
                             .createdAt(Instant.now())
                             .build())
                     .toList();
@@ -209,22 +218,58 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
             Map<UUID, SkuJpaEntity> itemsMap = skuRepository.findAllByIdIn(itemIds).stream()
                     .collect(Collectors.toMap(SkuJpaEntity::getId, s -> s));
 
+            Map<UUID, ProductJpaEntity> productById = Collections.emptyMap();
+            if (productRepository != null && !itemsMap.isEmpty()) {
+                List<UUID> productIds = itemsMap.values().stream()
+                        .map(SkuJpaEntity::getProductId)
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toList();
+                if (!productIds.isEmpty()) {
+                    productById = productRepository.findAllById(productIds).stream()
+                            .collect(Collectors.toMap(ProductJpaEntity::getId, p -> p, (a, b) -> a));
+                }
+            }
+
             for (BundleItemJpaEntity be : bundleEntities) {
                 SkuJpaEntity itemSku = itemsMap.get(be.getItemSkuId());
                 String code = itemSku != null ? itemSku.getSkuCode() : "N/A";
+                ProductJpaEntity itemProd = itemSku != null ? productById.get(itemSku.getProductId()) : null;
+                String itemTitle = itemProd != null ? itemProd.getTitle() : "Componente " + code;
+                String itemSlug = itemProd != null ? itemProd.getSlug() : null;
+                String itemCoverUrl = null;
+                if (itemSku != null) {
+                    List<ProductImageJpaEntity> skuImages = productImageRepository.findAllBySkuIdOrderByDisplayOrderAsc(itemSku.getId());
+                    final List<ProductImageJpaEntity> resolvedImages =
+                            (skuImages.isEmpty() && itemSku.getProductId() != null)
+                                    ? productImageRepository.findAllByProductIdOrderByDisplayOrderAsc(itemSku.getProductId())
+                                    : skuImages;
+                    itemCoverUrl = resolvedImages.stream()
+                            .filter(ProductImageJpaEntity::isPrimary)
+                            .findFirst()
+                            .or(() -> resolvedImages.stream().findFirst())
+                            .map(ProductImageJpaEntity::getImageUrl)
+                            .orElse(null);
+                }
                 bundleItems.add(new BundleItem(
                         be.getId(),
                         be.getTenantId(),
                         be.getBundleSkuId(),
                         be.getItemSkuId(),
                         code,
-                        "Componente " + code,
+                        itemTitle,
                         itemSku != null ? itemSku.getPrice() : null,
                         itemSku != null ? itemSku.getNcm() : null,
                         itemSku != null ? itemSku.getCfop() : null,
                         be.getQuantity(),
                         BundleType.valueOf(be.getBundleType()),
-                        be.getDiscountPercentage()
+                        be.getDiscountPercentage(),
+                        be.getFiscalAllocationPercentage(),
+                        be.getFiscalAllocatedAmount(),
+                        itemSku != null ? itemSku.getProductId() : null,
+                        itemSlug,
+                        itemCoverUrl,
+                        itemSku != null ? itemSku.getPromotionalPrice() : null
                 ));
             }
         }

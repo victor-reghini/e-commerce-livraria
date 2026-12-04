@@ -262,5 +262,27 @@ class CatalogServiceTest {
         assertEquals("J.R.R. Tolkien", author.getName());
         assertEquals("HarperCollins", pub.getName());
     }
+
+    @Test
+    void shouldForceZeroWeightAndDimensionsForDigitalEbookSku() {
+        UUID productId = UUID.randomUUID();
+        Product product = Product.create(tenantId, null, null, "Livro Digital", null, null, null, ProductType.BOOK);
+        when(productRepository.findById(productId)).thenReturn(Optional.of(product));
+        when(skuRepository.findBySkuCode(tenantId, "EBK-ZERO")).thenReturn(Optional.empty());
+        when(skuRepository.save(any(Sku.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CatalogDto.CreateSkuRequest request = new CatalogDto.CreateSkuRequest(
+                tenantId, "EBK-ZERO", null, null, BindingType.DIGITAL_EBOOK,
+                2025, null, 200, null, 350,
+                21.0, 14.0, 2.0, new BigDecimal("29.90"), null, BigDecimal.ZERO,
+                "4901.99.00", "5102", null
+        );
+
+        Sku sku = catalogService.addSku(productId, request);
+
+        assertEquals(BindingType.DIGITAL_EBOOK, sku.getBindingType());
+        assertEquals(0, sku.getWeightGrams());
+        assertEquals(Dimensions.zero(), sku.getDimensions());
+    }
 }
 

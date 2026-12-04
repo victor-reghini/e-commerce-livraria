@@ -17,10 +17,35 @@ public class BundleItem {
     private int quantity;
     private BundleType bundleType;
     private BigDecimal discountPercentage;
+    private BigDecimal fiscalAllocationPercentage;
+    private BigDecimal fiscalAllocatedAmount;
+    private UUID itemProductId;
+    private String itemProductSlug;
+    private String itemCoverUrl;
+    private BigDecimal itemPromotionalPrice;
 
     public BundleItem(UUID id, UUID tenantId, UUID bundleSkuId, UUID itemSkuId, String itemSkuCode,
                       String itemTitle, BigDecimal itemPrice, String itemNcm, String itemCfop,
                       int quantity, BundleType bundleType, BigDecimal discountPercentage) {
+        this(id, tenantId, bundleSkuId, itemSkuId, itemSkuCode, itemTitle, itemPrice, itemNcm, itemCfop,
+                quantity, bundleType, discountPercentage, null, null, null, null, null, null);
+    }
+
+    public BundleItem(UUID id, UUID tenantId, UUID bundleSkuId, UUID itemSkuId, String itemSkuCode,
+                      String itemTitle, BigDecimal itemPrice, String itemNcm, String itemCfop,
+                      int quantity, BundleType bundleType, BigDecimal discountPercentage,
+                      BigDecimal fiscalAllocationPercentage, BigDecimal fiscalAllocatedAmount) {
+        this(id, tenantId, bundleSkuId, itemSkuId, itemSkuCode, itemTitle, itemPrice, itemNcm, itemCfop,
+                quantity, bundleType, discountPercentage, fiscalAllocationPercentage, fiscalAllocatedAmount,
+                null, null, null, null);
+    }
+
+    public BundleItem(UUID id, UUID tenantId, UUID bundleSkuId, UUID itemSkuId, String itemSkuCode,
+                      String itemTitle, BigDecimal itemPrice, String itemNcm, String itemCfop,
+                      int quantity, BundleType bundleType, BigDecimal discountPercentage,
+                      BigDecimal fiscalAllocationPercentage, BigDecimal fiscalAllocatedAmount,
+                      UUID itemProductId, String itemProductSlug, String itemCoverUrl,
+                      BigDecimal itemPromotionalPrice) {
         this.id = id != null ? id : UUID.randomUUID();
         this.tenantId = tenantId;
         this.bundleSkuId = bundleSkuId;
@@ -33,6 +58,12 @@ public class BundleItem {
         this.quantity = Math.max(1, quantity);
         this.bundleType = bundleType != null ? bundleType : BundleType.DYNAMIC_VIRTUAL;
         this.discountPercentage = discountPercentage != null ? discountPercentage : BigDecimal.ZERO;
+        this.fiscalAllocationPercentage = fiscalAllocationPercentage;
+        this.fiscalAllocatedAmount = fiscalAllocatedAmount;
+        this.itemProductId = itemProductId;
+        this.itemProductSlug = itemProductSlug;
+        this.itemCoverUrl = itemCoverUrl;
+        this.itemPromotionalPrice = itemPromotionalPrice;
     }
 
     public UUID getId() { return id; }
@@ -47,5 +78,11 @@ public class BundleItem {
     public int getQuantity() { return quantity; }
     public BundleType getBundleType() { return bundleType; }
     public BigDecimal getDiscountPercentage() { return discountPercentage; }
+    public BigDecimal getFiscalAllocationPercentage() { return fiscalAllocationPercentage; }
+    public BigDecimal getFiscalAllocatedAmount() { return fiscalAllocatedAmount; }
+    public UUID getItemProductId() { return itemProductId; }
+    public String getItemProductSlug() { return itemProductSlug; }
+    public String getItemCoverUrl() { return itemCoverUrl; }
+    public BigDecimal getItemPromotionalPrice() { return itemPromotionalPrice; }
 }
 

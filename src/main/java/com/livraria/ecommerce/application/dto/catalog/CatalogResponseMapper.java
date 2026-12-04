@@ -71,7 +71,13 @@ public final class CatalogResponseMapper {
                         bi.getItemPrice(),
                         bi.getQuantity(),
                         bi.getBundleType(),
-                        bi.getDiscountPercentage()
+                        bi.getDiscountPercentage(),
+                        bi.getFiscalAllocationPercentage(),
+                        bi.getFiscalAllocatedAmount(),
+                        bi.getItemProductId(),
+                        bi.getItemProductSlug(),
+                        bi.getItemCoverUrl(),
+                        bi.getItemPromotionalPrice()
                 ))
                 .toList();
 
