@@ -86,7 +86,11 @@ cmd_rotate() {
              ROTATE=1 bash "$SCRIPTS/bootstrap-monitoring.sh" >/dev/null; echo "ok: nova senha em $CRED (use: show admin)";;
     grafana) sed -i "s/^GRAFANA_PASSWORD=.*/GRAFANA_PASSWORD=$NEW/" "$CRED"
              bash "$SCRIPTS/bootstrap-monitoring.sh" >/dev/null; echo "ok: senha do Grafana trocada (use: show grafana)";;
-    headlamp) kubectl -n monitoring delete secret headlamp-operator-token >/dev/null
+    headlamp) # O token é um JWT ligado ao UID da ServiceAccount: só recriar o Secret gera o MESMO token.
+             # Para revogar de verdade, recria a ServiceAccount (os RoleBindings são por nome e continuam valendo).
+             kubectl -n monitoring delete secret headlamp-operator-token >/dev/null
+             kubectl -n monitoring delete serviceaccount headlamp-operator >/dev/null
+             kubectl -n monitoring create serviceaccount headlamp-operator >/dev/null
              kubectl apply -f - >/dev/null <<YAML
 apiVersion: v1
 kind: Secret
