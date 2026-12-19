@@ -66,24 +66,29 @@ UPDATE tenants SET settings_json = replace(settings_json::text,'http://localhost
  WHERE settings_json::text LIKE '%http://localhost:9000%';
 SQL
 
-echo ">> Enviando objetos ao MinIO"
+echo ">> Enviando objetos ao MinIO (port-forward + boto3)"
+# (kubectl cp não funciona: a imagem do mc não tem tar)
+command -v python3 >/dev/null && python3 -c "import boto3" 2>/dev/null || apt-get install -y -qq python3-boto3 >/dev/null
 MPW="$(kubectl -n $NS get secret ecommerce-secrets -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)"
-kubectl -n $NS delete pod mc-restore --ignore-not-found >/dev/null
-kubectl -n $NS run mc-restore --image=pgsty/mc:latest --restart=Never --labels=app=backend \
-  --command -- sleep 7200 >/dev/null   # label app=backend só para a NetworkPolicy permitir o acesso ao MinIO
-kubectl -n $NS wait --for=condition=Ready pod/mc-restore --timeout=180s
-kubectl -n $NS cp "$BK/minio" mc-restore:/tmp/minio
-kubectl -n $NS exec mc-restore -- env MPW="$MPW" sh -c '
-  set -e
-  export MC_CONFIG_DIR=/tmp/.mc
-  mc alias set dst http://minio:9000 minio_admin "$MPW" >/dev/null
-  mc mb --ignore-existing dst/ecommerce-media >/dev/null; mc anonymous set download dst/ecommerce-media >/dev/null
-  mc mb --ignore-existing dst/ecommerce-ebooks >/dev/null; mc anonymous set none dst/ecommerce-ebooks >/dev/null
-  mc mirror --overwrite /tmp/minio/ecommerce-media dst/ecommerce-media
-  mc mirror --overwrite /tmp/minio/ecommerce-ebooks dst/ecommerce-ebooks
-  echo "media:  $(mc ls --recursive dst/ecommerce-media | wc -l)"
-  echo "ebooks: $(mc ls --recursive dst/ecommerce-ebooks | wc -l)"'
-kubectl -n $NS delete pod mc-restore >/dev/null
+kubectl -n $NS port-forward svc/minio 19000:9000 >/dev/null 2>&1 & PF=$!
+trap 'kill $PF 2>/dev/null; rm -rf "$WORK"' EXIT
+sleep 4
+python3 - "$BK/minio" "$MPW" <<'PY'
+import boto3, os, sys, mimetypes
+from botocore.client import Config
+root, pw = sys.argv[1], sys.argv[2]
+s3 = boto3.client("s3", endpoint_url="http://127.0.0.1:19000", aws_access_key_id="minio_admin",
+                  aws_secret_access_key=pw, region_name="us-east-1", config=Config(s3={"addressing_style": "path"}))
+for bucket in ("ecommerce-media", "ecommerce-ebooks"):
+    base, n = os.path.join(root, bucket), 0
+    for d, _, files in os.walk(base):
+        for f in files:
+            p = os.path.join(d, f)
+            ct = mimetypes.guess_type(f)[0] or "application/octet-stream"
+            s3.upload_file(p, bucket, os.path.relpath(p, base), ExtraArgs={"ContentType": ct}); n += 1
+    print(bucket, "enviados:", n, flush=True)
+PY
+kill $PF 2>/dev/null || true
 
 echo ">> Verificando contagens (tabela | esperado | atual)"
 BAD=0
