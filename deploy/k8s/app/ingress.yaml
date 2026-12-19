@@ -1,0 +1,43 @@
+# ${API_HOST} / ${S3_HOST} são substituídos por envsubst no deploy
+# (ex.: api.189-11-187-240.sslip.io — DNS gratuito sem precisar de domínio).
+# Só rotas públicas da API são expostas; /actuator/prometheus e demais ficam internos.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: backend
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["${API_HOST}"]
+      secretName: api-tls
+  rules:
+    - host: "${API_HOST}"
+      http:
+        paths:
+          - {path: /api, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /actuator/health, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /v3/api-docs, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /swagger-ui, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minio
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["${S3_HOST}"]
+      secretName: s3-tls
+  rules:
+    - host: "${S3_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: minio, port: {number: 9000}}}}

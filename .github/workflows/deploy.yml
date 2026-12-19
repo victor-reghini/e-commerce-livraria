@@ -1,54 +1,67 @@
-name: CD - Deploy to VPS Linux
+name: CD - Deploy Kubernetes (zero downtime)
 
+# Só executa depois que TODO o CI (testes + gates de segurança + imagem assinada)
+# passou na main. Se qualquer gate falhar, nada é implantado.
 on:
-  push:
-    branches: [ main ]
+  workflow_run:
+    workflows: ["CI - Build, Test & Security Gates"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      sha: {description: "SHA já publicado no GHCR para (re)implantar/rollback", required: true}
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    name: Deploy to VPS via SSH & Docker Compose
+    name: Deploy em produção
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    environment: production      # configure "required reviewers" no GitHub para aprovação manual
+    env:
+      SHA: ${{ github.event.inputs.sha || github.event.workflow_run.head_sha }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/e-commerce-livraria-backend
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.SHA }}"}
 
-      - name: Deploy via SSH to VPS
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USERNAME }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          port: ${{ secrets.VPS_PORT || 22 }}
-          script: |
-            set -e
-            APP_DIR="/opt/ecommerce-backend"
-            echo "Acessando diretório da aplicação: $APP_DIR"
-            
-            if [ ! -d "$APP_DIR" ]; then
-              echo "Criando diretório e clonando repositório..."
-              git clone https://github.com/${{ github.repository }}.git "$APP_DIR"
-              cd "$APP_DIR"
-            else
-              cd "$APP_DIR"
-              echo "Atualizando código fonte..."
-              git fetch --all
-              git reset --hard origin/main
-            fi
-            
-            echo "Verificando arquivo .env..."
-            if [ ! -f ".env" ]; then
-              echo "[AVISO] Arquivo .env não encontrado. Copiando de .env.example..."
-              cp .env.example .env
-            fi
-            
-            echo "Executando deploy com Docker Compose VPS..."
-            docker compose -f docker-compose.vps.yml pull || true
-            docker compose -f docker-compose.vps.yml build backend
-            docker compose -f docker-compose.vps.yml up -d --remove-orphans
-            
-            echo "Deploy concluído com sucesso!"
-            docker compose -f docker-compose.vps.yml ps
+      - name: Resolve digest da imagem
+        id: img
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          digest=$(docker buildx imagetools inspect "$IMAGE:$SHA" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          [ -n "$digest" ] || { echo "::error::imagem $IMAGE:$SHA não encontrada"; exit 1; }
+          echo "ref=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
 
+      - uses: sigstore/cosign-installer@v3
+      - name: Verifica assinatura (só imagens assinadas por este repositório/CI)
+        run: |
+          cosign verify "${{ steps.img.outputs.ref }}" \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/\.github/workflows/ci\.yml@.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+      - name: Configura SSH (host key fixada)
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Envia manifests e scripts
+        run: |
+          SSH="ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes"
+          tar czf - deploy/k8s deploy/scripts/remote-deploy.sh \
+            | $SSH ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} \
+              'rm -rf /opt/ecommerce/k8s /opt/ecommerce/remote-deploy.sh && tar xzf - -C /opt/ecommerce --strip-components=1 && mv /opt/ecommerce/scripts/remote-deploy.sh /opt/ecommerce/ && chmod +x /opt/ecommerce/remote-deploy.sh'
+
+      - name: Rolling update + smoke test + rollback automático
+        run: |
+          ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes \
+            ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} \
+            "/opt/ecommerce/remote-deploy.sh '${{ steps.img.outputs.ref }}'"
