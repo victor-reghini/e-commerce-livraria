@@ -38,6 +38,9 @@
 ## Gates do pipeline (qualquer falha bloqueia o deploy)
 Testes + build · boot real contra Postgres/Redis/RabbitMQ (valida Flyway e `ddl-auto: validate`) · migrations antigas imutáveis (PR) · Gitleaks · CodeQL · Trivy (dependências, IaC e imagem; HIGH/CRITICAL) · Hadolint · kubeconform · imagem assinada com cosign e **assinatura verificada antes do deploy** · deploy por digest · smoke test + rollback automático.
 
+## Monitoramento e endpoints administrativos
+Grafana, Prometheus, Loki, RabbitMQ, console do MinIO e `/documentation`: ver `docs/ADMIN.md` §2.1. As credenciais são geradas no servidor por `scripts/bootstrap-monitoring.sh` (rodar uma vez após o bootstrap).
+
 ## Backup
 `scripts/backup-cluster.sh` (agendamento e cópia para fora do servidor: ver `docs/ADMIN.md` §7). **O cron não vem ativado.**
 
