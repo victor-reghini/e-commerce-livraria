@@ -1,0 +1,6 @@
+# Exceções do Trivy — cada linha precisa de justificativa e revisão.
+# CVE-2026-22733: bypass de autenticação nos endpoints do Actuator para Cloud Foundry.
+# Não se aplica: a aplicação roda em Kubernetes (k3s), não em Cloud Foundry, e o actuator
+# expõe apenas health,info,metrics,prometheus (o ingress só publica /actuator/health).
+# Correção exige Spring Boot >= 3.5.12 — upgrade planejado; remover esta linha ao migrar.
+CVE-2026-22733

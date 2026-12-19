@@ -24,6 +24,8 @@
         <jjwt.version>0.12.6</jjwt.version>
         <springdoc.version>2.6.0</springdoc.version>
         <logstash-logback.version>8.0</logstash-logback.version>
+        <!-- Sobrescreve o pgjdbc gerenciado pelo Spring Boot 3.3.5 (CVE-2025-49146, CVE-2026-42198, CVE-2026-54291) -->
+        <postgresql.version>42.7.12</postgresql.version>
     </properties>
 
     <dependencyManagement>
