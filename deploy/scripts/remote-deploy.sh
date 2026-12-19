@@ -24,7 +24,11 @@ kubectl kustomize . \
   | kubectl apply -f -
 
 rollback() {
-  echo "!! Falha — executando rollback"
+  if [ -z "$PREV" ]; then
+    echo "!! Falha no primeiro deploy (não há versão anterior para voltar). Investigue: kubectl -n $NS describe pods -l app=backend"
+    exit 1
+  fi
+  echo "!! Falha — executando rollback para $PREV"
   kubectl -n $NS rollout undo deploy/backend || true
   kubectl -n $NS rollout status deploy/backend --timeout=300s || true
   exit 1
@@ -34,7 +38,7 @@ kubectl -n $NS rollout status deploy/backend --timeout=420s || rollback
 
 echo ">> smoke test em https://${API_HOST}/actuator/health/readiness"
 ok=0
-for i in $(seq 1 20); do
+for i in $(seq 1 60); do   # até 5 min (no 1º deploy o certificado Let's Encrypt leva ~1 min)
   if curl -fsS --max-time 5 "https://${API_HOST}/actuator/health/readiness" | grep -q UP; then ok=1; break; fi
   sleep 5
 done
