@@ -93,8 +93,8 @@ ssh root@189.11.187.240 cat /root/admin-credentials.txt
 ```
 
 As senhas do RabbitMQ, MinIO e Postgres estão no Secret `ecommerce-secrets` (§6).
-Para trocar as credenciais de administração: `ROTATE=1 bash /opt/ecommerce/scripts/bootstrap-monitoring.sh`
-(depois reinicie o Grafana: `kubectl -n monitoring rollout restart statefulset/grafana`).
+Para ver/gerar/trocar qualquer senha ou token use a **central de credenciais** (§2.3):
+`/opt/ecommerce/scripts/credentials.sh list | show | export-csv | rotate <nome>`.
 
 **Como é montado:** namespace `monitoring` com Prometheus (retenção 15 dias), Loki (7 dias), Promtail
 (DaemonSet que lê os logs dos pods) e Grafana, usando as configs de `docker/` adaptadas. O Prometheus
@@ -143,6 +143,55 @@ leitura geral; reiniciar/escalar Deployments e StatefulSets e apagar pods **só*
 volumes, editar Secrets, mexer no sistema) é feito por SSH + `kubectl`. Para **revogar** o token:
 `kubectl -n monitoring delete secret headlamp-operator-token` e reaplique os manifests (gera outro).
 O mesmo conteúdo (topologia, workloads, comandos) está na seção 9 da página `/documentation` da API.
+
+---
+
+## 2.3 Central de credenciais (senhas e tokens)
+
+São vários painéis, mas só **uma senha** protege a maioria (BasicAuth do Traefik); o resto tem login próprio.
+Tudo é lido/gerado por **um único comando no servidor**, sem editar arquivos:
+
+```bash
+/opt/ecommerce/scripts/credentials.sh list              # sistemas e usuários (sem senhas)
+/opt/ecommerce/scripts/credentials.sh show [nome|all]   # mostra a senha/token no terminal
+/opt/ecommerce/scripts/credentials.sh export-csv        # CSV para o seu gerenciador de senhas (stdout)
+/opt/ecommerce/scripts/credentials.sh rotate <nome>     # gera nova senha/token e aplica
+```
+
+| Nome | Para quê | Usuário | Como trocar (`rotate <nome>`) |
+|---|---|---|---|
+| `admin` | **Senha única** dos painéis: painel, Prometheus, Loki, RabbitMQ, MinIO, `/documentation`, `/actuator/prometheus` | `admin` | troca na hora (Traefik lê o Secret); também refaz a senha do Grafana |
+| `grafana` | Grafana | `admin` | troca na hora (via `grafana cli`) |
+| `headlamp` | **Token** de login da gestão do cluster | token | recria a ServiceAccount: o token antigo deixa de valer imediatamente |
+| `rabbitmq` | console do RabbitMQ (depois do BasicAuth) | `rabbit_user` | `rabbitmqctl` + Secret + reinício gradual do backend |
+| `minio` | console do MinIO (depois do BasicAuth) | `minio_admin` | Secret + reinício do MinIO e do backend (segundos de mídias fora) |
+| `postgres-admin` | superusuário (ver todos os dados), só por túnel SSH | `postgres` | `ALTER ROLE` + Secret (backup/restore leem do Secret) |
+| `postgres-app` | usuário da aplicação (sujeito ao RLS) | `ecommerce_user` | `ALTER ROLE` + Secret + reinício gradual do backend |
+| `redis` | cache/sessões, só por túnel SSH | — | Secret + reinício do Redis e do backend |
+| `jwt` | chave que assina os logins da API (não é senha de pessoa) | — | Secret + reinício do backend; **desloga todos** |
+
+Fora do servidor (guarde no gerenciador de senhas e **gere** assim):
+
+| Credencial | Como gerar/trocar |
+|---|---|
+| Chave SSH pessoal | `ssh-keygen -t ed25519 -C "seu-nome"`; coloque a `.pub` em `/root/.ssh/authorized_keys` (§2) |
+| Chave de deploy do CI (secret `VPS_SSH_KEY`) | `ssh-keygen -t ed25519 -f deploy_key -N ""`; `deploy_key.pub` em `/home/deploy/.ssh/authorized_keys`; conteúdo de `deploy_key` no secret do GitHub; apague o arquivo local (§5) |
+| `VPS_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 189.11.187.240` |
+| Token do Gestor de Projetos | no gestor: **Perfil → Token de API → Gerar** (formato `gp_live_…`); revoga/gera outro no mesmo lugar |
+| Token do Headlamp | `credentials.sh show headlamp` (ou §2.2) |
+
+**Boas práticas**
+
+- **Gerenciador de senhas:** use um (Bitwarden, 1Password…) como cofre único da equipe. Importe de uma vez:
+  `ssh root@189.11.187.240 /opt/ecommerce/scripts/credentials.sh export-csv > credenciais.csv` (no *seu* computador),
+  importe o CSV (formato Bitwarden; o 1Password também lê) e **apague o `credenciais.csv`**. O script não grava
+  senhas em disco além do `/root/admin-credentials.txt` (modo 600).
+- **Rotação:** troque `admin`, `grafana` e `headlamp` a cada 90 dias ou quando alguém sair da equipe; depois de
+  trocar, reimporte o CSV. Troque tudo imediatamente se um arquivo/terminal com senhas vazar.
+- **Nunca** coloque senhas em git, chat ou tickets. O Gestor de Projetos é público para sugestões: não registre segredos lá.
+- **Login único (SSO) de verdade** (um só login para Grafana, MinIO, RabbitMQ e Headlamp) exige um provedor
+  OIDC (Keycloak/Authentik) rodando no cluster: é viável, mas é uma peça nova a manter (uns 500 MB de RAM);
+  está no backlog do projeto. Até lá, a combinação "senha única nos painéis + cofre de senhas" cobre o uso diário.
 
 ---
 
@@ -273,8 +322,8 @@ kubectl -n ecommerce create configmap ecommerce-env \
 kubectl -n ecommerce rollout restart deploy/backend
 ```
 
-**Rotacionar o `JWT_SECRET`:** troque o valor no Secret e reinicie o backend. Todos os usuários serão
-deslogados (tokens antigos deixam de valer).
+**Rotacionar segredos:** use `credentials.sh rotate <nome>` (§2.3) — ele já faz cada passo na ordem certa
+(banco/serviço, Secret e reinício do backend). Os blocos abaixo mostram o que ele executa, para casos manuais.
 
 **Rotacionar senha do Postgres do app** (precisa alterar no banco **e** no Secret):
 

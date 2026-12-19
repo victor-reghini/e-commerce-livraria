@@ -3533,7 +3533,7 @@ Frontend (Next.js) ─► Netlify, chama a API por HTTPS</code></pre>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">9.4 Gestão do cluster (intervenção)</h3>
             <p style="color: var(--text-muted); margin-bottom: 10px;">
-                Use o <strong>Painel de Operações</strong> para ver o status de cada módulo e abrir a ferramenta adequada. Para intervir no Kubernetes use o <strong>Headlamp</strong> (reiniciar, escalar, logs, eventos, nós). O token de acesso é lido no servidor:
+                Use o <strong>Painel de Operações</strong> para ver o status de cada módulo e abrir a ferramenta adequada. Para intervir no Kubernetes use o <strong>Headlamp</strong> (reiniciar, escalar, logs, eventos, nós). O token de acesso é lido no servidor (todas as senhas e tokens da plataforma ficam num só comando, <code>/opt/ecommerce/scripts/credentials.sh list | show | export-csv | rotate</code>; ver ADMIN.md §2.3):
             </p>
             <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code>ssh root@SERVIDOR "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n monitoring get secret headlamp-operator-token -o jsonpath='{.data.token}' | base64 -d"</code></pre>
             <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 10px;">

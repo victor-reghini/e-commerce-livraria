@@ -53,6 +53,20 @@
   </div>
   <div id="tiers"></div>
 
+  <h2>Credenciais e tokens (onde estão e como gerar)</h2>
+  <table>
+    <tr><th>Acesso</th><th>Login</th><th>Como obter / trocar</th></tr>
+    <tr><td><b>Painéis</b> (este painel, Prometheus, Loki, RabbitMQ, MinIO, /documentation)</td><td>BasicAuth único: usuário <code>admin</code></td><td>No servidor: <code>credentials.sh show admin</code> · trocar: <code>credentials.sh rotate admin</code></td></tr>
+    <tr><td><b>Grafana</b></td><td><code>admin</code> + senha própria</td><td><code>credentials.sh show grafana</code> · <code>rotate grafana</code></td></tr>
+    <tr><td><b>Gestão do cluster</b> (Headlamp)</td><td>token</td><td><code>credentials.sh show headlamp</code> · <code>rotate headlamp</code> (revoga o antigo)</td></tr>
+    <tr><td><b>RabbitMQ / MinIO</b> (console, depois da senha única)</td><td><code>rabbit_user</code> / <code>minio_admin</code></td><td><code>credentials.sh show rabbitmq</code> / <code>show minio</code></td></tr>
+    <tr><td><b>PostgreSQL / Redis</b> (só por túnel SSH)</td><td><code>postgres</code>, <code>ecommerce_user</code></td><td><code>credentials.sh show postgres-admin</code> · <code>show redis</code></td></tr>
+    <tr><td><b>Tudo de uma vez</b> para o gerenciador de senhas</td><td>—</td><td><code>ssh root@SERVIDOR /opt/ecommerce/scripts/credentials.sh export-csv &gt; credenciais.csv</code> (importe e apague o arquivo)</td></tr>
+    <tr><td><b>Gestor de projetos</b> (API)</td><td>token <code>gp_live_…</code></td><td>No gestor: Perfil → Token de API → Gerar</td></tr>
+    <tr><td><b>GitHub Actions</b> (deploy)</td><td>secrets <code>VPS_*</code></td><td>Guia do administrador §2.3 (como gerar a chave de deploy)</td></tr>
+  </table>
+  <div class="sub" style="margin-top:8px">Este painel não exibe nem guarda senhas — apenas indica onde estão. Prefixo dos comandos: <code>/opt/ecommerce/scripts/</code> (no servidor, como root).</div>
+
   <h2>Como intervir (guia rápido)</h2>
   <table>
     <tr><th>Preciso…</th><th>Faça isto</th></tr>
