@@ -1,5 +1,7 @@
 # Deploy em Kubernetes (k3s) + CI/CD
 
+> 📘 **Operação e manutenção no dia a dia (logs, escala, rollback, backup/restore, certificados, segredos, solução de problemas): [`docs/ADMIN.md`](docs/ADMIN.md).**
+
 ## Arquitetura
 - **k3s** (Kubernetes) em um único nó: Traefik (ingress) + cert-manager (HTTPS Let's Encrypt).
 - **Sem domínio**: usa `sslip.io` (DNS gratuito que resolve para o IP). Ex.: IP `189.11.187.240` →
@@ -35,6 +37,9 @@
 
 ## Gates do pipeline (qualquer falha bloqueia o deploy)
 Testes + build · boot real contra Postgres/Redis/RabbitMQ (valida Flyway e `ddl-auto: validate`) · migrations antigas imutáveis (PR) · Gitleaks · CodeQL · Trivy (dependências, IaC e imagem; HIGH/CRITICAL) · Hadolint · kubeconform · imagem assinada com cosign e **assinatura verificada antes do deploy** · deploy por digest · smoke test + rollback automático.
+
+## Backup
+`scripts/backup-cluster.sh` (agendamento e cópia para fora do servidor: ver `docs/ADMIN.md` §7). **O cron não vem ativado.**
 
 ## Rollback manual
 Actions → "CD - Deploy" → Run workflow com o SHA anterior; ou `kubectl -n ecommerce rollout undo deploy/backend`.

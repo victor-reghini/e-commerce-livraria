@@ -31,7 +31,7 @@ LABEL maintainer="Plataforma E-commerce Multi-Tenant"
 RUN apt-get update && \
     apt-get install -y --no-install-recommends wget curl && \
     rm -rf /var/lib/apt/lists/* && \
-    groupadd -r appgroup && useradd -r -g appgroup -s /sbin/nologin appuser
+    groupadd -r -g 10001 appgroup && useradd -r -u 10001 -g appgroup -s /sbin/nologin appuser
 
 WORKDIR /app
 
@@ -43,7 +43,7 @@ COPY --from=builder /build/application/ ./
 
 # Permissões do usuário não-root
 RUN chown -R appuser:appgroup /app
-USER appuser
+USER 10001:10001
 
 EXPOSE 8080
 

@@ -183,5 +183,6 @@ mvn test
 Para consultar especificações técnicas detalhadas, diagramas, endpoints e histórico de desenvolvimento:
 
 - 📐 **[ARCHITECTURE.md](ARCHITECTURE.md)**: Especificação técnica profunda, diagrama de arquitetura em 3 camadas, estrutura hexagonal de pastas, diagramas completos de classes (UML) e entidade-relacionamento (ER), todos os 15 diagramas de sequência dos fluxos operacionais, catálogo de endpoints e guia de deploy Twelve-Factor / AWS.
+- ☸️ **[deploy/README.md](deploy/README.md)** e **[deploy/docs/ADMIN.md](deploy/docs/ADMIN.md)**: produção em Kubernetes (k3s), pipeline CI/CD com gates de segurança e guia de operação para administradores.
 - 📋 **[CHANGELOG.md](CHANGELOG.md)**: Histórico completo de versões, roadmap detalhado e todas as entregas das Sprints 0 a 6.
 - 🌐 **[Portal de Documentação Web Viva](http://localhost:8080/documentation)**: Interface interativa embarcada no backend com visualizador dinâmico de diagramas (pan/zoom), catálogo de rotas e guias visuais.
