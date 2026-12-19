@@ -74,7 +74,7 @@
   var base = host.replace(/^painel\./, '');
   function url(svc, path) { return location.protocol + '//' + svc + '.' + base + (path || ''); }
   var repo = 'https://github.com/victor-reghini/e-commerce-livraria';
-  var K = function (p) { return url('k8s', '/c/livraria' + p); };
+  var K = function (p) { return url('k8s', '/c/main' + p); };
 
   var tiers = [
     { title: 'Aplicação', mods: [
