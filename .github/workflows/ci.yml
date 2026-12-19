@@ -144,10 +144,10 @@ jobs:
       - name: kubeconform
         run: |
           curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          API_HOST=api.test.sslip.io S3_HOST=s3.test.sslip.io
-          export API_HOST S3_HOST
-          kubectl kustomize deploy/k8s | envsubst '${API_HOST} ${S3_HOST}' \
-            | ./kubeconform -strict -summary -kubernetes-version 1.30.0 -
+          API_HOST=api.test.sslip.io S3_HOST=s3.test.sslip.io BASE_HOST=test.sslip.io
+          export API_HOST S3_HOST BASE_HOST
+          kubectl kustomize deploy/k8s | envsubst '${API_HOST} ${S3_HOST} ${BASE_HOST}' \
+            | ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 -
 
   # ------------------------------------------------------------------- imagem
   image:

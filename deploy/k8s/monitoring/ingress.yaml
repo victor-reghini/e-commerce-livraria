@@ -1,0 +1,64 @@
+# ${BASE_HOST} = <IP-com-hifens>.sslip.io  (substituído por envsubst no deploy).
+# Prometheus e Loki não têm login próprio: ficam atrás de BasicAuth do Traefik.
+# O Grafana usa o login dele.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: admin-auth, namespace: monitoring}
+spec:
+  basicAuth: {secret: admin-basic-auth, removeHeader: true}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["grafana.${BASE_HOST}"], secretName: grafana-tls}]
+  rules:
+    - host: "grafana.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: grafana, port: {number: 3000}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: prometheus
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["prometheus.${BASE_HOST}"], secretName: prometheus-tls}]
+  rules:
+    - host: "prometheus.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: prometheus, port: {number: 9090}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: loki
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["loki.${BASE_HOST}"], secretName: loki-tls}]
+  rules:
+    - host: "loki.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: loki, port: {number: 3100}}}}

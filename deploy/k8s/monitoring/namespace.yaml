@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    # O Promtail precisa ler /var/log/pods do nó (hostPath), o que o perfil "baseline" proíbe.
+    # Só este namespace é privilegiado; o namespace da aplicação continua em "baseline".
+    pod-security.kubernetes.io/enforce: privileged

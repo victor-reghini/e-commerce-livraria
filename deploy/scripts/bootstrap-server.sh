@@ -105,7 +105,7 @@ kubectl -n ecommerce create configmap ecommerce-env \
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -d "$SRC/k8s" ]; then
   rm -rf "$APP_DIR/k8s" && cp -r "$SRC/k8s" "$APP_DIR/k8s" && chown -R deploy:deploy "$APP_DIR/k8s"
-  kubectl kustomize "$APP_DIR/k8s/infra" | kubectl apply -f -
+  BASE_HOST="${IP_DASH}.sslip.io" kubectl kustomize "$APP_DIR/k8s/infra" | BASE_HOST="${IP_DASH}.sslip.io" envsubst '${BASE_HOST}' | kubectl apply -f -
   kubectl -n ecommerce rollout status statefulset/postgres --timeout=300s
 else
   echo "AVISO: pasta deploy/k8s não encontrada ao lado do script; copie o diretório 'deploy' inteiro."
@@ -114,6 +114,7 @@ fi
 cat > "$APP_DIR/host.env" <<ENV
 API_HOST=${API_HOST}
 S3_HOST=${S3_HOST}
+BASE_HOST=${IP_DASH}.sslip.io
 ENV
 chown deploy:deploy "$APP_DIR/host.env"
 

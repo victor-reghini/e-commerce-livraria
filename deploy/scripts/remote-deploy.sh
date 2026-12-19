@@ -19,7 +19,7 @@ echo ">> nova imagem:     $IMAGE"
 # nunca passa por ':latest'). O Job minio-init é imutável, então é recriado.
 kubectl -n $NS delete job minio-init --ignore-not-found >/dev/null
 kubectl kustomize . \
-  | envsubst '${API_HOST} ${S3_HOST}' \
+  | envsubst '${API_HOST} ${S3_HOST} ${BASE_HOST}' \
   | sed -E "s#image: ghcr\.io/[^[:space:]]+backend:latest#image: ${IMAGE}#" \
   | kubectl apply -f -
 

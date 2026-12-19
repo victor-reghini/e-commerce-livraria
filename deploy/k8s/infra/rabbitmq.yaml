@@ -6,6 +6,7 @@ spec:
   selector: {app: rabbitmq}
   ports:
     - {name: amqp, port: 5672}
+    - {name: management, port: 15672}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -29,6 +30,7 @@ spec:
               valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: RABBITMQ_PASSWORD}}
           ports:
             - {name: amqp, containerPort: 5672}
+            - {name: management, containerPort: 15672}
           readinessProbe:
             exec: {command: ["rabbitmq-diagnostics", "-q", "ping"]}
             initialDelaySeconds: 20

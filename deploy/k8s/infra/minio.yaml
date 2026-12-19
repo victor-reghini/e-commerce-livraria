@@ -6,6 +6,7 @@ spec:
   selector: {app: minio}
   ports:
     - {name: s3, port: 9000}
+    - {name: console, port: 9001}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -23,13 +24,15 @@ spec:
       containers:
         - name: minio
           image: pgsty/minio:latest
-          args: ["server", "/data"]
+          args: ["server", "/data", "--console-address", ":9001"]
           env:
             - {name: MINIO_ROOT_USER, value: minio_admin}
             - name: MINIO_ROOT_PASSWORD
               valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: MINIO_ROOT_PASSWORD}}
+            - {name: MINIO_BROWSER_REDIRECT_URL, value: "https://minio.${BASE_HOST}"}
           ports:
             - {name: s3, containerPort: 9000}
+            - {name: console, containerPort: 9001}
           readinessProbe:
             httpGet: {path: /minio/health/ready, port: 9000}
             periodSeconds: 10

@@ -1,0 +1,69 @@
+# Endpoints administrativos (documentação do projeto: monitoramento, mensageria, objetos).
+# Tudo atrás de HTTPS. Os que não têm login próprio ficam atrás de BasicAuth (Secret admin-basic-auth,
+# criado no servidor por deploy/scripts/bootstrap-monitoring.sh — nunca no git).
+# ${BASE_HOST} / ${API_HOST} são substituídos por envsubst no deploy.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: admin-auth}
+spec:
+  basicAuth: {secret: admin-basic-auth, removeHeader: true}
+---
+# Backend: /documentation, /docs, /actuator/{prometheus,metrics,info}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: backend-admin
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: ecommerce-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["${API_HOST}"], secretName: api-tls}]
+  rules:
+    - host: "${API_HOST}"
+      http:
+        paths:
+          - {path: /documentation, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /docs, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /actuator/prometheus, pathType: Exact, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /actuator/metrics, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}
+          - {path: /actuator/info, pathType: Exact, backend: {service: {name: backend, port: {number: 8080}}}}
+---
+# RabbitMQ Management (login do RabbitMQ + BasicAuth)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rabbitmq
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: ecommerce-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["rabbitmq.${BASE_HOST}"], secretName: rabbitmq-tls}]
+  rules:
+    - host: "rabbitmq.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: rabbitmq, port: {number: 15672}}}}
+---
+# Console web do MinIO (login do MinIO + BasicAuth). A API S3 continua em s3.${BASE_HOST}.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minio-console
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: ecommerce-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["minio.${BASE_HOST}"], secretName: minio-console-tls}]
+  rules:
+    - host: "minio.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: minio, port: {number: 9001}}}}
