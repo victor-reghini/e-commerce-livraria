@@ -1,0 +1,8 @@
+# Exceções do Trivy. Cada uma exige justificativa e data de revisão.
+#
+# Spring Framework 6.2.x (Spring Boot 3.5): as correções destes CVEs só existem no Spring Framework 7 (Spring Boot 4).
+# Não se aplicam: a API só serve JSON (@RestController); o código não usa XsltView nem SSE com views
+# (verificado: nenhuma ocorrência de XsltView/SseEmitter/text/event-stream em src/main).
+# Remover ao migrar para Spring Boot 4.
+CVE-2026-47884
+CVE-2026-47890

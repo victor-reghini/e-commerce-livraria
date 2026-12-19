@@ -27,6 +27,9 @@
         <!-- Overrides de segurança sobre o BOM do Spring Boot (corrigem CVEs HIGH/CRITICAL do Trivy) -->
         <postgresql.version>42.7.12</postgresql.version>
         <netty.version>4.1.142.Final</netty.version>
+        <jackson-bom.version>2.21.10</jackson-bom.version>
+        <tomcat.version>10.1.63</tomcat.version>
+        <rabbit-amqp-client.version>5.39.0</rabbit-amqp-client.version>
     </properties>
 
     <dependencyManagement>
