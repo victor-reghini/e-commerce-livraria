@@ -1,0 +1,141 @@
+# Headlamp: interface web de gestão do cluster (ver pods/logs, reiniciar, escalar, eventos, nós).
+# Acesso: https://k8s.${BASE_HOST}  ->  tela de login pede um TOKEN (Secret headlamp-operator-token).
+# Não usa BasicAuth do Traefik porque a própria UI envia "Authorization: Bearer" em cada chamada.
+# Privilégio mínimo: o token NÃO lê Secrets e NÃO é cluster-admin (ver ClusterRole abaixo).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: headlamp, namespace: monitoring}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: headlamp-operator, namespace: monitoring}
+---
+# Token de longa duração do operador (não expira; para revogar: delete o Secret e reaplique).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: headlamp-operator-token
+  namespace: monitoring
+  annotations: {kubernetes.io/service-account.name: headlamp-operator}
+type: kubernetes.io/service-account-token
+---
+# Leitura em todo o cluster (o necessário para a UI navegar), sem Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: ecommerce-cluster-reader}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [authorization.k8s.io]
+    resources: [selfsubjectaccessreviews, selfsubjectrulesreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: headlamp-operator-cluster-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ecommerce-cluster-reader}
+subjects:
+  - {kind: ServiceAccount, name: headlamp-operator, namespace: monitoring}
+---
+# Operação nos namespaces da plataforma: leitura + reiniciar/escalar/apagar pods. Sem Secrets, sem exec.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: ecommerce-operator}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, configmaps, events, persistentvolumeclaims, serviceaccounts, resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [patch, update]
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    verbs: [get, patch, update]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, patch, update]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates, certificaterequests, issuers]
+    verbs: [get, list, watch]
+  - apiGroups: [traefik.io]
+    resources: [middlewares]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: headlamp-operator, namespace: ecommerce}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ecommerce-operator}
+subjects:
+  - {kind: ServiceAccount, name: headlamp-operator, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: headlamp-operator, namespace: monitoring}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ecommerce-operator}
+subjects:
+  - {kind: ServiceAccount, name: headlamp-operator, namespace: monitoring}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: headlamp, namespace: monitoring}
+spec:
+  selector: {app: headlamp}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: headlamp, namespace: monitoring}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: headlamp}
+  template:
+    metadata:
+      labels: {app: headlamp}
+    spec:
+      serviceAccountName: headlamp
+      automountServiceAccountToken: true
+      securityContext: {runAsNonRoot: true, runAsUser: 100, runAsGroup: 101, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: headlamp
+          image: ghcr.io/headlamp-k8s/headlamp:v0.39.0
+          args:
+            - -in-cluster
+            - -plugins-dir=/headlamp/plugins
+          ports:
+            - {name: http, containerPort: 4466}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            initialDelaySeconds: 10
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {cpu: 300m, memory: 256Mi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

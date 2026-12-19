@@ -1,0 +1,68 @@
+# Painel central (portal): uma página com todos os módulos, status ao vivo e atalhos para a ferramenta
+# certa de cada intervenção. O status vem do Prometheus (probe_success) via proxy /prom/ do nginx.
+# A página (portal/index.html) é gerada em ConfigMap pelo kustomization.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: portal-nginx, namespace: monitoring}
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      root /usr/share/nginx/html;
+      index index.html;
+      add_header X-Content-Type-Options nosniff always;
+      add_header X-Frame-Options DENY always;
+      add_header Referrer-Policy no-referrer always;
+      location = /healthz { access_log off; return 200 "ok\n"; }
+      # Só consultas instantâneas (somente leitura) ao Prometheus.
+      location = /prom/api/v1/query {
+        limit_except GET { deny all; }
+        proxy_pass http://prometheus.monitoring.svc.cluster.local:9090/api/v1/query;
+        proxy_read_timeout 10s;
+      }
+      location / { try_files $uri /index.html; }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata: {name: portal, namespace: monitoring}
+spec:
+  selector: {app: portal}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: portal, namespace: monitoring}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: portal}
+  template:
+    metadata:
+      labels: {app: portal}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: site, mountPath: /usr/share/nginx/html}
+            - {name: conf, mountPath: /etc/nginx/conf.d}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: site
+          configMap: {name: portal-site}
+        - name: conf
+          configMap: {name: portal-nginx}
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,110 @@
+# ${BASE_HOST} = <IP-com-hifens>.sslip.io  (substituído por envsubst no deploy).
+# Prometheus e Loki não têm login próprio: ficam atrás de BasicAuth do Traefik.
+# O Grafana usa o login dele.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: admin-auth, namespace: monitoring}
+spec:
+  basicAuth: {secret: admin-basic-auth, removeHeader: true}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["grafana.${BASE_HOST}"], secretName: grafana-tls}]
+  rules:
+    - host: "grafana.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: grafana, port: {number: 3000}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: prometheus
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["prometheus.${BASE_HOST}"], secretName: prometheus-tls}]
+  rules:
+    - host: "prometheus.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: prometheus, port: {number: 9090}}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: loki
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["loki.${BASE_HOST}"], secretName: loki-tls}]
+  rules:
+    - host: "loki.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: loki, port: {number: 3100}}}}
+---
+# Painel central: BasicAuth do Traefik (a página é estática; o Prometheus é consultado via /prom/).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: portal
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-admin-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["painel.${BASE_HOST}"], secretName: portal-tls}]
+  rules:
+    - host: "painel.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: portal, port: {number: 80}}}}
+---
+# Gestão do cluster (Headlamp): login por token na própria UI + limite de requisições.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: k8s-ratelimit, namespace: monitoring}
+spec:
+  rateLimit: {average: 30, burst: 60}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: headlamp
+  namespace: monitoring
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-k8s-ratelimit@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: ["k8s.${BASE_HOST}"], secretName: headlamp-tls}]
+  rules:
+    - host: "k8s.${BASE_HOST}"
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: headlamp, port: {number: 80}}}}

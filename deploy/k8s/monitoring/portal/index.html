@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Painel de Operações — Livraria</title>
+<style>
+  :root { --bg:#0b1020; --card:#131a2e; --line:#243050; --txt:#e6eaf5; --mut:#97a3c0; --ok:#22c55e; --bad:#ef4444; --unk:#f59e0b; --acc:#60a5fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { padding:28px 32px 8px; display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
+  h1 { margin:0; font-size:1.5rem; }
+  .sub { color:var(--mut); font-size:.9rem; }
+  main { padding:8px 32px 48px; max-width:1400px; margin:0 auto; }
+  .banner { padding:10px 16px; border-radius:10px; border:1px solid var(--line); background:var(--card); font-weight:600; }
+  .banner.ok { border-color:var(--ok); } .banner.bad { border-color:var(--bad); } .banner.unk { border-color:var(--unk); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:18px 0; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .stat b { display:block; font-size:1.6rem; } .stat span { color:var(--mut); font-size:.8rem; }
+  h2 { font-size:1.05rem; margin:30px 0 10px; color:var(--acc); text-transform:uppercase; letter-spacing:.06em; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:8px; }
+  .card h3 { margin:0; font-size:1.05rem; display:flex; align-items:center; gap:8px; }
+  .dot { width:11px; height:11px; border-radius:50%; background:var(--unk); flex:none; }
+  .dot.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); } .dot.bad { background:var(--bad); box-shadow:0 0 8px var(--bad); }
+  .state { margin-left:auto; font-size:.72rem; font-weight:600; color:var(--mut); }
+  .desc { color:var(--mut); font-size:.88rem; margin:0; }
+  .links { display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; padding-top:6px; }
+  a.btn { text-decoration:none; color:var(--txt); background:#1c2742; border:1px solid var(--line); border-radius:8px; padding:5px 10px; font-size:.82rem; }
+  a.btn:hover { border-color:var(--acc); color:#fff; } a.btn.primary { background:#1d4ed8; border-color:#2563eb; }
+  details { font-size:.82rem; color:var(--mut); } summary { cursor:pointer; color:var(--acc); }
+  code { background:#0a0f1d; border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:.78rem; word-break:break-all; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  td, th { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line); font-size:.88rem; vertical-align:top; } th { color:var(--mut); font-weight:600; }
+  tr:last-child td { border-bottom:0; }
+  footer { color:var(--mut); font-size:.8rem; padding:0 32px 32px; max-width:1400px; margin:0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Painel de Operações — Livraria</h1><div class="sub">Todos os módulos, status ao vivo e atalhos para a ferramenta certa de cada intervenção.</div></div>
+  <div class="sub" id="updated">carregando…</div>
+</header>
+<main>
+  <div class="banner unk" id="banner">Consultando o status dos módulos…</div>
+  <div class="stats">
+    <div class="stat"><b id="s-up">—</b><span>módulos no ar</span></div>
+    <div class="stat"><b id="s-pods">—</b><span>pods do backend prontos</span></div>
+    <div class="stat"><b id="s-rps">—</b><span>requisições/s (5 min)</span></div>
+    <div class="stat"><b id="s-5xx">—</b><span>erros 5xx (5 min)</span></div>
+    <div class="stat"><b id="s-p95">—</b><span>latência p95 (5 min)</span></div>
+  </div>
+  <div id="tiers"></div>
+
+  <h2>Como intervir (guia rápido)</h2>
+  <table>
+    <tr><th>Preciso…</th><th>Faça isto</th></tr>
+    <tr><td>Reiniciar o backend sem derrubar o serviço</td><td>Cluster → Workloads → Deployments → <code>backend</code> → <b>Restart</b> (rolling update, 0 indisponibilidade).</td></tr>
+    <tr><td>Aumentar/diminuir réplicas</td><td>Cluster → Deployments → <code>backend</code> → <b>Scale</b>. O HPA (2–5) volta a ajustar sozinho conforme CPU.</td></tr>
+    <tr><td>Ver logs de um pod ou de toda a aplicação</td><td>Cluster → Pods → ícone de logs (tempo real) ou <b>Grafana → Explore → Loki</b> <code>{namespace="ecommerce", app="backend"}</code> (histórico de 7 dias).</td></tr>
+    <tr><td>Ver por que um pod não sobe</td><td>Cluster → Pods → pod → <b>Events</b>; ou Cluster → Events.</td></tr>
+    <tr><td>Publicar nova versão / voltar versão</td><td>Merge do PR → o pipeline testa, assina e implanta sozinho (rollback automático se falhar). Acompanhe em <b>GitHub Actions</b>.</td></tr>
+    <tr><td>Consultar o banco</td><td>Sem URL pública. Túnel SSH + cliente SQL (ver card PostgreSQL e o guia do administrador).</td></tr>
+    <tr><td>Fazer / restaurar backup</td><td>No servidor: <code>/opt/ecommerce/scripts/backup-cluster.sh</code> e <code>restore-backup.sh</code> (guia do administrador §7).</td></tr>
+    <tr><td>Algo fora do alcance deste painel</td><td>SSH no servidor e <code>kubectl</code> (acesso total). Guia: <b>Guia do administrador</b> abaixo.</td></tr>
+  </table>
+</main>
+<footer>Status: sondas do Blackbox Exporter a cada 30 s, lidas do Prometheus. Estado “desconhecido” = ainda sem dados ou módulo sem sonda.</footer>
+
+<script>
+(function () {
+  var host = location.hostname;
+  var base = host.replace(/^painel\./, '');
+  function url(svc, path) { return location.protocol + '//' + svc + '.' + base + (path || ''); }
+  var repo = 'https://github.com/victor-reghini/e-commerce-livraria';
+  var K = function (p) { return url('k8s', '/c/main' + p); };
+
+  var tiers = [
+    { title: 'Aplicação', mods: [
+      { id: 'frontend', name: 'Frontend (loja / PDV)', desc: 'Next.js hospedado no Netlify. Sem servidor próprio.',
+        links: [['Abrir site', 'https://ecommerce-livraria.netlify.app', 1], ['Netlify (deploys)', 'https://app.netlify.com/']] },
+      { id: 'api-publica', name: 'API pública (HTTPS)', desc: 'Caminho completo: DNS → Traefik → certificado → backend.',
+        links: [['Health', url('api', '/actuator/health'), 1], ['Swagger', url('api', '/swagger-ui.html')], ['Documentação', url('api', '/documentation')]] },
+      { id: 'backend', name: 'Backend (pods)', desc: 'Spring Boot, 2–5 réplicas (HPA), deploy sem downtime.',
+        links: [['Pods / restart / scale', K('/deployments?namespace=ecommerce'), 1], ['Logs (Grafana)', url('grafana', '/explore')], ['Métricas brutas', url('api', '/actuator/prometheus')]] }
+    ]},
+    { title: 'Dados e mensageria', mods: [
+      { id: 'postgres', name: 'PostgreSQL', desc: 'Banco principal (multi-tenant com RLS). Sem URL pública.',
+        links: [['StatefulSet', K('/statefulsets?namespace=ecommerce'), 1], ['Guia: banco e backup', repo + '/blob/main/deploy/docs/ADMIN.md#7-banco-de-dados']],
+        hint: 'Túnel SSH: <code>ssh -L 5433:127.0.0.1:5433 root@SERVIDOR \'KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n ecommerce port-forward svc/postgres 5433:5432\'</code> e conecte em localhost:5433 (usuário <code>postgres</code> para ver todos os dados).' },
+      { id: 'redis', name: 'Redis', desc: 'Cache e sessões. Sem URL pública.',
+        links: [['StatefulSet', K('/statefulsets?namespace=ecommerce'), 1]],
+        hint: 'Túnel SSH para a porta 6379 com <code>kubectl port-forward svc/redis 6379:6379</code> (ver guia §2.1).' },
+      { id: 'rabbitmq', name: 'RabbitMQ', desc: 'Filas de eventos (pedidos, e-mails, integrações).',
+        links: [['Console de gestão', url('rabbitmq'), 1], ['StatefulSet', K('/statefulsets?namespace=ecommerce')]] },
+      { id: 'minio', name: 'MinIO (S3)', desc: 'Imagens de produtos e e-books.',
+        links: [['Console', url('minio'), 1], ['Endpoint S3 público', url('s3', '/minio/health/live')]] }
+    ]},
+    { title: 'Observabilidade', mods: [
+      { id: 'grafana', name: 'Grafana', desc: 'Dashboards, logs (Loki) e métricas.',
+        links: [['Dashboards', url('grafana', '/dashboards'), 1], ['Explorar logs', url('grafana', '/explore')]] },
+      { id: 'prometheus', name: 'Prometheus', desc: 'Métricas e sondas; retenção de 15 dias.',
+        links: [['Consultas', url('prometheus', '/graph'), 1], ['Alvos / saúde', url('prometheus', '/targets')]] },
+      { id: 'loki', name: 'Loki', desc: 'Agregação de logs (7 dias) coletados pelo Promtail.',
+        links: [['Logs no Grafana', url('grafana', '/explore'), 1], ['Readiness', url('loki', '/ready')]] }
+    ]},
+    { title: 'Cluster Kubernetes e entrega', mods: [
+      { id: 'cluster', name: 'Gestão do cluster (Headlamp)', desc: 'Pods, logs, eventos, nós, volumes, certificados; reiniciar e escalar.',
+        links: [['Abrir Headlamp', url('k8s'), 1], ['Nós', K('/nodes')], ['Eventos', K('/events')], ['Pods', K('/pods')]],
+        hint: 'Login por token. No servidor: <code>kubectl -n monitoring get secret headlamp-operator-token -o jsonpath=\'{.data.token}\' | base64 -d</code>' },
+      { id: null, name: 'Pipeline CI/CD', desc: 'Build, testes, segurança (Trivy, CodeQL, Gitleaks), assinatura e deploy.',
+        links: [['GitHub Actions', repo + '/actions', 1], ['Pull requests', repo + '/pulls']] },
+      { id: null, name: 'Guia do administrador', desc: 'Runbook completo do Kubernetes: acesso, deploy, backup, certificados, problemas.',
+        links: [['ADMIN.md', repo + '/blob/main/deploy/docs/ADMIN.md', 1], ['Documentação da API', url('api', '/documentation')]] },
+      { id: null, name: 'Gestor de projetos', desc: 'Backlog e atividades pendentes do projeto.',
+        links: [['Abrir projeto', 'https://my-projects-manager.netlify.app/projects/proj_1794312436479_cjdgw', 1]] }
+    ]}
+  ];
+
+  var root = document.getElementById('tiers');
+  var dots = {}, states = {};
+  tiers.forEach(function (t) {
+    var h = document.createElement('h2'); h.textContent = t.title; root.appendChild(h);
+    var g = document.createElement('div'); g.className = 'grid'; root.appendChild(g);
+    t.mods.forEach(function (m) {
+      var c = document.createElement('div'); c.className = 'card';
+      var title = document.createElement('h3');
+      var d = document.createElement('span'); d.className = 'dot';
+      var n = document.createElement('span'); n.textContent = m.name;
+      var s = document.createElement('span'); s.className = 'state'; s.textContent = m.id ? 'desconhecido' : '';
+      title.appendChild(d); title.appendChild(n); title.appendChild(s); c.appendChild(title);
+      var p = document.createElement('p'); p.className = 'desc'; p.textContent = m.desc; c.appendChild(p);
+      var l = document.createElement('div'); l.className = 'links';
+      m.links.forEach(function (x) {
+        var a = document.createElement('a'); a.className = 'btn' + (x[2] ? ' primary' : '');
+        a.href = x[1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = x[0]; l.appendChild(a);
+      });
+      c.appendChild(l);
+      if (m.hint) { var dt = document.createElement('details'); var sm = document.createElement('summary'); sm.textContent = 'Como acessar / intervir';
+        var hp = document.createElement('div'); hp.innerHTML = m.hint; dt.appendChild(sm); dt.appendChild(hp); c.appendChild(dt); }
+      g.appendChild(c);
+      if (m.id) { dots[m.id] = d; states[m.id] = s; }
+    });
+  });
+
+  function q(expr) {
+    return fetch('/prom/api/v1/query?query=' + encodeURIComponent(expr), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) { return (j.data && j.data.result) || []; });
+  }
+  function fmt(v, digits) { return (v === undefined || isNaN(v)) ? '—' : Number(v).toFixed(digits); }
+  function val(res) { return res.length ? parseFloat(res[0].value[1]) : undefined; }
+  function set(id, v) { document.getElementById(id).textContent = v; }
+
+  function refresh() {
+    Promise.all([
+      q('probe_success'),
+      q('count(up{job="ecommerce-backend"} == 1)'),
+      q('sum(rate(http_server_requests_seconds_count[5m]))'),
+      q('sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m]))'),
+      q('histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket[5m])))')
+    ]).then(function (r) {
+      var total = 0, up = 0, seen = {};
+      r[0].forEach(function (s) { var id = s.metric.svc; seen[id] = s.value[1] === '1'; });
+      Object.keys(dots).forEach(function (id) {
+        var d = dots[id], st = states[id];
+        if (!(id in seen)) { d.className = 'dot'; st.textContent = 'desconhecido'; return; }
+        total++; if (seen[id]) up++;
+        d.className = 'dot ' + (seen[id] ? 'ok' : 'bad'); st.textContent = seen[id] ? 'no ar' : 'FORA DO AR';
+      });
+      set('s-up', total ? up + ' / ' + total : '—');
+      set('s-pods', fmt(val(r[1]), 0));
+      set('s-rps', fmt(val(r[2]), 2));
+      var e = val(r[3]); set('s-5xx', e === undefined ? '—' : (e * 100).toFixed(2) + '%');
+      var p = val(r[4]); set('s-p95', p === undefined ? '—' : Math.round(p * 1000) + ' ms');
+      var b = document.getElementById('banner');
+      if (!total) { b.className = 'banner unk'; b.textContent = 'Sem dados de status ainda (as sondas levam ~1 min após o deploy).'; }
+      else if (up === total) { b.className = 'banner ok'; b.textContent = 'Todos os módulos monitorados estão no ar.'; }
+      else { b.className = 'banner bad'; b.textContent = (total - up) + ' módulo(s) fora do ar — veja os cartões em vermelho.'; }
+      set('updated', 'atualizado às ' + new Date().toLocaleTimeString('pt-BR'));
+    }).catch(function () {
+      var b = document.getElementById('banner'); b.className = 'banner bad';
+      b.textContent = 'Não foi possível consultar o Prometheus (o próprio Prometheus pode estar fora do ar).';
+    });
+  }
+  refresh(); setInterval(refresh, 30000);
+})();
+</script>
+</body>
+</html>

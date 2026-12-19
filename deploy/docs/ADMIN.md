@@ -27,6 +27,7 @@ Frontend (Next.js) ─► Netlify, chama a API por HTTPS
 | Kubernetes | k3s, **nó único** (control-plane + worker), namespace `ecommerce` |
 | API | `https://api.189-11-187-240.sslip.io` (`sslip.io` resolve o IP embutido no nome; não há domínio próprio) |
 | Mídias | `https://s3.189-11-187-240.sslip.io` |
+| Monitoramento / admin | ver §2.1 (`grafana.`, `prometheus.`, `loki.`, `rabbitmq.`, `minio.` + mesmo domínio) |
 | Frontend | `https://ecommerce-livraria.netlify.app` (repositório `e-commerce-livraria-frontend`) |
 | Imagem do backend | `ghcr.io/victor-reghini/e-commerce-livraria-backend@sha256:…` (assinada com cosign) |
 | Dados | volumes `local-path` em `/var/lib/rancher/k3s/storage/` (Postgres 30 Gi, MinIO 20 Gi, RabbitMQ 5 Gi, Redis 2 Gi) |
@@ -37,9 +38,10 @@ Frontend (Next.js) ─► Netlify, chama a API por HTTPS
 |---|---|
 | Manifests (fonte da verdade) | repositório, pasta `deploy/k8s/` (`infra/` = bancos/filas; `app/` = backend + ingress) |
 | Cópia usada no deploy | `/opt/ecommerce/k8s/` no servidor (sobrescrita a cada deploy; **não edite lá**) |
-| Hosts da API/S3 | `/opt/ecommerce/host.env` |
+| Hosts (API, S3, `BASE_HOST`) | `/opt/ecommerce/host.env` |
 | Senhas e chaves | Secret `ecommerce-secrets` (namespace `ecommerce`) — **nunca no git** |
 | Config de ambiente (CORS, URL pública do S3) | ConfigMap `ecommerce-env` |
+| Credenciais de administração (Grafana, BasicAuth) | `/root/admin-credentials.txt` + Secrets `grafana-admin`, `admin-basic-auth` |
 | Scripts | `deploy/scripts/` (repo) e `/opt/ecommerce/scripts/` (servidor) |
 | Backups | `/var/backups/ecommerce/<data>/` |
 | Chave SSH de deploy (CI) | usuário `deploy`, `~/.ssh/authorized_keys`; privada nos secrets do GitHub |
@@ -63,6 +65,85 @@ Frontend (Next.js) ─► Netlify, chama a API por HTTPS
   (`unattended-upgrades`); **o servidor pode precisar reiniciar** depois de atualizações de kernel
   (ver §9).
 
+## 2.1 Endpoints administrativos (monitoramento, logs, mensageria, objetos)
+
+Equivalem aos serviços "locais" da seção 5 do `README.md` (portas do Docker Compose), agora por HTTPS.
+`<BASE>` = `189-11-187-240.sslip.io`.
+
+| Serviço | URL em produção | Autenticação |
+|---|---|---|
+| **Painel de Operações** (todos os módulos + status ao vivo) | `https://painel.<BASE>` | BasicAuth |
+| **Gestão do cluster** (Headlamp: pods, logs, restart, scale) | `https://k8s.<BASE>` | login por **token** (ver §2.2) |
+| Grafana (logs + métricas) | `https://grafana.<BASE>` | login do Grafana (`admin`) |
+| Prometheus | `https://prometheus.<BASE>` | BasicAuth |
+| Loki (API de logs) | `https://loki.<BASE>` | BasicAuth |
+| RabbitMQ Management | `https://rabbitmq.<BASE>` | BasicAuth **+** login do RabbitMQ (`rabbit_user`) |
+| MinIO Console | `https://minio.<BASE>` | BasicAuth **+** login do MinIO (`minio_admin`) |
+| Documentação viva + UML | `https://api.<BASE>/documentation` | BasicAuth |
+| Métricas brutas (Actuator) | `https://api.<BASE>/actuator/prometheus` (e `/actuator/metrics`, `/actuator/info`) | BasicAuth |
+| Swagger UI / OpenAPI | `https://api.<BASE>/swagger-ui.html`, `/v3/api-docs` | **públicos** |
+| PostgreSQL e Redis | sem URL pública | túnel SSH (ver abaixo) |
+
+**Credenciais** ficam em `/root/admin-credentials.txt` (modo 600) no servidor — nunca no git:
+
+```bash
+ssh root@189.11.187.240 cat /root/admin-credentials.txt
+# ADMIN_USER / ADMIN_PASSWORD  -> BasicAuth (Prometheus, Loki, RabbitMQ, MinIO, /documentation, /actuator/prometheus)
+# GRAFANA_PASSWORD             -> usuário admin do Grafana
+```
+
+As senhas do RabbitMQ, MinIO e Postgres estão no Secret `ecommerce-secrets` (§6).
+Para trocar as credenciais de administração: `ROTATE=1 bash /opt/ecommerce/scripts/bootstrap-monitoring.sh`
+(depois reinicie o Grafana: `kubectl -n monitoring rollout restart statefulset/grafana`).
+
+**Como é montado:** namespace `monitoring` com Prometheus (retenção 15 dias), Loki (7 dias), Promtail
+(DaemonSet que lê os logs dos pods) e Grafana, usando as configs de `docker/` adaptadas. O Prometheus
+descobre os pods do backend automaticamente (`app=backend`). O Traefik protege com BasicAuth o que não tem
+login próprio (Middleware `admin-auth`). O namespace `monitoring` é *privileged* só porque o Promtail lê
+`/var/log/pods` (hostPath); o namespace da aplicação continua `baseline`.
+
+**Postgres / Redis por túnel SSH** (nenhuma porta é aberta no firewall):
+
+```bash
+# PostgreSQL → localhost:5433  (use o usuário "postgres" para ver os dados: o usuário da app está sujeito ao RLS)
+ssh -L 5433:127.0.0.1:5433 root@189.11.187.240 'KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n ecommerce port-forward svc/postgres 5433:5432'
+# Redis → localhost:6379
+ssh -L 6379:127.0.0.1:6379 root@189.11.187.240 'KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n ecommerce port-forward svc/redis 6379:6379'
+```
+
+**Logs no Grafana:** Explore → Loki → `{namespace="ecommerce", app="backend"}` (filtre por `pod`, `container`).
+O dashboard "Livraria Multi-Tenant - Visão Geral & Logs" já vem provisionado. Alertas ainda **não** estão
+configurados (veja §11).
+
+---
+
+## 2.2 Painel de Operações e gestão do cluster
+
+**Painel (`https://painel.<BASE>`)** é a página central: um cartão por módulo (frontend, API, backend, PostgreSQL,
+Redis, RabbitMQ, MinIO, Grafana, Prometheus, Loki, cluster) com **status ao vivo** (verde/vermelho) e atalhos
+para a ferramenta certa de cada intervenção, mais um guia rápido ("preciso reiniciar / escalar / ver logs…").
+O status vem do **blackbox-exporter** (sondas HTTP/TCP a cada 30 s, métrica `probe_success`) lida do Prometheus.
+Para incluir um módulo novo: adicione um alvo em `deploy/k8s/monitoring/prometheus.yaml` (jobs `probe-http` /
+`probe-tcp`, com os rótulos `svc` e `tier`) e um cartão em `deploy/k8s/monitoring/portal/index.html`.
+Se o módulo ficar em outro namespace, libere a sonda em `deploy/k8s/infra/networkpolicy.yaml`
+(`allow-blackbox-probes`).
+
+**Headlamp (`https://k8s.<BASE>`)** é a interface web do cluster (equivale a um `kubectl` visual): lista
+pods/deployments/statefulsets, logs em tempo real, eventos, nós, volumes, certificados, **reiniciar**, **escalar**.
+O login usa um **token** (não há BasicAuth porque a UI envia o próprio `Authorization: Bearer`; há limite de
+requisições no Traefik):
+
+```bash
+ssh root@189.11.187.240 "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n monitoring get secret headlamp-operator-token -o jsonpath='{.data.token}' | base64 -d; echo"
+```
+
+*Permissões do token* (`ClusterRole ecommerce-operator` + `ecommerce-cluster-reader`, em `deploy/k8s/monitoring/headlamp.yaml`):
+leitura geral; reiniciar/escalar Deployments e StatefulSets e apagar pods **só** nos namespaces `ecommerce` e
+`monitoring`. **Não** lê Secrets, não abre shell em pods e não é *cluster-admin* — o que exigir mais (apagar
+volumes, editar Secrets, mexer no sistema) é feito por SSH + `kubectl`. Para **revogar** o token:
+`kubectl -n monitoring delete secret headlamp-operator-token` e reaplique os manifests (gera outro).
+O mesmo conteúdo (topologia, workloads, comandos) está na seção 9 da página `/documentation` da API.
+
 ---
 
 ## 3. Rotina diária
@@ -79,6 +160,8 @@ df -h /                                         # disco (alerta acima de 80%)
 Saúde pública: `curl https://api.189-11-187-240.sslip.io/actuator/health/readiness` → `{"status":"UP"}`.
 
 ### Logs
+
+(Histórico de 7 dias e busca no Grafana/Loki — §2.1. Abaixo, os logs ao vivo pelo `kubectl`.)
 
 ```bash
 kubectl -n ecommerce logs deploy/backend --tail=200 -f          # um pod do backend
@@ -325,6 +408,8 @@ curl -sfL https://get.k3s.io | sh -s - server --write-kubeconfig-mode 640 --writ
 | Imagens de produto quebradas | URL de mídia no banco aponta para host errado | Conferir `product_images.image_url`; §8 (troca de domínio) |
 | HPA `unknown`/`FailedGetResourceMetric` logo após subir | metrics-server ainda coletando | Aguarde 1–2 min; `kubectl top pods` |
 | Deploy do CD falha no rollout | Imagem nova com erro | O script já fez rollback; veja `logs` do pod novo e o log do job |
+| Grafana/Prometheus/Loki 401 | BasicAuth ausente/errado, ou Secret `admin-basic-auth` não existe no namespace | `cat /root/admin-credentials.txt`; rode `bootstrap-monitoring.sh` |
+| Loki `503 Ingester not ready` | Acabou de subir (leva ~30 s) | Aguarde e tente de novo |
 | Disco cheio | Logs, imagens antigas, backups | `df -h`; `k3s crictl rmi --prune`; `journalctl --vacuum-time=7d`; apagar backups antigos |
 | Postgres não sobe | Disco/permissão do volume | `logs postgres-0`; `describe pod postgres-0`; `df -h` |
 
@@ -350,9 +435,9 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
   3. Postgres gerenciado (ou réplica com CloudNativePG) e MinIO substituído por S3 (a pasta
      `deploy/aws-migration` tem um caminho para a AWS).
   4. Cluster com 3 nós (k3s HA) para sobreviver à perda de uma máquina.
-- **Observabilidade:** o backend expõe `/actuator/prometheus`, mas **Prometheus/Grafana/Loki não estão
-  instalados** neste cluster (o `docker-compose.vps.yml` antigo tinha). Recomenda-se instalar o
-  `kube-prometheus-stack` e alertas (pod fora do ar, disco > 80%, certificado vencendo).
+- **Observabilidade:** Prometheus, Loki, Promtail e Grafana estão instalados (§2.1), mas **sem alertas**:
+  ninguém é avisado se um pod cair, o disco passar de 80% ou um certificado estiver para vencer. Faltam também
+  métricas do nó (CPU/disco/RAM do servidor — `node-exporter`) e do Kubernetes (`kube-state-metrics`).
 - **Spring Boot 3.5** está no fim do suporte open source (confira o calendário do Spring); duas CVEs do Spring MVC só têm correção no Spring Framework 7
   (Boot 4) e estão em `.trivyignore` com justificativa.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
