@@ -50,6 +50,9 @@ Pronto. Credenciais em $CRED (somente root). Para ler:
     cat $CRED
 Endpoints (HTTPS):
     https://grafana.${BASE_HOST}        (login: admin / GRAFANA_PASSWORD)
+    https://painel.${BASE_HOST}         (BasicAuth) — painel central de todos os módulos
+    https://k8s.${BASE_HOST}            (login por token do Headlamp, após o 1º deploy:
+        kubectl -n monitoring get secret headlamp-operator-token -o jsonpath='{.data.token}' | base64 -d)
     https://prometheus.${BASE_HOST}     (BasicAuth: ADMIN_USER / ADMIN_PASSWORD)
     https://loki.${BASE_HOST}           (BasicAuth)
     https://rabbitmq.${BASE_HOST}       (BasicAuth + login do RabbitMQ: rabbit_user)

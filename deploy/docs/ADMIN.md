@@ -72,6 +72,8 @@ Equivalem aos serviços "locais" da seção 5 do `README.md` (portas do Docker C
 
 | Serviço | URL em produção | Autenticação |
 |---|---|---|
+| **Painel de Operações** (todos os módulos + status ao vivo) | `https://painel.<BASE>` | BasicAuth |
+| **Gestão do cluster** (Headlamp: pods, logs, restart, scale) | `https://k8s.<BASE>` | login por **token** (ver §2.2) |
 | Grafana (logs + métricas) | `https://grafana.<BASE>` | login do Grafana (`admin`) |
 | Prometheus | `https://prometheus.<BASE>` | BasicAuth |
 | Loki (API de logs) | `https://loki.<BASE>` | BasicAuth |
@@ -112,6 +114,35 @@ ssh -L 6379:127.0.0.1:6379 root@189.11.187.240 'KUBECONFIG=/etc/rancher/k3s/k3s.
 **Logs no Grafana:** Explore → Loki → `{namespace="ecommerce", app="backend"}` (filtre por `pod`, `container`).
 O dashboard "Livraria Multi-Tenant - Visão Geral & Logs" já vem provisionado. Alertas ainda **não** estão
 configurados (veja §11).
+
+---
+
+## 2.2 Painel de Operações e gestão do cluster
+
+**Painel (`https://painel.<BASE>`)** é a página central: um cartão por módulo (frontend, API, backend, PostgreSQL,
+Redis, RabbitMQ, MinIO, Grafana, Prometheus, Loki, cluster) com **status ao vivo** (verde/vermelho) e atalhos
+para a ferramenta certa de cada intervenção, mais um guia rápido ("preciso reiniciar / escalar / ver logs…").
+O status vem do **blackbox-exporter** (sondas HTTP/TCP a cada 30 s, métrica `probe_success`) lida do Prometheus.
+Para incluir um módulo novo: adicione um alvo em `deploy/k8s/monitoring/prometheus.yaml` (jobs `probe-http` /
+`probe-tcp`, com os rótulos `svc` e `tier`) e um cartão em `deploy/k8s/monitoring/portal/index.html`.
+Se o módulo ficar em outro namespace, libere a sonda em `deploy/k8s/infra/networkpolicy.yaml`
+(`allow-blackbox-probes`).
+
+**Headlamp (`https://k8s.<BASE>`)** é a interface web do cluster (equivale a um `kubectl` visual): lista
+pods/deployments/statefulsets, logs em tempo real, eventos, nós, volumes, certificados, **reiniciar**, **escalar**.
+O login usa um **token** (não há BasicAuth porque a UI envia o próprio `Authorization: Bearer`; há limite de
+requisições no Traefik):
+
+```bash
+ssh root@189.11.187.240 "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n monitoring get secret headlamp-operator-token -o jsonpath='{.data.token}' | base64 -d; echo"
+```
+
+*Permissões do token* (`ClusterRole ecommerce-operator` + `ecommerce-cluster-reader`, em `deploy/k8s/monitoring/headlamp.yaml`):
+leitura geral; reiniciar/escalar Deployments e StatefulSets e apagar pods **só** nos namespaces `ecommerce` e
+`monitoring`. **Não** lê Secrets, não abre shell em pods e não é *cluster-admin* — o que exigir mais (apagar
+volumes, editar Secrets, mexer no sistema) é feito por SSH + `kubectl`. Para **revogar** o token:
+`kubectl -n monitoring delete secret headlamp-operator-token` e reaplique os manifests (gera outro).
+O mesmo conteúdo (topologia, workloads, comandos) está na seção 9 da página `/documentation` da API.
 
 ---
 

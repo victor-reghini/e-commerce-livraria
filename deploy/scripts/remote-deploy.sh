@@ -18,10 +18,23 @@ echo ">> nova imagem:     $IMAGE"
 # Renderiza os manifests já com a imagem nova (um único apply => um único rollout,
 # nunca passa por ':latest'). O Job minio-init é imutável, então é recriado.
 kubectl -n $NS delete job minio-init --ignore-not-found >/dev/null
+# ConfigMaps que o processo só lê na partida: se mudarem, reinicia o workload (ver abaixo).
+cfg_hash() { kubectl -n "$1" get configmap "$2" -o jsonpath='{.data}' 2>/dev/null | sha256sum | cut -c1-16; }
+H_PROM="$(cfg_hash monitoring prometheus-config)"
+H_NGX="$(cfg_hash monitoring portal-nginx)"
+H_BB="$(cfg_hash monitoring blackbox-config)"
 kubectl kustomize . \
   | envsubst '${API_HOST} ${S3_HOST} ${BASE_HOST}' \
   | sed -E "s#image: ghcr\.io/[^[:space:]]+backend:latest#image: ${IMAGE}#" \
   | kubectl apply -f -
+
+# Monitoramento: reinicia só o que teve a configuração alterada (falha aqui não bloqueia o deploy).
+restart_if_changed() { # <hash-antigo> <namespace> <configmap> <tipo/nome>
+  [ "$1" = "$(cfg_hash "$2" "$3")" ] || { echo ">> config $3 mudou: reiniciando $4"; kubectl -n "$2" rollout restart "$4" || true; }
+}
+restart_if_changed "$H_PROM" monitoring prometheus-config statefulset/prometheus
+restart_if_changed "$H_NGX" monitoring portal-nginx deployment/portal
+restart_if_changed "$H_BB" monitoring blackbox-config deployment/blackbox-exporter
 
 rollback() {
   if [ -z "$PREV" ]; then
