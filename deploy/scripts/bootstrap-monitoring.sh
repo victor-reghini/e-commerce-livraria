@@ -44,6 +44,14 @@ done
 kubectl -n monitoring create secret generic grafana-admin --from-literal=password="$GRAFANA_PASSWORD" \
   --dry-run=client -o yaml | kubectl apply -f -
 
+# O Grafana só lê GF_SECURITY_ADMIN_PASSWORD na 1ª criação do banco dele: para a senha do Secret
+# valer de fato (e para a rotação funcionar), sincroniza pelo CLI quando o pod já existe.
+if kubectl -n monitoring get pod grafana-0 >/dev/null 2>&1; then
+  kubectl -n monitoring wait --for=condition=ready pod/grafana-0 --timeout=120s >/dev/null 2>&1 || true
+  kubectl -n monitoring exec grafana-0 -- grafana cli admin reset-admin-password "$GRAFANA_PASSWORD" >/dev/null 2>&1 \
+    && echo "Senha do Grafana sincronizada." || echo "AVISO: não consegui sincronizar a senha do Grafana (pod fora do ar?)."
+fi
+
 cat <<MSG
 
 Pronto. Credenciais em $CRED (somente root). Para ler:
