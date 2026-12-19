@@ -32,6 +32,9 @@ spec:
       terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
+        runAsUser: 10001      # uid numérico (igual ao Dockerfile): o kubelet não consegue validar "USER appuser"
+        runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile: {type: RuntimeDefault}
       topologySpreadConstraints:
         - maxSkew: 1

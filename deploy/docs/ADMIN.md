@@ -1,0 +1,359 @@
+# Guia do administrador — Kubernetes (k3s)
+
+Manual de operação e manutenção do ambiente de produção. Para o passo a passo de instalação inicial,
+veja [`../README.md`](../README.md). Aqui está o que você precisa no dia a dia.
+
+> **Convenção:** todos os comandos `kubectl` abaixo rodam **no servidor** (`ssh root@189.11.187.240`
+> ou `ssh deploy@189.11.187.240`) com `export KUBECONFIG=/etc/rancher/k3s/k3s.yaml`.
+> O usuário `deploy` já tem acesso de leitura ao kubeconfig.
+
+---
+
+## 1. Visão geral
+
+```
+Internet ─► Traefik (k3s, :80/:443, TLS Let's Encrypt via cert-manager)
+              ├─ api.<IP>.sslip.io  ─► Service backend ─► Pods backend (2–5, Spring Boot)
+              └─ s3.<IP>.sslip.io   ─► Service minio    ─► MinIO (imagens públicas / e-books privados)
+
+Pods backend ─► postgres (StatefulSet) · redis · rabbitmq · minio     (rede interna, NetworkPolicies)
+
+Frontend (Next.js) ─► Netlify, chama a API por HTTPS
+```
+
+| Item | Valor |
+|---|---|
+| Servidor | VPS Hostinger KVM4 (Ubuntu 24.04, 4 vCPU, 16 GB RAM, 193 GB disco) — IP `189.11.187.240` |
+| Kubernetes | k3s, **nó único** (control-plane + worker), namespace `ecommerce` |
+| API | `https://api.189-11-187-240.sslip.io` (`sslip.io` resolve o IP embutido no nome; não há domínio próprio) |
+| Mídias | `https://s3.189-11-187-240.sslip.io` |
+| Frontend | `https://ecommerce-livraria.netlify.app` (repositório `e-commerce-livraria-frontend`) |
+| Imagem do backend | `ghcr.io/victor-reghini/e-commerce-livraria-backend@sha256:…` (assinada com cosign) |
+| Dados | volumes `local-path` em `/var/lib/rancher/k3s/storage/` (Postgres 30 Gi, MinIO 20 Gi, RabbitMQ 5 Gi, Redis 2 Gi) |
+
+### Onde está cada coisa
+
+| O quê | Onde |
+|---|---|
+| Manifests (fonte da verdade) | repositório, pasta `deploy/k8s/` (`infra/` = bancos/filas; `app/` = backend + ingress) |
+| Cópia usada no deploy | `/opt/ecommerce/k8s/` no servidor (sobrescrita a cada deploy; **não edite lá**) |
+| Hosts da API/S3 | `/opt/ecommerce/host.env` |
+| Senhas e chaves | Secret `ecommerce-secrets` (namespace `ecommerce`) — **nunca no git** |
+| Config de ambiente (CORS, URL pública do S3) | ConfigMap `ecommerce-env` |
+| Scripts | `deploy/scripts/` (repo) e `/opt/ecommerce/scripts/` (servidor) |
+| Backups | `/var/backups/ecommerce/<data>/` |
+| Chave SSH de deploy (CI) | usuário `deploy`, `~/.ssh/authorized_keys`; privada nos secrets do GitHub |
+
+> **Regra de ouro:** mudanças de configuração entram por **pull request** e saem pelo pipeline. Ajustes
+> manuais com `kubectl edit/patch` são sobrescritos no próximo deploy e criam divergência entre o
+> repositório e o cluster. Use-os só em emergência e depois leve a mudança para o repositório.
+
+---
+
+## 2. Acesso
+
+- **SSH somente por chave** (senha desativada; root só com chave). Para dar acesso a outra pessoa:
+  ```bash
+  echo 'ssh-ed25519 AAAA… fulano' >> /root/.ssh/authorized_keys
+  ```
+  Para remover alguém, apague a linha correspondente.
+- **Firewall (ufw):** abertas 22, 80, 443 e 6443 (API do Kubernetes). Se não for usar `kubectl` remoto,
+  feche a 6443: `ufw delete allow 6443/tcp`.
+- `fail2ban` está ativo contra força bruta no SSH. Atualizações de segurança do Ubuntu são automáticas
+  (`unattended-upgrades`); **o servidor pode precisar reiniciar** depois de atualizações de kernel
+  (ver §9).
+
+---
+
+## 3. Rotina diária
+
+```bash
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+kubectl -n ecommerce get pods -o wide           # tudo Running/Ready?
+kubectl -n ecommerce get hpa,pdb                # autoscaling e disponibilidade mínima
+kubectl top pods -n ecommerce                   # CPU/memória (precisa do metrics-server, já vem no k3s)
+kubectl -n ecommerce get certificate            # READY=True; renovação é automática
+df -h /                                         # disco (alerta acima de 80%)
+```
+
+Saúde pública: `curl https://api.189-11-187-240.sslip.io/actuator/health/readiness` → `{"status":"UP"}`.
+
+### Logs
+
+```bash
+kubectl -n ecommerce logs deploy/backend --tail=200 -f          # um pod do backend
+kubectl -n ecommerce logs -l app=backend --tail=100 --prefix    # todos os pods
+kubectl -n ecommerce logs postgres-0 --tail=100
+kubectl -n ecommerce logs --previous <pod>                      # container que reiniciou
+```
+
+### Reiniciar
+
+```bash
+kubectl -n ecommerce rollout restart deploy/backend             # rolling restart, sem downtime
+kubectl -n ecommerce rollout restart statefulset/redis          # bancos/filas: causam breve indisponibilidade
+```
+
+---
+
+## 4. Escalar
+
+O backend escala **sozinho** (HPA: 2 a 5 réplicas, alvo de 70% de CPU). Para mudar os limites, edite
+`deploy/k8s/app/backend.yaml` (`minReplicas`/`maxReplicas`) e faça PR.
+
+Escala manual temporária (volta ao HPA depois):
+
+```bash
+kubectl -n ecommerce scale deploy/backend --replicas=4
+```
+
+Limites reais: o servidor tem 4 vCPU/16 GB. Cada réplica pede 0,5 vCPU/768 Mi e pode usar até 1,5 vCPU/1,5 Gi.
+Passar de ~5 réplicas exige mais máquina. Cuidado com o pool de conexões: `HIKARI_MAX_POOL_SIZE=15` por
+réplica × réplicas ≤ `max_connections=100` do Postgres.
+
+---
+
+## 5. Deploy, rollback e pipeline
+
+### Fluxo normal
+
+1. PR para `main` → CI roda (testes, smoke test com Postgres real, gitleaks, CodeQL, Trivy, hadolint,
+   kubeconform, build e scan da imagem).
+2. Merge → CI publica a imagem **assinada** no GHCR → o workflow **CD** dispara.
+3. CD (ambiente `production`, pode exigir aprovação) verifica a assinatura, envia os manifests ao
+   servidor e roda `remote-deploy.sh`: aplica por **digest**, espera o rollout, faz smoke test HTTPS e
+   **volta sozinho** à versão anterior se falhar.
+
+Atualização sem downtime vem de: `maxUnavailable: 0`, `readiness` probe, `preStop sleep 15`,
+graceful shutdown do Spring e `PodDisruptionBudget`.
+
+### Rollback
+
+```bash
+# a) pelo GitHub: Actions → "CD - Deploy Kubernetes" → Run workflow → informe o SHA anterior
+# b) direto no servidor (emergência):
+kubectl -n ecommerce rollout undo deploy/backend
+kubectl -n ecommerce rollout status deploy/backend
+kubectl -n ecommerce rollout history deploy/backend
+```
+
+> Rollback **não desfaz migrations de banco**. Veja §7.
+
+### Secrets do GitHub (Settings → Secrets → Actions)
+
+| Secret | Conteúdo |
+|---|---|
+| `VPS_HOST` | `189.11.187.240` |
+| `VPS_USERNAME` | `deploy` |
+| `VPS_SSH_KEY` | chave **privada** ed25519 do usuário `deploy` |
+| `VPS_KNOWN_HOSTS` | saída de `ssh-keyscan -t ed25519 189.11.187.240` |
+| `VPS_PORT` | opcional (padrão 22) |
+
+Crie também o *Environment* `production` (recomendado: *required reviewers* para aprovar cada deploy).
+
+**Rotacionar a chave de deploy:** gere outro par (`ssh-keygen -t ed25519 -N ""`), adicione a pública em
+`/home/deploy/.ssh/authorized_keys`, atualize `VPS_SSH_KEY`, teste um deploy e então remova a antiga.
+
+### Quando o pipeline barra
+
+| Falha | O que fazer |
+|---|---|
+| **Trivy (dependências/imagem)** | Atualize a dependência (`pom.xml`, propriedades `*.version` sobrescrevem o BOM do Spring Boot). Só use `.trivyignore` com justificativa escrita (por que não se aplica) e plano de remoção. |
+| **Gitleaks** | Remova o segredo do código, **revogue/rotacione** a credencial (ela já vazou) e reescreva o commit se ainda não foi mergeado. |
+| **Migrations imutáveis** | Você alterou/apagou uma migration existente. Reverta e crie uma nova `V<n+1>__*.sql`. |
+| **Smoke test (Flyway/Hibernate)** | A aplicação não sobe com o banco real: veja o log do job (`app.log`). |
+| **kubeconform / hadolint** | Erro de sintaxe nos manifests/Dockerfile. |
+| **Verificação cosign (CD)** | Imagem não foi assinada pelo `ci.yml` deste repositório — não implante; investigue. |
+
+Actions de terceiros estão fixadas por versão (Trivy, por hash de commit). Revise e atualize
+periodicamente (Dependabot para `github-actions` é uma boa adição).
+
+---
+
+## 6. Segredos e configuração
+
+```bash
+kubectl -n ecommerce get secret ecommerce-secrets -o jsonpath='{.data.JWT_SECRET}' | base64 -d   # ler um valor
+```
+
+Chaves do Secret: `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD`, `REDIS_PASSWORD`,
+`RABBITMQ_PASSWORD`, `MINIO_ROOT_PASSWORD`, `JWT_SECRET`. Foram geradas aleatoriamente pelo
+`bootstrap-server.sh`. O bootstrap **não recria** um Secret existente.
+
+**Trocar CORS / URL pública (ex.: nova URL do frontend):**
+
+```bash
+kubectl -n ecommerce create configmap ecommerce-env \
+  --from-literal=CORS_ALLOWED_ORIGINS=https://novo-site.netlify.app \
+  --from-literal=AWS_PUBLIC_ENDPOINT_URL=https://s3.189-11-187-240.sslip.io \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n ecommerce rollout restart deploy/backend
+```
+
+**Rotacionar o `JWT_SECRET`:** troque o valor no Secret e reinicie o backend. Todos os usuários serão
+deslogados (tokens antigos deixam de valer).
+
+**Rotacionar senha do Postgres do app** (precisa alterar no banco **e** no Secret):
+
+```bash
+NEW=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
+PW=$(kubectl -n ecommerce get secret ecommerce-secrets -o jsonpath='{.data.POSTGRES_ADMIN_PASSWORD}' | base64 -d)
+kubectl -n ecommerce exec postgres-0 -- env PGPASSWORD=$PW psql -U postgres -c "ALTER ROLE ecommerce_user PASSWORD '$NEW'"
+kubectl -n ecommerce patch secret ecommerce-secrets -p "{\"stringData\":{\"DATABASE_PASSWORD\":\"$NEW\"}}"
+kubectl -n ecommerce rollout restart deploy/backend
+```
+
+> Os Secrets do Kubernetes ficam **cifrados em repouso** no k3s (`--secrets-encryption`), mas quem tem
+> acesso root ao servidor lê tudo. Mantenha a lista de chaves SSH curta.
+
+---
+
+## 7. Banco de dados
+
+- **Postgres 16, instância única** (`postgres-0`). O app usa o usuário `ecommerce_user`, que **não é
+  superusuário** — isso é intencional: superusuários ignoram o *Row Level Security* que isola os
+  tenants. O superusuário `postgres` é só para administração.
+- **Migrations:** o Flyway roda ao subir o backend (com lock, seguro com várias réplicas).
+  Durante um rolling update **a versão antiga e a nova rodam juntas**, então toda migration precisa ser
+  compatível com a versão anterior do código:
+  - ✅ adicionar tabela/coluna (nullable ou com default), criar índice
+  - ⚠️ renomear/remover coluna → faça em duas etapas (deploy 1: código que não usa mais; deploy 2: migration que remove)
+- Acessar o banco:
+  ```bash
+  PW=$(kubectl -n ecommerce get secret ecommerce-secrets -o jsonpath='{.data.POSTGRES_ADMIN_PASSWORD}' | base64 -d)
+  kubectl -n ecommerce exec -it postgres-0 -- env PGPASSWORD=$PW psql -U postgres -d ecommerce_db
+  ```
+
+### Backup
+
+`deploy/scripts/backup-cluster.sh` (copiado para `/opt/ecommerce/scripts/`) gera, em
+`/var/backups/ecommerce/<data>/`: dump do Postgres (`pg_dump -Fc`), tar do volume do MinIO, cópia do
+Secret e `SHA256SUMS.txt`. Leva ~40 s. Retenção padrão: 7 dias.
+
+> ⚠️ **O agendamento NÃO vem ativado.** Ative com:
+> ```bash
+> echo '10 3 * * * root /opt/ecommerce/scripts/backup-cluster.sh >> /var/log/ecommerce-backup.log 2>&1' \
+>   > /etc/cron.d/ecommerce-backup
+> ```
+> ⚠️ Os backups ficam **no mesmo servidor**. Copie-os para fora (outro servidor, bucket S3, etc.); se o
+> disco do VPS for perdido, eles vão junto. Os arquivos contêm as senhas do cluster (`ecommerce-secrets.yaml`): proteja-os.
+> Considere também os snapshots do próprio painel da Hostinger.
+
+### Restore
+
+`deploy/scripts/restore-backup.sh <backup.tar>` restaura o formato do backup inicial
+(`db/ecommerce_db.dump` + `minio/`): recria o schema, restaura com dono `ecommerce_user`, reescreve as
+URLs de mídia, envia os objetos ao MinIO e confere as contagens de tabelas. Para sobrescrever um banco que
+já tem dados use `FORCE=1`. Para restaurar um backup gerado por `backup-cluster.sh`:
+
+```bash
+D=/var/backups/ecommerce/<data>
+kubectl -n ecommerce scale deploy/backend --replicas=0
+PW=$(kubectl -n ecommerce get secret ecommerce-secrets -o jsonpath='{.data.POSTGRES_ADMIN_PASSWORD}' | base64 -d)
+kubectl -n ecommerce exec postgres-0 -- env PGPASSWORD=$PW psql -U postgres -d postgres -c "DROP DATABASE ecommerce_db WITH (FORCE)" \
+  -c "CREATE DATABASE ecommerce_db OWNER ecommerce_user"
+kubectl -n ecommerce exec -i postgres-0 -- env PGPASSWORD=$PW pg_restore -U postgres -d ecommerce_db \
+  --no-owner --role=ecommerce_user --exit-on-error < $D/ecommerce_db.dump
+kubectl -n ecommerce scale deploy/backend --replicas=2     # o HPA reassume
+```
+
+(O tar do MinIO é extraído de volta no diretório do volume com o MinIO parado.) **Teste o restore
+periodicamente** — backup que nunca foi restaurado não é backup.
+
+---
+
+## 8. Certificados HTTPS
+
+O cert-manager emite e renova sozinho os certificados (Let's Encrypt, desafio HTTP-01 pela porta 80;
+renovação ~30 dias antes de vencer).
+
+```bash
+kubectl -n ecommerce get certificate,challenge
+kubectl -n ecommerce describe certificate api-tls
+```
+
+Se o desafio ficar `pending`: `kubectl -n ecommerce describe challenge` mostra o motivo. Já aconteceu um
+`502`: as NetworkPolicies bloqueavam o Traefik de falar com o pod temporário do desafio — a regra
+`allow-acme-http01-solver` resolve. Não remova a porta 80 do firewall.
+
+Let's Encrypt limita 5 certificados duplicados por semana por domínio: não fique apagando/recriando
+`api-tls`/`s3-tls` em loop.
+
+**Quando tiver domínio próprio:** crie registros `A` para `api.seudominio` e `s3.seudominio` apontando
+para o IP, troque `API_HOST`/`S3_HOST` em `/opt/ecommerce/host.env` (e o `bootstrap-server.sh` para
+novas instalações), atualize `CORS_ALLOWED_ORIGINS`/`AWS_PUBLIC_ENDPOINT_URL`, reescreva as URLs de
+mídia no banco (`UPDATE product_images SET image_url = replace(image_url, 'sslip.io-antigo', 'novo')` e o
+mesmo em `tenants.settings_json`), rode um deploy e atualize `NEXT_PUBLIC_API_URL` no Netlify.
+
+---
+
+## 9. Manutenção do servidor e do cluster
+
+| Tarefa | Frequência | Como |
+|---|---|---|
+| Atualizações do Ubuntu | automáticas (segurança) | `apt update && apt list --upgradable`; reinicie se `/var/run/reboot-required` existir |
+| Reiniciar o servidor | quando o kernel atualizar | ver abaixo |
+| Atualizar k3s | a cada 1–3 meses | ver abaixo |
+| Atualizar cert-manager | a cada 6 meses | `kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/<versão>/cert-manager.yaml` |
+| Imagens de Postgres/Redis/RabbitMQ/MinIO | quando houver CVE/versão menor | altere a tag em `deploy/k8s/infra/*.yaml` via PR (Postgres: só versão **menor** da 16; major exige dump/restore) |
+| Dependências Java | contínuo | o Trivy do CI avisa; o suporte open source do Spring Boot 3.5 está encerrando/encerrado (confira o calendário do Spring) — **planeje a migração para Spring Boot 4** (ver `.trivyignore`) |
+| Teste de restore | trimestral | §7 |
+
+**Reiniciar o servidor:** o backend tem 2 réplicas, mas os bancos são instância única e o nó também —
+**haverá 1–3 minutos de indisponibilidade**. Faça em horário de baixo movimento e confirme depois:
+`kubectl get nodes` e `kubectl -n ecommerce get pods` (tudo volta sozinho; StatefulSets recriam os volumes).
+
+**Atualizar o k3s:**
+```bash
+curl -sfL https://get.k3s.io | sh -s - server --write-kubeconfig-mode 640 --write-kubeconfig-group deploy \
+  --secrets-encryption --kube-apiserver-arg=audit-log-path=/var/log/k3s-audit.log
+```
+(repita as mesmas flags da instalação; faça backup antes e leia as notas da versão — pule no máximo uma versão menor por vez).
+
+---
+
+## 10. Solução de problemas
+
+| Sintoma | Causa provável | Ação |
+|---|---|---|
+| `ERR_CERT_AUTHORITY_INVALID` no navegador | Certificado ainda não emitido / backend não está no ar (Traefik serve o certificado padrão) | `get pods`, `get certificate,challenge` (§8) |
+| Pod `CreateContainerConfigError` — *"image has non-numeric user (appuser)"* | `runAsNonRoot` exige UID numérico | O Dockerfile usa `USER 10001:10001` e o pod `runAsUser: 10001`. Se voltar, confira os dois |
+| `ImagePullBackOff` | Pacote do GHCR privado ou digest inexistente | Torne o pacote público em GitHub → Packages → Settings, ou crie um `imagePullSecret` |
+| Pod `0/1 Running` por muito tempo | Aplicação não ficou *ready* (banco/redis/rabbit fora, migration falhando) | `logs <pod>`; `describe pod` (eventos/probes) |
+| `502`/`503` pela API | Sem pods *Ready* ou NetworkPolicy bloqueando | `get endpoints backend`; revise `deploy/k8s/infra/networkpolicy.yaml` |
+| Frontend: "Erro ao conectar com o servidor" | URL da API errada no Netlify, CORS ou certificado | Console do navegador; `NEXT_PUBLIC_API_URL`; `CORS_ALLOWED_ORIGINS` (§6) |
+| Imagens de produto quebradas | URL de mídia no banco aponta para host errado | Conferir `product_images.image_url`; §8 (troca de domínio) |
+| HPA `unknown`/`FailedGetResourceMetric` logo após subir | metrics-server ainda coletando | Aguarde 1–2 min; `kubectl top pods` |
+| Deploy do CD falha no rollout | Imagem nova com erro | O script já fez rollback; veja `logs` do pod novo e o log do job |
+| Disco cheio | Logs, imagens antigas, backups | `df -h`; `k3s crictl rmi --prune`; `journalctl --vacuum-time=7d`; apagar backups antigos |
+| Postgres não sobe | Disco/permissão do volume | `logs postgres-0`; `describe pod postgres-0`; `df -h` |
+
+Comandos úteis de diagnóstico:
+
+```bash
+kubectl -n ecommerce describe pod <pod>              # eventos, probes, motivo de falha
+kubectl -n ecommerce get events --sort-by=.lastTimestamp | tail -20
+kubectl -n ecommerce exec -it deploy/backend -- sh   # shell no container (imagem enxuta)
+kubectl -n ecommerce port-forward svc/minio 9000:9000   # acesso temporário ao MinIO (127.0.0.1)
+journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
+```
+
+---
+
+## 11. Limites conhecidos e evolução
+
+- **Não é 100% disponível.** Atualizações do app não derrubam o serviço, mas há **um único servidor e uma
+  única instância de cada banco**: reboot, falha do VPS ou do disco = indisponibilidade/perda de dados
+  desde o último backup. Mitigações incrementais, em ordem de custo-benefício:
+  1. Ativar o cron de backup **e** copiá-lo para fora do servidor (§7).
+  2. Snapshots do VPS no painel da Hostinger.
+  3. Postgres gerenciado (ou réplica com CloudNativePG) e MinIO substituído por S3 (a pasta
+     `deploy/aws-migration` tem um caminho para a AWS).
+  4. Cluster com 3 nós (k3s HA) para sobreviver à perda de uma máquina.
+- **Observabilidade:** o backend expõe `/actuator/prometheus`, mas **Prometheus/Grafana/Loki não estão
+  instalados** neste cluster (o `docker-compose.vps.yml` antigo tinha). Recomenda-se instalar o
+  `kube-prometheus-stack` e alertas (pod fora do ar, disco > 80%, certificado vencendo).
+- **Spring Boot 3.5** está no fim do suporte open source (confira o calendário do Spring); duas CVEs do Spring MVC só têm correção no Spring Framework 7
+  (Boot 4) e estão em `.trivyignore` com justificativa.
+- `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
+  desenvolvimento local; **produção é Kubernetes**.
