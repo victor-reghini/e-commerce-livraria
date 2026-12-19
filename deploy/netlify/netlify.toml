@@ -1,0 +1,22 @@
+# Copie para a raiz do repositório e-commerce-livraria-frontend.
+# Next.js 15 roda no Netlify via runtime oficial (detectado automaticamente).
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "20"
+  # Defina no painel do Netlify (Site settings > Environment variables):
+  #   NEXT_PUBLIC_API_URL=https://api.<IP-COM-HIFENS>.sslip.io
+  #   NEXT_PUBLIC_DEFAULT_TENANT_ID=<uuid do tenant restaurado do backup>
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Strict-Transport-Security = "max-age=63072000; includeSubDomains"

@@ -1,0 +1,122 @@
+# Backend Spring Boot: 2+ réplicas, rolling update sem indisponibilidade
+# (maxUnavailable: 0 + readiness probe + preStop + graceful shutdown),
+# HPA e PodDisruptionBudget.
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  selector: {app: backend}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 420
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: {app: backend}
+  template:
+    metadata:
+      labels: {app: backend}
+    spec:
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: backend}}
+      containers:
+        - name: backend
+          image: ecommerce-backend
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: ecommerce-env}
+          env:
+            - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: ENVIRONMENT, value: production}
+            - {name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/ecommerce_db"}
+            - {name: SPRING_DATASOURCE_USERNAME, value: ecommerce_user}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: DATABASE_PASSWORD}}
+            - {name: HIKARI_MAX_POOL_SIZE, value: "15"}
+            - {name: HIKARI_MIN_IDLE, value: "4"}
+            - {name: SPRING_DATA_REDIS_HOST, value: redis}
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: REDIS_PASSWORD}}
+            - {name: SPRING_RABBITMQ_HOST, value: rabbitmq}
+            - {name: SPRING_RABBITMQ_USERNAME, value: rabbit_user}
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: RABBITMQ_PASSWORD}}
+            - {name: AWS_ENDPOINT_URL, value: "http://minio:9000"}
+            - {name: AWS_REGION, value: us-east-1}
+            - {name: AWS_S3_PATH_STYLE_ACCESS_ENABLED, value: "true"}
+            - {name: AWS_S3_BUCKET_MEDIA, value: ecommerce-media}
+            - {name: AWS_S3_BUCKET_EBOOKS, value: ecommerce-ebooks}
+            - {name: AWS_ACCESS_KEY_ID, value: minio_admin}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: MINIO_ROOT_PASSWORD}}
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: JWT_SECRET}}
+            - name: JAVA_OPTS
+              value: "-XX:+UseG1GC -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom -Dspring.threads.virtual.enabled=true"
+          startupProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 5
+            failureThreshold: 60      # até 5 min para subir (Flyway + JIT)
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 15
+            failureThreshold: 4
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "15"]}   # deixa o ingress remover o pod antes do SIGTERM
+          resources:
+            requests: {cpu: 500m, memory: 768Mi}
+            limits: {cpu: "1500m", memory: 1536Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: backend
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: backend}
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+  behavior:
+    scaleDown: {stabilizationWindowSeconds: 300}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: backend
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: backend}
