@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.3.5</version>
+        <version>3.5.16</version>
         <relativePath/>
     </parent>
 
@@ -22,10 +22,11 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <aws.sdk.version>2.29.0</aws.sdk.version>
         <jjwt.version>0.12.6</jjwt.version>
-        <springdoc.version>2.6.0</springdoc.version>
+        <springdoc.version>2.8.17</springdoc.version>
         <logstash-logback.version>8.0</logstash-logback.version>
-        <!-- Sobrescreve o pgjdbc gerenciado pelo Spring Boot 3.3.5 (CVE-2025-49146, CVE-2026-42198, CVE-2026-54291) -->
+        <!-- Overrides de segurança sobre o BOM do Spring Boot (corrigem CVEs HIGH/CRITICAL do Trivy) -->
         <postgresql.version>42.7.12</postgresql.version>
+        <netty.version>4.1.142.Final</netty.version>
     </properties>
 
     <dependencyManagement>
