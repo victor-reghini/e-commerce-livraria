@@ -1,70 +1,100 @@
 #!/usr/bin/env bash
-# Restaura o backup inicial (tar) no cluster.
+# Restaura o backup "ecommerce-test-env-*.tar" no cluster k3s.
 #   restore-backup.sh <arquivo.tar> [--inspect]
-# --inspect apenas lista o conteúdo (faça isso primeiro).
-# Detecta: dump SQL (.sql/.sql.gz), dump custom (.dump) e dados de objetos (MinIO).
+#   FORCE=1 restore-backup.sh <arquivo.tar>     # sobrescreve um banco que já tem dados
+#
+# Formato esperado do backup:
+#   db/ecommerce_db.dump   (pg_dump -Fc)       db/table_counts.txt (tabela|linhas)
+#   minio/ecommerce-media/  minio/ecommerce-ebooks/
+# Rode ANTES do 1º deploy do backend (senão o Flyway cria um schema vazio).
 set -euo pipefail
 TAR="${1:?uso: restore-backup.sh <arquivo.tar> [--inspect]}"
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 NS=ecommerce
-WORK="$(mktemp -d /var/tmp/restore.XXXXXX)"; trap 'rm -rf "$WORK"' EXIT
+APP_DIR=/opt/ecommerce
 
-echo ">> Conteúdo do backup:"; tar -tf "$TAR" | head -80
+echo ">> Conteúdo do backup (sem objetos do MinIO):"
+tar -tf "$TAR" | grep -v '/minio/' | head -40
 [ "${2:-}" = "--inspect" ] && exit 0
+
+WORK="$(mktemp -d /var/tmp/restore.XXXXXX)"; trap 'rm -rf "$WORK"' EXIT
 tar -xf "$TAR" -C "$WORK" --no-same-owner --no-same-permissions
-
-# Proteção contra path traversal / links maliciosos
 if find "$WORK" -type l | grep -q .; then echo "Backup contém symlinks — abortando."; exit 1; fi
+BK="$(find "$WORK" -maxdepth 2 -type d -name db -printf '%h\n' | head -1)"
+[ -n "$BK" ] && [ -f "$BK/db/ecommerce_db.dump" ] || { echo "db/ecommerce_db.dump não encontrado."; exit 1; }
 
-SQL="$(find "$WORK" -type f \( -name '*.sql' -o -name '*.sql.gz' -o -name '*.dump' -o -name '*.backup' \) | head -1 || true)"
-[ -n "$SQL" ] || { echo "Nenhum dump de banco encontrado."; exit 1; }
-echo ">> Dump de banco: $SQL"
+if [ -f "$BK/SHA256SUMS.txt" ]; then
+  echo ">> Validando checksums"; (cd "$BK" && sha256sum -c --quiet SHA256SUMS.txt) || { echo "Checksum inválido."; exit 1; }
+fi
+
+# URL pública do MinIO (as imagens no banco apontam para http://localhost:9000)
+[ -f "$APP_DIR/host.env" ] && { set -a; . "$APP_DIR/host.env"; set +a; }
+MEDIA_BASE_URL="${MEDIA_BASE_URL:-https://${S3_HOST:?S3_HOST não definido (rode o bootstrap antes)}}"
 
 kubectl -n $NS rollout status statefulset/postgres --timeout=300s
-PG=postgres-0
+kubectl -n $NS rollout status statefulset/minio --timeout=300s
 ADMIN_PW="$(kubectl -n $NS get secret ecommerce-secrets -o jsonpath='{.data.POSTGRES_ADMIN_PASSWORD}' | base64 -d)"
-psql_in() { kubectl -n $NS exec -i $PG -- env PGPASSWORD="$ADMIN_PW" "$@"; }
+pg() { kubectl -n $NS exec -i postgres-0 -- env PGPASSWORD="$ADMIN_PW" "$@"; }
 
-TABLES="$(psql_in psql -U postgres -d ecommerce_db -tAc "select count(*) from information_schema.tables where table_schema='public'")"
+TABLES="$(pg psql -U postgres -d ecommerce_db -tAc "select count(*) from information_schema.tables where table_schema='public'" | tr -d '[:space:]')"
 if [ "$TABLES" -gt 0 ] && [ "${FORCE:-0}" != 1 ]; then
   echo "O banco já tem $TABLES tabelas. Reexecute com FORCE=1 para SOBRESCREVER."; exit 1
 fi
-if [ "$TABLES" -gt 0 ]; then
-  psql_in psql -U postgres -d postgres -c "DROP DATABASE ecommerce_db WITH (FORCE)"
-  psql_in psql -U postgres -d postgres -c "CREATE DATABASE ecommerce_db OWNER ecommerce_user"
-  psql_in psql -U postgres -d ecommerce_db -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
+if kubectl -n $NS get deploy backend >/dev/null 2>&1; then
+  kubectl -n $NS scale deploy/backend --replicas=0 2>/dev/null || true
 fi
 
-# Restaura como superuser, mas com tudo pertencendo ao usuário da aplicação (não-superuser)
-case "$SQL" in
-  *.sql.gz) gunzip -c "$SQL" | psql_in psql -U postgres -d ecommerce_db -v ON_ERROR_STOP=0 -q ;;
-  *.sql)    psql_in psql -U postgres -d ecommerce_db -v ON_ERROR_STOP=0 -q < "$SQL" ;;
-  *)        psql_in pg_restore -U postgres -d ecommerce_db --no-owner --role=ecommerce_user --clean --if-exists < "$SQL" ;;
-esac
-# garante a propriedade das tabelas/sequências ao usuário da app (necessário p/ Flyway + FORCE RLS)
-psql_in psql -U postgres -d ecommerce_db -q <<'SQL'
-DO $$ DECLARE r record; BEGIN
-  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER TABLE public.%I OWNER TO ecommerce_user', r.tablename); END LOOP;
-  FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER SEQUENCE public.%I OWNER TO ecommerce_user', r.sequencename); END LOOP;
-END $$;
+echo ">> Recriando schema public vazio"
+pg psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c \
+  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='ecommerce_db' AND pid<>pg_backend_pid()" >/dev/null
+pg psql -v ON_ERROR_STOP=1 -U postgres -d ecommerce_db -q <<'SQL'
+DROP SCHEMA IF EXISTS public CASCADE;
+CREATE SCHEMA public AUTHORIZATION ecommerce_user;
+GRANT ALL ON SCHEMA public TO ecommerce_user;
 SQL
-echo ">> Banco restaurado. Tabelas: $(psql_in psql -U postgres -d ecommerce_db -tAc "select count(*) from information_schema.tables where table_schema='public'")"
 
-# Objetos (imagens/e-books): diretório com buckets ecommerce-media / ecommerce-ebooks
-OBJ="$(find "$WORK" -type d \( -name ecommerce-media -o -name ecommerce-ebooks \) | head -1 || true)"
-if [ -n "$OBJ" ]; then
-  OBJ="$(dirname "$OBJ")"
-  echo ">> Objetos encontrados em $OBJ — enviando ao MinIO"
-  MPW="$(kubectl -n $NS get secret ecommerce-secrets -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)"
-  kubectl -n $NS delete pod mc-restore --ignore-not-found
-  kubectl -n $NS run mc-restore --image=pgsty/mc:latest --restart=Never --command -- sleep 3600
-  kubectl -n $NS wait --for=condition=Ready pod/mc-restore --timeout=120s
-  kubectl -n $NS cp "$OBJ" mc-restore:/tmp/objs
-  kubectl -n $NS exec mc-restore -- sh -c "mc alias set m http://minio:9000 minio_admin '$MPW' && for b in ecommerce-media ecommerce-ebooks; do [ -d /tmp/objs/\$b ] && mc mb --ignore-existing m/\$b && mc cp --recursive /tmp/objs/\$b/ m/\$b/; done"
-  kubectl -n $NS delete pod mc-restore
-else
-  echo ">> Nenhum diretório de objetos (ecommerce-media/ecommerce-ebooks) no backup — pulando MinIO."
+echo ">> Restaurando dump (objetos ficam com o dono ecommerce_user, não-superuser)"
+pg pg_restore -U postgres -d ecommerce_db --no-owner --no-privileges --role=ecommerce_user \
+  --exit-on-error < "$BK/db/ecommerce_db.dump"
+
+echo ">> Reescrevendo URLs de mídia para $MEDIA_BASE_URL"
+ESC="${MEDIA_BASE_URL//\'/\'\'}"
+pg psql -v ON_ERROR_STOP=1 -U postgres -d ecommerce_db -q <<SQL
+UPDATE product_images SET image_url = replace(image_url,'http://localhost:9000','${ESC}')
+ WHERE image_url LIKE 'http://localhost:9000%';
+UPDATE tenants SET settings_json = replace(settings_json::text,'http://localhost:9000','${ESC}')::jsonb
+ WHERE settings_json::text LIKE '%http://localhost:9000%';
+SQL
+
+echo ">> Enviando objetos ao MinIO"
+MPW="$(kubectl -n $NS get secret ecommerce-secrets -o jsonpath='{.data.MINIO_ROOT_PASSWORD}' | base64 -d)"
+kubectl -n $NS delete pod mc-restore --ignore-not-found >/dev/null
+kubectl -n $NS run mc-restore --image=pgsty/mc:latest --restart=Never --labels=app=backend \
+  --command -- sleep 7200 >/dev/null   # label app=backend só para a NetworkPolicy permitir o acesso ao MinIO
+kubectl -n $NS wait --for=condition=Ready pod/mc-restore --timeout=180s
+kubectl -n $NS cp "$BK/minio" mc-restore:/tmp/minio
+kubectl -n $NS exec mc-restore -- env MPW="$MPW" sh -c '
+  set -e
+  export MC_CONFIG_DIR=/tmp/.mc
+  mc alias set dst http://minio:9000 minio_admin "$MPW" >/dev/null
+  mc mb --ignore-existing dst/ecommerce-media >/dev/null; mc anonymous set download dst/ecommerce-media >/dev/null
+  mc mb --ignore-existing dst/ecommerce-ebooks >/dev/null; mc anonymous set none dst/ecommerce-ebooks >/dev/null
+  mc mirror --overwrite /tmp/minio/ecommerce-media dst/ecommerce-media
+  mc mirror --overwrite /tmp/minio/ecommerce-ebooks dst/ecommerce-ebooks
+  echo "media:  $(mc ls --recursive dst/ecommerce-media | wc -l)"
+  echo "ebooks: $(mc ls --recursive dst/ecommerce-ebooks | wc -l)"'
+kubectl -n $NS delete pod mc-restore >/dev/null
+
+echo ">> Verificando contagens (tabela | esperado | atual)"
+BAD=0
+if [ -f "$BK/db/table_counts.txt" ]; then
+  while IFS='|' read -r t exp; do
+    [ -z "$t" ] && continue
+    act="$(pg psql -U postgres -d ecommerce_db -tAc "select count(*) from public.\"$t\"" | tr -d '[:space:]')"
+    if [ "$act" = "$exp" ]; then s=OK; else s=DIVERGENTE; BAD=1; fi
+    printf '%-32s %8s %8s  %s\n' "$t" "$exp" "$act" "$s"
+  done < "$BK/db/table_counts.txt" | tee "$WORK/counts.txt"
+  grep DIVERGENTE "$WORK/counts.txt" && BAD=1 || echo "todas as tabelas conferem"
 fi
-echo ">> Restore concluído."
+[ "$BAD" = 0 ] || { echo "ATENÇÃO: há divergências acima."; exit 2; }
+echo ">> Restore concluído. Agora faça o deploy do backend (pipeline ou remote-deploy.sh)."
