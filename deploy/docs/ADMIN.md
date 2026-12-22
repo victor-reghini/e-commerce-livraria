@@ -373,14 +373,38 @@ kubectl -n ecommerce rollout restart deploy/backend
 `/var/backups/ecommerce/<data>/`: dump do Postgres (`pg_dump -Fc`), tar do volume do MinIO, cópia do
 Secret e `SHA256SUMS.txt`. Leva ~40 s. Retenção padrão: 7 dias.
 
-> ⚠️ **O agendamento NÃO vem ativado.** Ative com:
-> ```bash
-> echo '10 3 * * * root /opt/ecommerce/scripts/backup-cluster.sh >> /var/log/ecommerce-backup.log 2>&1' \
->   > /etc/cron.d/ecommerce-backup
-> ```
-> ⚠️ Os backups ficam **no mesmo servidor**. Copie-os para fora (outro servidor, bucket S3, etc.); se o
-> disco do VPS for perdido, eles vão junto. Os arquivos contêm as senhas do cluster (`ecommerce-secrets.yaml`): proteja-os.
-> Considere também os snapshots do próprio painel da Hostinger.
+**Agendamento (ativo):** cron diário às 03:10 em `/etc/cron.d/ecommerce-backup` (log em `/var/log/ecommerce-backup.log`).
+Cada backup só é considerado válido quando recebe o marcador `.complete` (gravado no fim, depois do `SHA256SUMS.txt`).
+
+**Cópia offsite (servidor de casa).** O VPS não alcança a rede de casa (NAT), então o servidor de casa **puxa** o backup:
+
+| Item | Onde / como |
+|---|---|
+| Quem roda | servidor `home-server` (192.168.0.104, disco de 1 TB em `/mnt/hd`), usuário `home` |
+| Quando | timer systemd de usuário `ecommerce-offsite.timer`, todos os dias às 04:00 (`Persistent=true`: se o servidor estava desligado, roda ao ligar) |
+| Script | `~/ecommerce-offsite/offsite-pull.sh` (fonte: `deploy/offsite/`) |
+| Destino | `/mnt/hd/Backups/ecommerce-livraria/<AAAAMMDD_HHMMSS>/` (retenção 30 dias), com `STATUS.txt` e `offsite.log` |
+| Segurança | chave SSH exclusiva (`~/.ssh/vps_backup`). No VPS ela está em `/root/.ssh/authorized_keys` com `restrict,command="/opt/ecommerce/scripts/backup-serve.sh"`: só consegue `latest` e `get <backup>`, em **somente leitura**, sem shell |
+| Verificação | confere o `SHA256SUMS.txt` e o cabeçalho do `pg_dump`; repete até 5× se a verificação falhar; confere de novo depois de mover para o destino |
+
+```bash
+# no servidor de casa (ssh home@192.168.0.104)
+cat /mnt/hd/Backups/ecommerce-livraria/STATUS.txt            # "OK <data> último=<backup>" ou "FALHA ..."
+tail /mnt/hd/Backups/ecommerce-livraria/offsite.log
+systemctl --user list-timers ecommerce-offsite.timer          # próxima execução
+systemctl --user start ecommerce-offsite.service              # roda agora
+journalctl --user -u ecommerce-offsite.service -n 50
+```
+
+> ⚠️ Os arquivos contêm as senhas do cluster (`ecommerce-secrets.yaml`) — o servidor de casa passa a ser
+> parte do perímetro de segurança. Mantenha-o atualizado e com senha forte.
+> ⚠️ **Diagnóstico (22/12/2026):** nos testes de instalação, ~1 em cada 3 gravações de 1,4 GB no `home-server`
+> chegou corrompida (o SHA256 pegou; a cópia repetida passou). A transferência em si estava íntegra
+> (streaming direto para `sha256sum` deu 4/4 corretos). Suspeita: disco/RAM do servidor de casa. Rode
+> `sudo smartctl -a /dev/sda` e um teste de memória (memtest86+) quando puder; até lá a verificação + repetição protege os backups.
+> **Reinstalar a cópia offsite em outra máquina:** gere um novo par de chaves, troque a linha `offsite-backup-pull@...`
+> em `/root/.ssh/authorized_keys` do VPS, copie `deploy/offsite/*` e ative o timer (`systemctl --user enable --now ecommerce-offsite.timer`
+> com `loginctl enable-linger <usuário>`).
 
 ### Restore
 
@@ -490,15 +514,82 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
 - **Não é 100% disponível.** Atualizações do app não derrubam o serviço, mas há **um único servidor e uma
   única instância de cada banco**: reboot, falha do VPS ou do disco = indisponibilidade/perda de dados
   desde o último backup. Mitigações incrementais, em ordem de custo-benefício:
-  1. Ativar o cron de backup **e** copiá-lo para fora do servidor (§7).
+  1. ~~Ativar o cron de backup e copiá-lo para fora do servidor~~ — feito (§7): cron diário + cópia para o servidor de casa.
   2. Snapshots do VPS no painel da Hostinger.
   3. Postgres gerenciado (ou réplica com CloudNativePG) e MinIO substituído por S3 (a pasta
      `deploy/aws-migration` tem um caminho para a AWS).
   4. Cluster com 3 nós (k3s HA) para sobreviver à perda de uma máquina.
-- **Observabilidade:** Prometheus, Loki, Promtail e Grafana estão instalados (§2.1), mas **sem alertas**:
-  ninguém é avisado se um pod cair, o disco passar de 80% ou um certificado estiver para vencer. Faltam também
-  métricas do nó (CPU/disco/RAM do servidor — `node-exporter`) e do Kubernetes (`kube-state-metrics`).
+- **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
+  `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
+  exporters de PostgreSQL, Redis, RabbitMQ e MinIO e um **vigia externo** (se o VPS inteiro cair, quem avisaria? ver §12.4).
 - **Spring Boot 3.5** está no fim do suporte open source (confira o calendário do Spring); duas CVEs do Spring MVC só têm correção no Spring Framework 7
   (Boot 4) e estão em `.trivyignore` com justificativa.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.
+
+---
+
+## 12. Alertas (Telegram + Alertmanager)
+
+### 12.1 Como funciona
+`prometheus-rules` (ConfigMap, `deploy/k8s/monitoring/alerting.yaml`) define as regras; o Prometheus avalia a cada 30 s e envia
+ao **Alertmanager**, que agrupa e entrega ao **Telegram** (e avisa quando o problema some — mensagem 🟢). Regras ativas:
+
+| Grupo | Alerta | Dispara quando |
+|---|---|---|
+| disponibilidade | `ModuloForaDoAr` | `probe_success == 0` por 2 min (qualquer módulo do painel) |
+| | `ApiLenta`, `CertificadoTLSVencendo` (<14 dias), `PrometheusSemDadosDoBackend` | |
+| kubernetes | `PodReiniciandoSemParar`, `PodNaoPronto`, `DeploymentSemReplicasDisponiveis` | |
+| servidor | `DiscoDoServidorCheio` (<15% livre), `MemoriaDoServidorAlta` (>90%), `CPUDoServidorAlta` | |
+| aplicação | `BackendErros5xx` (>5%), `BackendMemoriaJVMAlta`, `PoolDeConexoesEsgotado` | |
+| vigia | `Watchdog` | sempre ativo (prova que o caminho Prometheus→Alertmanager funciona; não vai para o Telegram) |
+
+Ver alertas: Prometheus → *Alerts* (`https://prometheus.<base>/alerts`). Silenciar durante manutenção:
+`kubectl -n monitoring port-forward svc/alertmanager 9093` e abra `http://localhost:9093` → *Silences*.
+
+### 12.2 Configurar o Telegram (uma vez)
+1. No Telegram, abra o **@BotFather** → `/newbot` → escolha nome e usuário (termina em `bot`). Ele devolve o **token** (`123456:ABC...`).
+2. Abra seu novo bot e envie `/start` (um bot só pode escrever para quem falou com ele). Para um **grupo**: crie o grupo, adicione o bot e mande uma mensagem.
+3. Descubra o **chat id**: abra `https://api.telegram.org/bot<TOKEN>/getUpdates` no navegador (ou `curl`) depois de mandar `/start`;
+   procure `"chat":{"id":123456789,...}` (para grupos o id é **negativo**, ex. `-1001234567890`).
+4. Grave as duas informações **em um arquivo no seu computador** (nunca no chat, nunca no git), por exemplo `~/Documents/Projects/outros/telegram-alertas.env`:
+   ```
+   TELEGRAM_BOT_TOKEN=123456:ABC...
+   TELEGRAM_CHAT_ID=123456789
+   ```
+5. Envie ao servidor e ative (o script valida o token, manda uma mensagem de teste e cria o Secret do Alertmanager):
+   ```bash
+   scp ~/Documents/Projects/outros/telegram-alertas.env root@189.11.187.240:/root/.alerts-telegram.env
+   ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env && /opt/ecommerce/scripts/alerts-setup.sh'
+   ```
+6. Teste de ponta a ponta: `kubectl -n ecommerce scale deploy/backend --replicas=0` por ~3 min dispara `ModuloForaDoAr` (volte com `--replicas=2`).
+   Trocar o bot/chat: edite `/root/.alerts-telegram.env` e rode o script de novo. Desligar: `alerts-setup.sh off`.
+   **Se o token vazar:** `@BotFather` → `/revoke`, atualize o arquivo e rode o script.
+
+### 12.3 App próprio de alertas (sem terceiros) — viabilidade
+Resumo (detalhes em `deploy/docs/DESIGN-SSO-E-ALERTAS.md`): é viável, mas **"sem nenhum terceiro" não é possível para notificação push em celular** —
+Android/iOS só entregam push com tela bloqueada através do FCM/APNs. Caminhos reais, do mais simples ao mais independente:
+(1) o Telegram atual; (2) **ntfy** auto-hospedado (Android sem Google via UnifiedPush; iOS usa o relay do ntfy.sh só como "cutucada", sem o conteúdo);
+(3) **PWA de alertas próprio** com Web Push (VAPID): hospedado por nós, mas o push passa pelo serviço do navegador/Apple/Google;
+(4) **SMS por modem GSM USB** no servidor de casa: 100% independente de terceiros de internet (só a operadora). O Alertmanager já fala webhook,
+então qualquer um deles entra como um novo `receiver` sem mexer nas regras — por isso o Telegram é um bom começo.
+
+### 12.4 Vigia externo (pendente)
+Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer no servidor de casa que, a cada minuto, testa
+`https://api.<base>/actuator/health` e o `Watchdog` (`/api/v1/alerts` do Alertmanager via túnel) e manda mensagem direta ao Telegram por conta própria.
+
+---
+
+## 13. Segurança de acesso à API
+
+- **Limite de tentativas de login:** 5 falhas em 15 min por (tenant, e-mail) bloqueiam novas tentativas com **HTTP 429 + `Retry-After`**
+  (contador no Redis; se o Redis cair o login continua, e o erro é registrado). Configurável: `app.security.login.max-failures` /
+  `app.security.login.window-minutes`. Para liberar alguém antes: `redis-cli DEL auth:login-fail:<tenant>:<email>`.
+- **Conta administrativa inicial temporária (45 dias):** ver §2.3. Após o prazo ela é inutilizada automaticamente.
+- **Erros do cliente são 4xx:** parâmetro/cabeçalho ausente → 400, método → 405, mídia → 415, JSON inválido → 400 (antes eram 500).
+- **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
+- **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
+  e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
+- **Pendente:** limite por IP na borda (Traefik `rateLimit`). Requer confirmar se o IP real do cliente chega ao Traefik
+  (hoje o Service do Traefik usa `externalTrafficPolicy: Cluster`, que pode mascarar o IP); teste proposto: um pod `whoami` temporário.
+

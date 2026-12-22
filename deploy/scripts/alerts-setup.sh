@@ -2,7 +2,7 @@
 # ==============================================================================
 # Configura (ou troca) o destino dos alertas: Telegram. Rodar NO SERVIDOR, como root.
 #
-#   1) Crie o bot e descubra o chat id (passo a passo em deploy/docs/ADMIN.md §6.1 e na /documentation).
+#   1) Crie o bot e descubra o chat id (passo a passo em deploy/docs/ADMIN.md §12.2 e na /documentation).
 #   2) Grave as duas informações em /root/.alerts-telegram.env (modo 600) — NUNCA no git, nem no chat:
 #        TELEGRAM_BOT_TOKEN=123456:ABC...
 #        TELEGRAM_CHAT_ID=123456789          (grupo: número negativo, ex. -1001234567890)
@@ -10,7 +10,7 @@
 #      Para remover o Telegram e voltar ao receptor vazio:  alerts-setup.sh off
 #
 # O arquivo vira o Secret "alertmanager-config" (namespace monitoring). Para um app próprio de alertas no
-# futuro, basta adicionar um webhook_configs ao receptor (ver ADMIN.md §6.3).
+# futuro, basta adicionar um webhook_configs ao receptor (ver ADMIN.md §12.3).
 # ==============================================================================
 set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml

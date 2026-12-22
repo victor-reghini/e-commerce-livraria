@@ -1397,3 +1397,75 @@ O backend possui desacoplamento total de provedor de nuvem via variáveis de amb
 - **Cache:** Aponte `SPRING_DATA_REDIS_HOST` para o Amazon ElastiCache Redis.
 
 ---
+
+---
+
+## 5. Operação, Segurança e Resiliência em Produção (Fase 2: Kubernetes)
+
+### 5.1. Tratamento uniforme de erros HTTP
+`GlobalExceptionHandler` converte erros do **cliente** em 4xx (parâmetro/cabeçalho ausente e tipo inválido → 400, método não permitido → 405 com `Allow`,
+mídia não suportada → 415, JSON ilegível → 400, recurso inexistente → 404, limite excedido → **429 + `Retry-After`**). Apenas falhas inesperadas viram 500 genérico
+(sem vazar detalhes; o `correlationId` liga a resposta ao log). Testes: `GlobalExceptionHandlerTest`.
+
+### 5.2. Persistência de usuário e vínculo com filiais
+`UserPersistenceAdapter.save` usa `saveAndFlush`: o vínculo em `user_companies` é gravado por `JdbcTemplate` (SQL imediato) enquanto o INSERT do JPA só ocorreria no commit;
+sem o flush a FK `user_companies_user_id_fkey` falhava (500 ao criar usuário com `companyIds`). Coberto no smoke de CI contra Postgres real.
+
+### 5.3. Autenticação: limite de tentativas e contas temporárias
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant A as AuthService
+  participant L as LoginAttemptLimiter (Redis)
+  participant U as UserRepository
+  C->>A: login(tenant, e-mail, senha)
+  A->>L: assertAllowed -> 429 se >= 5 falhas em 15 min
+  A->>U: findByEmailAndTenantId
+  A->>A: usuário ativo? senha confere? (falha => recordFailure)
+  A->>U: isExpired(userId)  (users.expires_at < now())
+  A->>L: reset (sucesso)
+  A-->>C: tokens JWT (acesso + refresh)
+```
+- **Limitador:** chave `auth:login-fail:<tenant>:<e-mail>` com TTL = janela; independe do IP. Se o Redis cair, falha **aberta** (não bloqueia login legítimo) e registra erro.
+- **Conta temporária:** `users.expires_at` (migration V11). `TemporaryUserExpirationService` define `expires_at = agora + N dias` **uma única vez** no 1º boot
+  (`APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS`, 0 = desligado) e uma rotina diária (03:30) inutiliza contas vencidas: `active=false`, senha inválida (`!expired`),
+  nome/e-mail anonimizados e vínculos com filiais removidos. **Não apaga a linha**: `audit_logs` é imutável (regra bloqueia UPDATE/DELETE) e `cash_shifts.cashier_id` é `RESTRICT`.
+  `authenticate` e `refreshToken` recusam contas vencidas mesmo com a senha correta.
+
+### 5.4. Pedidos do cliente ("Meus Pedidos")
+`EcommerceController` resolve o `UserPrincipal` e, para o papel `CUSTOMER`, restringe listagem (`listOrdersByCustomer`), leitura e cancelamento aos pedidos cujo `customerId` é o do usuário
+(404 para pedido alheio, sem revelar existência). Operações da equipe (`ship`, `deliver`, `boleto`, `confirm-payment`) exigem `!hasAuthority('ROLE_CUSTOMER')`.
+
+### 5.5. Backup e cópia offsite (modelo "pull")
+```mermaid
+flowchart LR
+  subgraph VPS[VPS Hostinger - k3s]
+    CRON[cron 03:10] --> BK[backup-cluster.sh<br/>pg_dump + MinIO tar + Secret + SHA256 + .complete]
+    BK --> DIR[(/var/backups/ecommerce)]
+    SRV[backup-serve.sh<br/>comando forçado, somente leitura]
+    DIR --> SRV
+  end
+  subgraph CASA[Rede de casa - home-server 1 TB]
+    T[systemd timer 04:00] --> P[offsite-pull.sh]
+    P -->|ssh restrict,command| SRV
+    P --> HD[(/mnt/hd/Backups/ecommerce-livraria<br/>retenção 30 dias)]
+  end
+```
+O VPS não alcança a rede de casa (NAT), então o servidor de casa **puxa**. A chave SSH só executa `latest`/`get` (sem shell, sem escrita). Cada cópia é validada
+(SHA256 + `PGDMP`) e repetida se corrompida; só entra no destino com o marcador `.verified`.
+
+### 5.6. Monitoramento e alertas
+Prometheus coleta: backend (`/actuator/prometheus`), blackbox (11 módulos), `node-exporter` (servidor) e `kube-state-metrics` (Kubernetes). As regras (`prometheus-rules`)
+alimentam o **Alertmanager**, cujo destino (Telegram) está no Secret `alertmanager-config` (fora do git; criado por `alerts-setup.sh`). O alerta `Watchdog` (sempre ativo) valida o caminho;
+um vigia externo ao VPS está planejado (ver `deploy/docs/DESIGN-SSO-E-ALERTAS.md`).
+
+### 5.7. Decisões registradas
+| Decisão | Motivo |
+|---|---|
+| Swagger/OpenAPI **público** | decisão do dono; mitigado exigindo autenticação em quase todos os endpoints e limitando tentativas de login |
+| Admin de desenvolvimento **temporário (45 dias)**, senha documentada | necessário para a configuração inicial; expira sozinho; login limitado a 5 falhas/15 min |
+| Senha do `root` do VPS **não** rotacionada | não é exposta e o CSV de credenciais só é acessível com ela |
+| Backup offsite no **servidor de casa** (pull) | independência do VPS e do Mac; custo zero |
+| Alertas: Telegram agora, app próprio depois | rapidez; viabilidade e opções em `DESIGN-SSO-E-ALERTAS.md` |
+| SSO | estudo pronto; aguarda escolha do IdP (Keycloak/Zitadel/Authentik) |
+

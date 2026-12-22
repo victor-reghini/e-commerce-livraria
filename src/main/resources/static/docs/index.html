@@ -944,6 +944,7 @@
         <a href="#infraestrutura" class="nav-link"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg><span>Infraestrutura & Deploy</span></a>
         <a href="#auditoria-logs" class="nav-link"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span>Auditoria & Monitoramento</span></a>
         <a href="#kubernetes" class="nav-link"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg><span>9. Kubernetes e Operação</span></a>
+        <a href="#manutencao" class="nav-link"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/></svg><span>10. Guias de Manutenção</span></a>
 
         <div class="nav-group-title">Links Externos</div>
         <a href="#kubernetes" data-svc="painel" data-path="" target="_blank" class="nav-link"><span>Painel de Operações (todos os módulos)</span></a>
@@ -3550,6 +3551,64 @@ kubectl -n ecommerce rollout undo deploy/backend                 # voltar à ver
 kubectl top nodes; kubectl top pods -A                           # consumo de recursos
 /opt/ecommerce/scripts/backup-cluster.sh                         # backup (Postgres + MinIO + secrets)</code></pre>
         </section>
+
+        <!-- 10. Manutenção -->
+        <section id="manutencao" class="section-card">
+            <h2 class="section-title">10. Guias de Manutenção: Backup, Alertas, Segurança de Acesso e Contas Temporárias</h2>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">Guias passo a passo para quem mantém o sistema. O texto completo e sempre atualizado está em <a href="https://github.com/victor-reghini/e-commerce-livraria/blob/main/deploy/docs/ADMIN.md" target="_blank" style="color: #3b82f6; text-decoration: underline;">deploy/docs/ADMIN.md</a>
+            (§7 backup, §12 alertas, §13 segurança) e no estudo <a href="https://github.com/victor-reghini/e-commerce-livraria/blob/main/deploy/docs/DESIGN-SSO-E-ALERTAS.md" target="_blank" style="color: #3b82f6; text-decoration: underline;">DESIGN-SSO-E-ALERTAS.md</a>.</p>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.1 Backup diário e cópia offsite (servidor de casa)</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">O VPS gera um backup completo (banco, arquivos de mídia, segredos e somas de verificação) todos os dias às <strong>03:10</strong>. Às <strong>04:00</strong> o servidor de casa
+            (<code>home-server</code>, disco de 1 TB) <strong>puxa</strong> a cópia mais recente com uma chave SSH que só permite <em>leitura</em>, confere o SHA256 e guarda por 30 dias. Se a cópia falhar, o arquivo <code>STATUS.txt</code> mostra <code>FALHA</code>.</p>
+            <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code># conferir (no servidor de casa)
+cat /mnt/hd/Backups/ecommerce-livraria/STATUS.txt
+systemctl --user list-timers ecommerce-offsite.timer
+systemctl --user start ecommerce-offsite.service     # copiar agora
+
+# backup manual no VPS
+/opt/ecommerce/scripts/backup-cluster.sh</code></pre>
+            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Restaurar:</strong> ver ADMIN.md §7 (Restore). <strong>Teste o restore periodicamente</strong> — backup que nunca foi restaurado não é backup.</p>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.2 Alertas no Telegram</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">O Prometheus avalia 14 regras (módulo fora do ar, pod em loop, disco/memória/CPU do servidor, certificado vencendo, erros 5xx, JVM...). O Alertmanager envia as mensagens ao Telegram (🔴 problema, 🟢 resolvido).</p>
+            <ol style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
+                <li>No Telegram, fale com <strong>@BotFather</strong> → <code>/newbot</code> → copie o <strong>token</strong>.</li>
+                <li>Abra o seu bot e envie <code>/start</code> (para grupo: adicione o bot ao grupo e mande uma mensagem).</li>
+                <li>Abra <code>https://api.telegram.org/bot&lt;TOKEN&gt;/getUpdates</code> e copie o <code>chat.id</code> (grupos têm id negativo).</li>
+                <li>Salve em um arquivo <strong>no seu computador</strong> (nunca no chat/git): <code>TELEGRAM_BOT_TOKEN=...</code> e <code>TELEGRAM_CHAT_ID=...</code>.</li>
+                <li>Envie ao servidor e ative:</li>
+            </ol>
+            <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code>scp telegram-alertas.env root@189.11.187.240:/root/.alerts-telegram.env
+ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ecommerce/scripts/alerts-setup.sh'
+# desligar: /opt/ecommerce/scripts/alerts-setup.sh off
+# token vazou? @BotFather → /revoke, atualize o arquivo e rode o script de novo</code></pre>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">Ver/silenciar alertas: Prometheus → <em>Alerts</em>; Alertmanager via <code>kubectl -n monitoring port-forward svc/alertmanager 9093</code> → <em>Silences</em>.</p>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3 Segurança de acesso à API</h3>
+            <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
+                <li><strong>Limite de login:</strong> 5 falhas em 15 min por e-mail e tenant → resposta <code>429</code> com <code>Retry-After</code>. Liberar antes: <code>redis-cli DEL auth:login-fail:&lt;tenant&gt;:&lt;email&gt;</code>.</li>
+                <li><strong>Swagger público</strong>, mas quase todos os endpoints exigem autenticação (apenas catálogo, carrinho/checkout, frete e webhooks são públicos).</li>
+                <li><strong>Erros do cliente</strong> respondem 4xx (400/405/415/429), nunca 500.</li>
+                <li><strong>Meus Pedidos:</strong> o cliente só acessa os próprios pedidos; ações logísticas/financeiras são só da equipe.</li>
+            </ul>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).
+            O prazo começa na primeira subida com o valor ativo e <em>não</em> é renovado por reinícios. Depois dele o login é recusado e uma rotina diária (03:30) inutiliza a conta (desativa, invalida a senha e anonimiza os dados; a auditoria é preservada). Crie os administradores definitivos antes do prazo.</p>
+            <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code>-- estender o prazo (superusuário do Postgres)
+SET app.bypass_rls = 'true';
+UPDATE users SET expires_at = now() + interval '15 days'
+ WHERE id = '00000000-0000-0000-0000-000000000100';</code></pre>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.5 Próximos passos em estudo</h3>
+            <ul style="margin: 0 0 6px 22px; color: var(--text-muted); line-height: 1.7;">
+                <li><strong>Login único (SSO)</strong> para o site e para as ferramentas de monitoramento (Keycloak/Zitadel/Authentik; Grafana, MinIO, Headlamp, RabbitMQ e oauth2-proxy).</li>
+                <li><strong>App próprio de alertas</strong> (PWA/ntfy/SMS) hospedado fora do VPS, e <strong>vigia externo</strong> para avisar se o próprio servidor cair.</li>
+                <li>Exporters de PostgreSQL, Redis, RabbitMQ e MinIO; limite por IP na borda (Traefik).</li>
+            </ul>
+        </section>
+
 
     </main>
 

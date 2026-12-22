@@ -186,3 +186,19 @@ Para consultar especificações técnicas detalhadas, diagramas, endpoints e his
 - ☸️ **[deploy/README.md](deploy/README.md)** e **[deploy/docs/ADMIN.md](deploy/docs/ADMIN.md)**: produção em Kubernetes (k3s), pipeline CI/CD com gates de segurança e guia de operação para administradores.
 - 📋 **[CHANGELOG.md](CHANGELOG.md)**: Histórico completo de versões, roadmap detalhado e todas as entregas das Sprints 0 a 6.
 - 🌐 **[Portal de Documentação Web Viva](http://localhost:8080/documentation)**: Interface interativa embarcada no backend com visualizador dinâmico de diagramas (pan/zoom), catálogo de rotas e guias visuais.
+
+## 10. Operação em produção (Kubernetes) — resumo
+
+Produção roda em **k3s** (um servidor). O guia completo do administrador é `deploy/docs/ADMIN.md` (também publicado em `/documentation`, seção 10).
+
+| Tema | Resumo | Onde ler |
+|---|---|---|
+| Deploy | CI/CD com portões de segurança (testes, Trivy, cosign); rolling update com rollback automático; SSH com retentativas | ADMIN §5 |
+| Painel central | `painel.<base>` lista todos os módulos com status e links; Headlamp em `k8s.<base>` | ADMIN §2.2 |
+| Credenciais | `credentials.sh list/show/export-csv/rotate` | ADMIN §2.3 |
+| Backup | cron diário 03:10 no VPS + cópia offsite diária 04:00 para o servidor de casa (verificação SHA256) | ADMIN §7 |
+| Alertas | Prometheus → Alertmanager → Telegram; `node-exporter` e `kube-state-metrics` | ADMIN §12 |
+| Segurança da API | limite de login (429), conta admin inicial **temporária de 45 dias**, erros de cliente = 4xx, escopo de "Meus Pedidos" | ADMIN §13 |
+| Estudos | SSO e app próprio de alertas | `deploy/docs/DESIGN-SSO-E-ALERTAS.md` |
+
+> A conta `admin@livrariamatriz.com.br` é **temporária** em produção (`APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45`): crie os administradores definitivos antes do prazo.
