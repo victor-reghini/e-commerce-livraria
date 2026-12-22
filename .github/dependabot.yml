@@ -13,6 +13,9 @@ updates:
       # Spring Boot 4 / Spring Framework 7 é uma migração planejada à parte (card no quadro).
       - dependency-name: "org.springframework.boot:*"
         update-types: ["version-update:semver-major"]
+      # logstash-logback-encoder 9 passa a usar Jackson 3 (tools.jackson), que no momento tem CVEs HIGH sem correção compatível.
+      - dependency-name: "net.logstash.logback:*"
+        update-types: ["version-update:semver-major"]
       # springdoc 3.x exige Spring Boot 4 (a aplicação nem sobe com Boot 3.5: conflito de beans do ErrorMvc).
       - dependency-name: "org.springdoc:*"
         update-types: ["version-update:semver-major"]
