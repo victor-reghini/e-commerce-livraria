@@ -548,6 +548,7 @@ ao **Alertmanager**, que agrupa e entrega ao **Telegram** (e avisa quando o prob
 | aplicação | `BackendErros5xx` (>5%), `BackendMemoriaJVMAlta`, `PoolDeConexoesEsgotado` | |
 | vigia | `Watchdog` | sempre ativo (prova que o caminho Prometheus→Alertmanager funciona; não vai para o Telegram) |
 
+As mensagens trazem o nome do módulo (nunca endereços internos como `backend.ecommerce:8080`, que não abrem fora do cluster) e links para o painel e o Grafana.
 Ver alertas: Prometheus → *Alerts* (`https://prometheus.<base>/alerts`). Silenciar durante manutenção:
 `kubectl -n monitoring port-forward svc/alertmanager 9093` e abra `http://localhost:9093` → *Silences*.
 

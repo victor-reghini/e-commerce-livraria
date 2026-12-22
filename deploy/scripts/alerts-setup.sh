@@ -23,6 +23,8 @@ receivers: [{name: nenhum}]' --dry-run=client -o yaml | kubectl apply -f -
   echo "Telegram desativado."; exit 0
 fi
 
+[ -f /opt/ecommerce/host.env ] && { set -a; . /opt/ecommerce/host.env; set +a; }
+: "${BASE_HOST:?BASE_HOST não definido em /opt/ecommerce/host.env}"
 [ -f "$ENVF" ] || { echo "Crie $ENVF com TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID (veja o cabeçalho deste script)." >&2; exit 1; }
 [ "$(stat -c %a "$ENVF")" = 600 ] || { chmod 600 "$ENVF"; echo "(permissão de $ENVF ajustada para 600)"; }
 # shellcheck disable=SC1090
@@ -66,7 +68,7 @@ receivers:
           {{ if eq .Status "firing" }}🔴{{ else }}🟢{{ end }} <b>{{ .CommonLabels.alertname }}</b> ({{ .Status }})
           {{ range .Alerts }}• {{ .Annotations.summary }}
           {{ if .Annotations.description }}  <i>{{ .Annotations.description }}</i>
-          {{ end }}{{ end }}
+          {{ end }}{{ end }}🔗 https://painel.${BASE_HOST}  ·  https://grafana.${BASE_HOST}
 YML
 kubectl -n monitoring create secret generic alertmanager-config --from-file=alertmanager.yml="$CFG" --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n monitoring rollout restart deployment/alertmanager

@@ -18,7 +18,7 @@ data:
             labels: {severity: critical}
             annotations:
               summary: "Módulo {{ $labels.svc }} fora do ar"
-              description: "A sonda de {{ $labels.instance }} falha há mais de 2 minutos (camada: {{ $labels.tier }})."
+              description: "O módulo {{ $labels.svc }} (camada {{ $labels.tier }}) não responde há mais de 2 minutos. Abra o painel de operações e veja os logs no Grafana."
           - alert: ApiLenta
             expr: probe_duration_seconds{svc="api-publica"} > 3
             for: 10m
@@ -31,7 +31,7 @@ data:
             for: 1h
             labels: {severity: warning}
             annotations:
-              summary: "Certificado de {{ $labels.instance }} vence em {{ $value | humanize }} dias"
+              summary: "Certificado do módulo {{ $labels.svc }} vence em {{ $value | humanize }} dias"
               description: "O cert-manager deveria renovar sozinho; verifique 'kubectl get certificate -A' e os logs do cert-manager."
           - alert: PrometheusSemDadosDoBackend
             expr: absent(up{job="ecommerce-backend"} == 1)
