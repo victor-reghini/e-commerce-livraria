@@ -26,8 +26,9 @@ TOKEN="$(login "${ADMIN_EMAIL:-admin@livrariamatriz.com.br}" "${ADMIN_PASSWORD:-
 H=(-H "Authorization: Bearer $TOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
 
 echo "== usuários e filiais"
-expect "criar usuário COM filial" 201 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" \
-  -d "{\"name\":\"Smoke A\",\"email\":\"smoke-a-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"TENANT_ADMIN\",\"companyIds\":[\"$COMPANY\"]}")"
+# (corpo em variável: o bash 3.2 do macOS perde aspas escapadas dentro de "$(...)" e enviaria corpo vazio)
+BODY_A="{\"name\":\"Smoke A\",\"email\":\"smoke-a-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"TENANT_ADMIN\",\"companyIds\":[\"$COMPANY\"]}"
+expect "criar usuário COM filial" 201 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" -d "$BODY_A")"
 curl -s -X POST "$BASE/api/v1/users" "${H[@]}" \
   -d "{\"name\":\"Smoke B\",\"email\":\"smoke-b-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"CUSTOMER\"}" >/dev/null
 USER_B="$(curl -s "$BASE/api/v1/users" "${H[@]}" | jq -r ".[] | select(.email==\"smoke-b-$RUN@example.com\") | .id")"
