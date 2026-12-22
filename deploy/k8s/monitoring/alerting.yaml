@@ -1,0 +1,272 @@
+# ==============================================================================
+# Alertas: regras do Prometheus + Alertmanager (envia para o Telegram) + coletores de infraestrutura
+# (node-exporter e kube-state-metrics). Quem recebe é definido pelo Secret "alertmanager-config", criado por
+#   deploy/scripts/alerts-setup.sh   (lê o token do bot e o chat id de um arquivo; nada vai para o git)
+# Até esse script rodar, o Alertmanager sobe com um receptor vazio (alertas aparecem só na tela dele/Grafana).
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus-rules, namespace: monitoring}
+data:
+  alerts.yml: |
+    groups:
+      - name: disponibilidade
+        rules:
+          - alert: ModuloForaDoAr
+            expr: probe_success == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Módulo {{ $labels.svc }} fora do ar"
+              description: "A sonda de {{ $labels.instance }} falha há mais de 2 minutos (camada: {{ $labels.tier }})."
+          - alert: ApiLenta
+            expr: probe_duration_seconds{svc="api-publica"} > 3
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "API pública respondendo devagar"
+              description: "A sonda da API leva {{ $value | humanizeDuration }} há 10 minutos."
+          - alert: CertificadoTLSVencendo
+            expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
+            for: 1h
+            labels: {severity: warning}
+            annotations:
+              summary: "Certificado de {{ $labels.instance }} vence em {{ $value | humanize }} dias"
+              description: "O cert-manager deveria renovar sozinho; verifique 'kubectl get certificate -A' e os logs do cert-manager."
+          - alert: PrometheusSemDadosDoBackend
+            expr: absent(up{job="ecommerce-backend"} == 1)
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Nenhum pod do backend está sendo coletado"
+              description: "Prometheus não consegue raspar /actuator/prometheus de nenhum pod do backend."
+      - name: kubernetes
+        rules:
+          - alert: PodReiniciandoSemParar
+            expr: increase(kube_pod_container_status_restarts_total[30m]) > 3
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} reiniciando em loop"
+              description: "{{ $value | humanize }} reinícios nos últimos 30 min (container {{ $labels.container }})."
+          - alert: PodNaoPronto
+            expr: kube_pod_status_ready{condition="false", namespace=~"ecommerce|monitoring"} == 1
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} não está pronto há 10 min"
+          - alert: DeploymentSemReplicasDisponiveis
+            expr: kube_deployment_status_replicas_available{namespace=~"ecommerce|monitoring"} == 0
+            for: 3m
+            labels: {severity: critical}
+            annotations:
+              summary: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} sem nenhuma réplica disponível"
+      - name: servidor
+        rules:
+          - alert: DiscoDoServidorCheio
+            expr: (node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) < 0.15
+            for: 10m
+            labels: {severity: critical}
+            annotations:
+              summary: "Disco do servidor com menos de 15% livre ({{ $value | humanizePercentage }})"
+              description: "Verifique /var/backups/ecommerce, imagens antigas (crictl rmi --prune) e os logs."
+          - alert: MemoriaDoServidorAlta
+            expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.90
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Memória do servidor acima de 90% ({{ $value | humanizePercentage }})"
+          - alert: CPUDoServidorAlta
+            expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.90
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "CPU do servidor acima de 90% há 15 minutos"
+      - name: aplicacao
+        rules:
+          - alert: BackendErros5xx
+            expr: sum(rate(http_server_requests_seconds_count{application="ecommerce-backend", status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count{application="ecommerce-backend"}[5m])) > 0.05
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Mais de 5% das requisições do backend terminam em erro 5xx"
+          - alert: BackendMemoriaJVMAlta
+            expr: sum by (pod) (jvm_memory_used_bytes{area="heap"}) / sum by (pod) (jvm_memory_max_bytes{area="heap"}) > 0.90
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "Heap da JVM de {{ $labels.pod }} acima de 90% há 15 min"
+          - alert: PoolDeConexoesEsgotado
+            expr: hikaricp_connections_pending > 0
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "Há requisições esperando conexão com o banco ({{ $labels.pod }})"
+      - name: vigia
+        rules:
+          # Sempre ativo, de propósito: prova que Prometheus -> Alertmanager está funcionando.
+          # Um vigia EXTERNO (servidor de casa) deve avisar se este alerta deixar de chegar.
+          - alert: Watchdog
+            expr: vector(1)
+            labels: {severity: none}
+            annotations: {summary: "Pipeline de alertas ativo (alerta sempre ativo, não é um problema)"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alertmanager, namespace: monitoring}
+spec:
+  selector: {app: alertmanager}
+  ports:
+    - {name: http, port: 9093}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alertmanager, namespace: monitoring}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: alertmanager}
+  template:
+    metadata:
+      labels: {app: alertmanager}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.27.0
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+          ports:
+            - {name: http, containerPort: 9093}
+          readinessProbe: {httpGet: {path: /-/ready, port: http}}
+          livenessProbe: {httpGet: {path: /-/healthy, port: http}, failureThreshold: 6}
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alertmanager, readOnly: true}
+            - {name: data, mountPath: /alertmanager}
+      volumes:
+        - name: config
+          secret: {secretName: alertmanager-config}
+        - name: data
+          emptyDir: {}
+---
+# ---- node-exporter: CPU, memória, disco e rede do servidor ----
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: node-exporter, namespace: monitoring}
+spec:
+  selector:
+    matchLabels: {app: node-exporter}
+  template:
+    metadata:
+      labels: {app: node-exporter}
+    spec:
+      automountServiceAccountToken: false
+      hostPID: true
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: node-exporter
+          image: prom/node-exporter:v1.8.2
+          args:
+            - --path.procfs=/host/proc
+            - --path.sysfs=/host/sys
+            - --path.rootfs=/host/root
+            - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/kubelet/.+|var/lib/rancher/.+|run/.+)($|/)
+          ports:
+            - {name: metrics, containerPort: 9100}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: proc, mountPath: /host/proc, readOnly: true}
+            - {name: sys, mountPath: /host/sys, readOnly: true}
+            - {name: root, mountPath: /host/root, readOnly: true, mountPropagation: HostToContainer}
+      volumes:
+        - {name: proc, hostPath: {path: /proc}}
+        - {name: sys, hostPath: {path: /sys}}
+        - {name: root, hostPath: {path: /}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: node-exporter, namespace: monitoring}
+spec:
+  clusterIP: None
+  selector: {app: node-exporter}
+  ports:
+    - {name: metrics, port: 9100}
+---
+# ---- kube-state-metrics: estado dos pods, deployments, volumes etc. ----
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: kube-state-metrics, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: kube-state-metrics}
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes, namespaces, persistentvolumeclaims, persistentvolumes, services, endpoints, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, volumeattachments]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: kube-state-metrics}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kube-state-metrics}
+subjects:
+  - {kind: ServiceAccount, name: kube-state-metrics, namespace: monitoring}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kube-state-metrics, namespace: monitoring}
+spec:
+  selector: {app: kube-state-metrics}
+  ports:
+    - {name: http, port: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kube-state-metrics, namespace: monitoring}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: kube-state-metrics}
+  template:
+    metadata:
+      labels: {app: kube-state-metrics}
+    spec:
+      serviceAccountName: kube-state-metrics
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.13.0
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}}
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {cpu: 200m, memory: 160Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
