@@ -322,6 +322,10 @@ kubectl -n ecommerce create configmap ecommerce-env \
 kubectl -n ecommerce rollout restart deploy/backend
 ```
 
+> **Estado em produção (22/12/2026):** o registro `…0100` do banco restaurado é a conta **pessoal do dono** (`victor.hugo.mrts@gmail.com`, SUPER_ADMIN), não a conta de desenvolvimento.
+> Por isso `APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=0` (sem expiração) e a conta ficou ativa, com a senha dele. Em ambientes novos o padrão `45` vale para o admin do seed.
+> Para ter uma conta de desenvolvimento temporária em produção, crie outro usuário e aponte `app.security.bootstrap-admin.id` para ele.
+
 **Conta administrativa inicial TEMPORÁRIA (45 dias).** O usuário do seed (`admin@livrariamatriz.com.br`,
 senha de desenvolvimento documentada) existe para a configuração inicial. Em produção ele **expira sozinho**:
 `ecommerce-env` tem `APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45` (0 desliga). Na 1ª subida com o valor > 0 a
@@ -612,12 +616,20 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 
 | | home-server (192.168.0.104) | nuctuc-server (192.168.0.103) |
 |---|---|---|
-| Hardware | i5-4250U, 9,6 GB RAM, SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 447 GB (65% usado) |
+| Hardware | i5-4250U, 9,6 GB RAM (DDR3 2 GB + 8 GB, **sem ECC**), SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 480 GB (65% usado) |
 | Papel | backup offsite da livraria; Jellyfin, PhotoPrism, Portainer, CasaOS, Samba | Jenkins (Java, ~29% da RAM) |
 | Ligado | **fica desligado por semanas** (boots: 5/11, 10/11, 18/11–1/12 e 22/12) | 4 semanas ligado |
-| Pendências | 153 atualizações; smartctl instalado (precisa de `sudo` para ler o SMART) | 64 atualizações + **reboot pendente**; `systemd-networkd-wait-online` falhando (atrasa o boot); sem smartmontools |
+| SMART (22/12) | HD: PASSED, 0 setores realocados/pendentes, 18 122 h; **G-Sense 90** (já sofreu choques/vibração). SSD: PASSED, 37 580 h, desgaste 82%, 1 erro CRC histórico | SSD: PASSED, 20 136 h, 0 erros |
+| **RAM** | ❌ **`memtester` achou falhas repetidas no mesmo endereço (`0x058d0500`)** → módulo de memória defeituoso | não testada (rodar `memtester`) |
+| Feito em 22/12 | `apt upgrade` (153 pacotes), `smartd` ativo, `vm.swappiness=10` | `apt upgrade` (64 pacotes), `smartmontools` instalado, `smartd` ativo, `vm.swappiness=10` |
+| Pendente | reboot (kernel novo); **trocar/retirar o módulo de RAM ruim** | reboot (kernel novo, **para o Jenkins**); `systemd-networkd-wait-online` falha porque a interface Wi-Fi está configurada mas sem conexão (atrasa o boot) |
+
+**O que a RAM defeituosa explica:** as gravações corrompidas de 1,4 GB (~1 em 3). Como o servidor **não tem ECC**, qualquer arquivo gravado/copiado nele pode ter sido corrompido sem aviso
+(fotos do PhotoPrism, mídia, etc.). Os backups da livraria estão protegidos pelo SHA256 + repetição, mas **trate o home-server como não confiável até trocar a memória.**
+Como descobrir qual módulo: desligar, retirar o de 2 GB, ligar e rodar `sudo memtester 3G 1`; se passar, o culpado era ele (o servidor continua com 8 GB). Se ainda falhar, é o de 8 GB.
+Alternativa sem trocar o hardware: reservar a página defeituosa com `memmap=` no GRUB (exige achar o endereço físico com o `memtest86+` do menu de boot).
 
 Observações:
 - A cópia offsite só ocorre com o home-server **ligado**: o timer é `Persistent=true` (roda ao ligar), mas se ficar semanas desligado os backups não são copiados. Deixe-o ligado 24 h ou confira `STATUS.txt`.
-- Nenhum erro de I/O, ATA, EXT4 ou memória (EDAC/MCE) apareceu no log do kernel desde o boot atual do home-server. A corrupção intermitente observada na instalação continua sem causa; o próximo passo é `sudo smartctl -a /dev/sda` e um passe de `memtester`.
+- `smartd` agora monitora os discos continuamente e registra problemas no syslog (`journalctl -u smartmontools`).
 - Regra combinada com o dono: **nada é apagado nem desinstalado nesses servidores sem perguntar antes.**

@@ -25,6 +25,10 @@ Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - CI/CD: smoke de API contra Postgres real, Dependabot (maven/actions/docker), retentativas de SSH no deploy.
 - Documentação: `ADMIN.md` §7, §11, §12 (alertas) e §13 (segurança da API); `ARCHITECTURE.md` §5; estudo `deploy/docs/DESIGN-SSO-E-ALERTAS.md`; seção 10 da página `/documentation`.
 
+### Verificação em produção (22/12)
+- Migration V11 aplicada; alertas Prometheus→Alertmanager→Telegram validados com queda real do backend (6 alertas, mensagens recebidas); Dependabot abriu 11 PRs.
+- Servidores de casa: `memtester` encontrou **RAM defeituosa no home-server** (causa das cópias corrompidas); SMART dos discos ok; `apt upgrade` e `smartd` aplicados.
+
 ### Testes
 - 229 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
