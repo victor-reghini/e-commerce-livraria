@@ -5,7 +5,7 @@
 # ------------------------------------------------------------------------------
 # Stage 1: Build & Packaging
 # ------------------------------------------------------------------------------
-FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+FROM maven:3.10.2-eclipse-temurin-27-alpine AS builder
 
 WORKDIR /build
 
