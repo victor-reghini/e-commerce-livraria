@@ -623,7 +623,7 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 | SMART (22/12) | HD: PASSED, 0 setores realocados/pendentes, 18 122 h; **G-Sense 90** (já sofreu choques/vibração). SSD: PASSED, 37 580 h, desgaste 82%, 1 erro CRC histórico | SSD: PASSED, 20 136 h, 0 erros |
 | **RAM** | ❌ **`memtester` achou falhas repetidas no mesmo endereço (`0x058d0500`)** → módulo de memória defeituoso | não testada (rodar `memtester`) |
 | Feito em 22/12 | `apt upgrade` (153 pacotes), `smartd` ativo, `vm.swappiness=10` | `apt upgrade` (64 pacotes), `smartmontools` instalado, `smartd` ativo, `vm.swappiness=10` |
-| Pendente | reboot (kernel novo); **trocar/retirar o módulo de RAM ruim** | reboot (kernel novo, **para o Jenkins**); `systemd-networkd-wait-online` falha porque a interface Wi-Fi está configurada mas sem conexão (atrasa o boot) |
+| Pendente | reboot (kernel novo); **trocar/retirar o módulo de RAM ruim** | ~~`systemd-networkd-wait-online` falhava~~ (Wi-Fi configurado sem conexão atrasava o boot): **corrigido em 22/12** com o drop-in `/etc/systemd/system/systemd-networkd-wait-online.service.d/override.conf` (espera só a `eno1`). Pendente: reboot (kernel novo, **para o Jenkins**) |
 
 **O que a RAM defeituosa explica:** as gravações corrompidas de 1,4 GB (~1 em 3). Como o servidor **não tem ECC**, qualquer arquivo gravado/copiado nele pode ter sido corrompido sem aviso
 (fotos do PhotoPrism, mídia, etc.). Os backups da livraria estão protegidos pelo SHA256 + repetição, mas **trate o home-server como não confiável até trocar a memória.**
@@ -634,3 +634,17 @@ Observações:
 - A cópia offsite só ocorre com o home-server **ligado**: o timer é `Persistent=true` (roda ao ligar), mas se ficar semanas desligado os backups não são copiados. Deixe-o ligado 24 h ou confira `STATUS.txt`.
 - `smartd` agora monitora os discos continuamente e registra problemas no syslog (`journalctl -u smartmontools`).
 - Regra combinada com o dono: **nada é apagado nem desinstalado nesses servidores sem perguntar antes.**
+
+---
+
+## 15. Contas de teste em produção
+
+Em 22/12/2026 foram criadas 3 contas de teste (para validar o sistema sem usar a conta pessoal do dono), todas **expiram em 45 dias** (mesmo mecanismo da §2.3):
+`claude-teste-admin@livrariamatriz.com.br` (TENANT_ADMIN, vinculada à matriz) e `claude-teste-cliente1@…` / `claude-teste-cliente2@…` (CUSTOMER).
+As senhas ficam **somente** no servidor, em `/root/test-credentials.txt` (modo 600). Validação ponta a ponta:
+
+```bash
+BASE_URL=https://api.<base> ADMIN_EMAIL=<e-mail> ADMIN_PASSWORD=<senha> .github/scripts/smoke-api.sh
+```
+(o script cria 2 usuários `smoke-*` por execução; defina `expires_at` neles ou desative-os depois).
+
