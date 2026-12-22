@@ -594,9 +594,9 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
-- **Limite por IP na borda (pendente, diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
+- **Limite por IP na borda (correção em PR; diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
   (`X-Forwarded-For: 10.42.0.1`), porque o Service do Traefik usa `externalTrafficPolicy: Cluster` (o IP real é trocado por SNAT). Um `rateLimit` por IP trataria todos como um só.
-  Correção proposta (reinicia o Traefik, ~segundos de indisponibilidade; precisa de aprovação): `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
+  Correção (reinicia o Traefik, ~segundos de indisponibilidade), versionada em `deploy/k8s/cluster/traefik-config.yaml` e aplicada pelo CD após o merge: `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
   ```yaml
   apiVersion: helm.cattle.io/v1
   kind: HelmChartConfig

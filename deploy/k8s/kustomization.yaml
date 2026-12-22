@@ -1,4 +1,4 @@
 # Tudo junto (usado pelo CI para validar e pelo remote-deploy). Para só a infra: kubectl kustomize infra
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-resources: [infra, monitoring, app]
+resources: [cluster, infra, monitoring, app]
