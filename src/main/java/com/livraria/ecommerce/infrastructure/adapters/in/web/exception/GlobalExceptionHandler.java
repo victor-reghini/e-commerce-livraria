@@ -3,18 +3,29 @@ package com.livraria.ecommerce.infrastructure.adapters.in.web.exception;
 import com.livraria.ecommerce.domain.exception.AuthenticationFailedException;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
+import com.livraria.ecommerce.domain.exception.TooManyRequestsException;
 import com.livraria.ecommerce.infrastructure.adapters.in.web.filter.MdcLoggingFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpMediaTypeException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -90,6 +101,55 @@ public class GlobalExceptionHandler {
                 getCorrelationId(),
                 errors
         ));
+    }
+
+    /**
+     * Erros de requisição do próprio Spring MVC (parâmetro/cabeçalho ausente, método não permitido, tipo de
+     * mídia, corpo ilegível, tipo de parâmetro inválido, rota inexistente). São falhas do CLIENTE: devem
+     * responder 4xx com mensagem clara, e não cair no handler genérico como 500.
+     */
+    @ExceptionHandler({
+            ServletRequestBindingException.class,
+            HttpRequestMethodNotSupportedException.class,
+            HttpMediaTypeException.class,
+            NoResourceFoundException.class,
+            TypeMismatchException.class,
+            HttpMessageNotReadableException.class
+    })
+    public ResponseEntity<ApiErrorResponse> handleBadRequest(Exception ex, HttpServletRequest request) {
+        HttpStatusCode status = HttpStatus.BAD_REQUEST;
+        HttpHeaders headers = new HttpHeaders();
+        String message;
+        if (ex instanceof ErrorResponse errorResponse) {
+            status = errorResponse.getStatusCode();
+            headers = errorResponse.getHeaders();
+            message = errorResponse.getBody().getDetail();
+        } else if (ex instanceof TypeMismatchException mismatch) {
+            message = "Valor inválido para o parâmetro '" + mismatch.getPropertyName() + "'";
+        } else {
+            message = "Corpo da requisição ausente ou em formato inválido";
+        }
+        HttpStatus resolved = HttpStatus.resolve(status.value());
+        return ResponseEntity.status(status).headers(headers).body(ApiErrorResponse.of(
+                status.value(),
+                resolved != null ? resolved.getReasonPhrase() : "Bad Request",
+                message,
+                request.getRequestURI(),
+                getCorrelationId()
+        ));
+    }
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiErrorResponse> handleTooManyRequests(TooManyRequestsException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ApiErrorResponse.of(
+                        HttpStatus.TOO_MANY_REQUESTS.value(),
+                        "Too Many Requests",
+                        ex.getMessage(),
+                        request.getRequestURI(),
+                        getCorrelationId()
+                ));
     }
 
     @ExceptionHandler(Exception.class)

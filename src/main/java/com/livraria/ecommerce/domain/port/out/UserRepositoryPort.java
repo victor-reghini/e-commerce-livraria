@@ -20,5 +20,8 @@ public interface UserRepositoryPort {
 
     void saveUserCompanies(UUID userId, UUID tenantId, List<UUID> companyIds);
 
+    /** Conta temporária cuja data de expiração já passou (não pode mais autenticar). */
+    boolean isExpired(UUID userId);
+
     List<UUID> findCompanyIdsByUserId(UUID userId);
 }

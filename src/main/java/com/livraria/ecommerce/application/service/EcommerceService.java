@@ -480,6 +480,12 @@ public class EcommerceService implements EcommerceUseCase {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<Order> listOrdersByCustomer(UUID tenantId, UUID customerId) {
+        return orderRepository.findAllByTenantIdAndCustomerId(tenantId, customerId);
+    }
+
+    @Override
     @Transactional
     public Order shipOrder(UUID tenantId, UUID orderId, String trackingCode, String trackingUrl) {
         Order order = getOrder(tenantId, orderId);

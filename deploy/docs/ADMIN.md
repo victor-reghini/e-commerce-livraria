@@ -322,6 +322,17 @@ kubectl -n ecommerce create configmap ecommerce-env \
 kubectl -n ecommerce rollout restart deploy/backend
 ```
 
+**Conta administrativa inicial TEMPORÁRIA (45 dias).** O usuário do seed (`admin@livrariamatriz.com.br`,
+senha de desenvolvimento documentada) existe para a configuração inicial. Em produção ele **expira sozinho**:
+`ecommerce-env` tem `APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45` (0 desliga). Na 1ª subida com o valor > 0 a
+conta ganha `expires_at = agora + 45 dias` (reinícios **não** renovam). Depois dessa data o login é recusado e uma
+rotina diária (03:30) inutiliza a conta (desativada, senha inválida, e-mail/nome anonimizados; a trilha de
+auditoria é imutável e preservada). O aviso `Conta administrativa inicial é TEMPORÁRIA: expira em …` aparece nos
+logs a cada subida. **Crie os administradores definitivos antes do prazo.** Enquanto a conta existe, a senha é
+conhecida: o login tem limite de 5 falhas/15 min por e-mail (429) e toda a atividade fica na trilha de auditoria.
+Para estender o prazo: `UPDATE users SET expires_at = now() + interval '15 days' WHERE id = '00000000-0000-0000-0000-000000000100'`
+(como superusuário do Postgres, com `SET app.bypass_rls='true'`).
+
 **Rotacionar segredos:** use `credentials.sh rotate <nome>` (§2.3) — ele já faz cada passo na ordem certa
 (banco/serviço, Secret e reinício do backend). Os blocos abaixo mostram o que ele executa, para casos manuais.
 

@@ -31,6 +31,9 @@ public interface EcommerceUseCase {
 
     List<Order> listOrders(UUID tenantId, int page, int size);
 
+    /** Pedidos de um cliente específico (tela "Meus Pedidos"). */
+    List<Order> listOrdersByCustomer(UUID tenantId, UUID customerId);
+
     Order shipOrder(UUID tenantId, UUID orderId, String trackingCode, String trackingUrl);
 
     Order deliverOrder(UUID tenantId, UUID orderId);

@@ -12,6 +12,7 @@ import com.livraria.ecommerce.infrastructure.security.JwtTokenProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import com.livraria.ecommerce.infrastructure.security.LoginAttemptLimiter;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,32 +35,48 @@ public class AuthService implements AuthUseCase {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
     private final StringRedisTemplate redisTemplate;
+    private final LoginAttemptLimiter loginAttemptLimiter;
 
     public AuthService(UserRepositoryPort userRepository,
                        TenantRepositoryPort tenantRepository,
                        PasswordEncoder passwordEncoder,
                        JwtTokenProvider jwtTokenProvider,
-                       StringRedisTemplate redisTemplate) {
+                       StringRedisTemplate redisTemplate,
+                       LoginAttemptLimiter loginAttemptLimiter) {
         this.userRepository = userRepository;
         this.tenantRepository = tenantRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
         this.redisTemplate = redisTemplate;
+        this.loginAttemptLimiter = loginAttemptLimiter;
     }
 
     @Override
     @Transactional(readOnly = true)
     public AuthResult authenticate(AuthCommand command) {
+        loginAttemptLimiter.assertAllowed(command.tenantId(), command.email());
+
         User user = userRepository.findByEmailAndTenantId(command.email(), command.tenantId())
-                .orElseThrow(() -> new AuthenticationFailedException("Credenciais inválidas para o tenant informado"));
+                .orElseThrow(() -> {
+                    loginAttemptLimiter.recordFailure(command.tenantId(), command.email());
+                    return new AuthenticationFailedException("Credenciais inválidas para o tenant informado");
+                });
 
         if (!user.isActive()) {
             throw new AuthenticationFailedException("Usuário inativo no sistema");
         }
 
         if (!passwordEncoder.matches(command.password(), user.getPasswordHash())) {
+            loginAttemptLimiter.recordFailure(command.tenantId(), command.email());
             throw new AuthenticationFailedException("Credenciais inválidas para o tenant informado");
         }
+
+        if (userRepository.isExpired(user.getId())) {
+            log.warn("Login recusado: conta temporária expirada (userId={})", user.getId());
+            throw new AuthenticationFailedException("Credenciais inválidas para o tenant informado");
+        }
+
+        loginAttemptLimiter.reset(command.tenantId(), command.email());
 
         Set<String> permissions = RolePermissions.getPermissionsForRole(user.getRole());
         String accessToken = jwtTokenProvider.generateAccessToken(user, permissions);
@@ -100,6 +117,9 @@ public class AuthService implements AuthUseCase {
                 .orElseThrow(() -> new AuthenticationFailedException("Usuário não encontrado"));
 
         if (!user.isActive() || !user.getTenantId().equals(tenantId)) {
+            throw new AuthenticationFailedException("Usuário inativo ou não pertence ao tenant");
+        }
+        if (userRepository.isExpired(user.getId())) {
             throw new AuthenticationFailedException("Usuário inativo ou não pertence ao tenant");
         }
 

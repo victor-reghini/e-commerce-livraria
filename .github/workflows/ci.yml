@@ -89,6 +89,10 @@ jobs:
             sleep 5
           done
           echo "::error::aplicação não ficou pronta"; tail -100 app.log; exit 1
+      - name: Smoke da API (usuários/filiais, erros 4xx, escopo de cliente, limite de login)
+        run: |
+          sudo apt-get install -y -qq jq >/dev/null 2>&1 || true
+          .github/scripts/smoke-api.sh || { echo "::error::smoke da API falhou"; tail -150 app.log; exit 1; }
 
   # --------------------------------------------------------------- segurança
   secrets-scan:
