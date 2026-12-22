@@ -322,6 +322,10 @@ kubectl -n ecommerce create configmap ecommerce-env \
 kubectl -n ecommerce rollout restart deploy/backend
 ```
 
+> **Estado em produção (22/12/2026):** o registro `…0100` do banco restaurado é a conta **pessoal do dono** (`victor.hugo.mrts@gmail.com`, SUPER_ADMIN), não a conta de desenvolvimento.
+> Por isso `APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=0` (sem expiração) e a conta ficou ativa, com a senha dele. Em ambientes novos o padrão `45` vale para o admin do seed.
+> Para ter uma conta de desenvolvimento temporária em produção, crie outro usuário e aponte `app.security.bootstrap-admin.id` para ele.
+
 **Conta administrativa inicial TEMPORÁRIA (45 dias).** O usuário do seed (`admin@livrariamatriz.com.br`,
 senha de desenvolvimento documentada) existe para a configuração inicial. Em produção ele **expira sozinho**:
 `ecommerce-env` tem `APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45` (0 desliga). Na 1ª subida com o valor > 0 a
@@ -544,6 +548,7 @@ ao **Alertmanager**, que agrupa e entrega ao **Telegram** (e avisa quando o prob
 | aplicação | `BackendErros5xx` (>5%), `BackendMemoriaJVMAlta`, `PoolDeConexoesEsgotado` | |
 | vigia | `Watchdog` | sempre ativo (prova que o caminho Prometheus→Alertmanager funciona; não vai para o Telegram) |
 
+As mensagens trazem o nome do módulo (nunca endereços internos como `backend.ecommerce:8080`, que não abrem fora do cluster) e links para o painel e o Grafana.
 Ver alertas: Prometheus → *Alerts* (`https://prometheus.<base>/alerts`). Silenciar durante manutenção:
 `kubectl -n monitoring port-forward svc/alertmanager 9093` e abra `http://localhost:9093` → *Silences*.
 
@@ -590,9 +595,9 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
-- **Limite por IP na borda (pendente, diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
+- **Limite por IP na borda (correção em PR; diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
   (`X-Forwarded-For: 10.42.0.1`), porque o Service do Traefik usa `externalTrafficPolicy: Cluster` (o IP real é trocado por SNAT). Um `rateLimit` por IP trataria todos como um só.
-  Correção proposta (reinicia o Traefik, ~segundos de indisponibilidade; precisa de aprovação): `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
+  Correção (reinicia o Traefik, ~segundos de indisponibilidade), versionada em `deploy/k8s/cluster/traefik-config.yaml` e aplicada pelo CD após o merge: `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
   ```yaml
   apiVersion: helm.cattle.io/v1
   kind: HelmChartConfig
@@ -612,12 +617,36 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 
 | | home-server (192.168.0.104) | nuctuc-server (192.168.0.103) |
 |---|---|---|
-| Hardware | i5-4250U, 9,6 GB RAM, SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 447 GB (65% usado) |
+| Hardware | i5-4250U, 9,6 GB RAM (DDR3 2 GB + 8 GB, **sem ECC**), SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 480 GB (65% usado) |
 | Papel | backup offsite da livraria; Jellyfin, PhotoPrism, Portainer, CasaOS, Samba | Jenkins (Java, ~29% da RAM) |
 | Ligado | **fica desligado por semanas** (boots: 5/11, 10/11, 18/11–1/12 e 22/12) | 4 semanas ligado |
-| Pendências | 153 atualizações; smartctl instalado (precisa de `sudo` para ler o SMART) | 64 atualizações + **reboot pendente**; `systemd-networkd-wait-online` falhando (atrasa o boot); sem smartmontools |
+| SMART (22/12) | HD: PASSED, 0 setores realocados/pendentes, 18 122 h; **G-Sense 90** (já sofreu choques/vibração). SSD: PASSED, 37 580 h, desgaste 82%, 1 erro CRC histórico | SSD: PASSED, 20 136 h, 0 erros |
+| **RAM** | ❌ **`memtester` achou falhas repetidas no mesmo endereço (`0x058d0500`)** → módulo de memória defeituoso | não testada (rodar `memtester`) |
+| Feito em 22/12 | `apt upgrade` (153 pacotes), `smartd` ativo, `vm.swappiness=10` | `apt upgrade` (64 pacotes), `smartmontools` instalado, `smartd` ativo, `vm.swappiness=10` |
+| Pendente | **trocar/retirar o módulo de RAM ruim** (reiniciado em 22/12; Jellyfin, PhotoPrism e Portainer voltaram) | ~~`systemd-networkd-wait-online` falhava~~ (Wi-Fi configurado sem conexão atrasava o boot): **corrigido em 22/12** com o drop-in `/etc/systemd/system/systemd-networkd-wait-online.service.d/override.conf` (espera só a `eno1`). Reiniciado em 22/12 (kernel 5.15.0-208, Jenkins voltou, sem serviços falhos) |
+
+**O que a RAM defeituosa explica:** as gravações corrompidas de 1,4 GB (~1 em 3). Como o servidor **não tem ECC**, qualquer arquivo gravado/copiado nele pode ter sido corrompido sem aviso
+(fotos do PhotoPrism, mídia, etc.). Os backups da livraria estão protegidos pelo SHA256 + repetição, mas **trate o home-server como não confiável até trocar a memória.**
+Como descobrir qual módulo: desligar, retirar o de 2 GB, ligar e rodar `sudo memtester 3G 1`; se passar, o culpado era ele (o servidor continua com 8 GB). Se ainda falhar, é o de 8 GB.
+Alternativa sem trocar o hardware: reservar a página defeituosa com `memmap=` no GRUB (exige achar o endereço físico com o `memtest86+` do menu de boot).
 
 Observações:
 - A cópia offsite só ocorre com o home-server **ligado**: o timer é `Persistent=true` (roda ao ligar), mas se ficar semanas desligado os backups não são copiados. Deixe-o ligado 24 h ou confira `STATUS.txt`.
-- Nenhum erro de I/O, ATA, EXT4 ou memória (EDAC/MCE) apareceu no log do kernel desde o boot atual do home-server. A corrupção intermitente observada na instalação continua sem causa; o próximo passo é `sudo smartctl -a /dev/sda` e um passe de `memtester`.
+- `smartd` agora monitora os discos continuamente e registra problemas no syslog (`journalctl -u smartmontools`).
 - Regra combinada com o dono: **nada é apagado nem desinstalado nesses servidores sem perguntar antes.**
+
+---
+
+## 15. Contas de teste em produção
+
+Em 22/12/2026 foram criadas 3 contas de teste (para validar o sistema sem usar a conta pessoal do dono), todas **expiram em 45 dias** (mesmo mecanismo da §2.3):
+`claude-teste-admin@livrariamatriz.com.br` (TENANT_ADMIN, vinculada à matriz) e `claude-teste-cliente1@…` / `claude-teste-cliente2@…` (CUSTOMER).
+As senhas ficam **somente** no servidor, em `/root/test-credentials.txt` (modo 600). Validação ponta a ponta:
+
+```bash
+BASE_URL=https://api.<base> ADMIN_EMAIL=<e-mail> ADMIN_PASSWORD=<senha> .github/scripts/smoke-api.sh
+```
+(o script cria 2 usuários `smoke-*` por execução; depois marque-os como vencidos para a rotina das 03:30 inutilizá-los:
+`UPDATE users SET expires_at = now() - interval '1 minute' WHERE email LIKE 'smoke-%@example.com'` com `SET app.bypass_rls='true'`).
+Validado em produção em 22/12/2026: 11 verificações OK.
+

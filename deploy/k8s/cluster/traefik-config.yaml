@@ -1,0 +1,12 @@
+# Ajuste do Traefik que vem com o k3s (controlado pelo helm-controller do k3s).
+# externalTrafficPolicy: Local preserva o IP REAL do cliente (com "Cluster" o Traefik enxerga todo mundo como
+# 10.42.0.1 por causa do SNAT, o que inutiliza qualquer limite por IP / log de acesso). Em nó único é seguro.
+# Reverter: kubectl -n kube-system delete helmchartconfig traefik
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata: {name: traefik, namespace: kube-system}
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        externalTrafficPolicy: Local

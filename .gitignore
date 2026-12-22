@@ -95,4 +95,4 @@ logs/
 .DS_Store
 Thumbs.db
 tmp/
-temp/
+temp/dump.rdb

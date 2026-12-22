@@ -7,8 +7,8 @@
 #   - limitador de tentativas de login (429)
 set -euo pipefail
 BASE="${BASE_URL:-http://localhost:8080}"
-TENANT=00000000-0000-0000-0000-000000000001
-COMPANY=00000000-0000-0000-0000-000000000500
+TENANT="${TENANT_ID:-00000000-0000-0000-0000-000000000001}"
+COMPANY="${COMPANY_ID:-00000000-0000-0000-0000-000000000500}"
 RUN="$(date +%s)"
 fail=0
 
@@ -20,13 +20,15 @@ login() { curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: applicatio
   -d "{\"email\":\"$1\",\"password\":\"$2\"}" | jq -r '.accessToken // empty'; }
 
 echo "== login do administrador do seed"
-TOKEN="$(login admin@livrariamatriz.com.br 'Admin@123456')"
+# Em CI usa o admin do seed; em outro ambiente informe ADMIN_EMAIL / ADMIN_PASSWORD (e TENANT_ID, COMPANY_ID se diferirem).
+TOKEN="$(login "${ADMIN_EMAIL:-admin@livrariamatriz.com.br}" "${ADMIN_PASSWORD:-Admin@123456}")"
 [ -n "$TOKEN" ] || { echo "FALHA: login do admin do seed não retornou token"; exit 1; }
 H=(-H "Authorization: Bearer $TOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
 
 echo "== usuários e filiais"
-expect "criar usuário COM filial" 201 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" \
-  -d "{\"name\":\"Smoke A\",\"email\":\"smoke-a-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"TENANT_ADMIN\",\"companyIds\":[\"$COMPANY\"]}")"
+# (corpo em variável: o bash 3.2 do macOS perde aspas escapadas dentro de "$(...)" e enviaria corpo vazio)
+BODY_A="{\"name\":\"Smoke A\",\"email\":\"smoke-a-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"TENANT_ADMIN\",\"companyIds\":[\"$COMPANY\"]}"
+expect "criar usuário COM filial" 201 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" -d "$BODY_A")"
 curl -s -X POST "$BASE/api/v1/users" "${H[@]}" \
   -d "{\"name\":\"Smoke B\",\"email\":\"smoke-b-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"CUSTOMER\"}" >/dev/null
 USER_B="$(curl -s "$BASE/api/v1/users" "${H[@]}" | jq -r ".[] | select(.email==\"smoke-b-$RUN@example.com\") | .id")"
