@@ -1,23 +1,38 @@
-# Atualizações automáticas de dependências (abre PRs; o CI barra o que quebrar ou trouxer CVE).
+# Atualizações automáticas de dependências. Cada ecossistema agrupa TUDO em UM PR semanal (menos PRs para revisar);
+# o CI barra o que quebrar ou trouxer CVE. Majors que exigem migração planejada ficam ignorados (ver motivos).
 version: 2
 updates:
   - package-ecosystem: maven
     directory: "/"
     schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/Sao_Paulo}
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     groups:
-      spring-boot:
-        patterns: ["org.springframework.boot*", "org.springframework*"]
-      minor-and-patch:
-        update-types: [minor, patch]
+      maven-tudo:
+        patterns: ["*"]
     ignore:
-      # Spring Boot 4 é uma migração planejada à parte (ver backlog); não abrir PR de major automático.
+      # Spring Boot 4 / Spring Framework 7 é uma migração planejada à parte (card no quadro).
       - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major"]
+      # springdoc 3.x exige Spring Boot 4 (a aplicação nem sobe com Boot 3.5: conflito de beans do ErrorMvc).
+      - dependency-name: "org.springdoc:*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/Sao_Paulo}
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
+    groups:
+      actions-tudo:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: "/"
     schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/Sao_Paulo}
+    open-pull-requests-limit: 2
+    groups:
+      docker-tudo:
+        patterns: ["*"]
+    ignore:
+      # Troca de versão do Java (21 LTS -> 25/27) é decisão planejada junto com o Spring Boot 4.
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "maven"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
