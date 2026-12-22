@@ -29,13 +29,22 @@ if [ -f "$DEST_DIR/$NAME/.verified" ]; then
   echo "OK $(date -Is) último=$NAME (sem novidade)" > "$STATUS"; exit 0
 fi
 
-TMP="$DEST_DIR/.incoming-$NAME"; rm -rf "$TMP"; mkdir -p "$TMP"
+TMP="$DEST_DIR/.incoming-$NAME"
 trap 'rm -rf "$TMP"' EXIT
-"${SSH[@]}" get "$NAME" | tar -xf - -C "$TMP" || fail "download de $NAME falhou"
-( cd "$TMP/$NAME" && sha256sum -c SHA256SUMS.txt >/dev/null ) || fail "SHA256 de $NAME não confere"
+# O SHA256 detecta corrupção e a cópia é repetida (já houve gravação corrompida no disco do servidor
+# de casa em ~1 de cada 3 tentativas; a verificação existe justamente para não guardar backup ruim).
+ok=0
+for attempt in 1 2 3 4 5; do
+  rm -rf "$TMP"; mkdir -p "$TMP"
+  if "${SSH[@]}" get "$NAME" </dev/null | tar -xf - -C "$TMP" \
+     && ( cd "$TMP/$NAME" && sha256sum -c SHA256SUMS.txt >/dev/null 2>&1 ); then ok=1; break; fi
+  echo "$(date -Is) tentativa $attempt de $NAME falhou na verificação; repetindo" >> "$DEST_DIR/offsite.log"
+done
+[ "$ok" = 1 ] || fail "$NAME não passou na verificação SHA256 após 5 tentativas"
 head -c5 "$TMP/$NAME/ecommerce_db.dump" | grep -q PGDMP || fail "ecommerce_db.dump de $NAME inválido"
 touch "$TMP/$NAME/.verified"
 rm -rf "$DEST_DIR/$NAME"; mv "$TMP/$NAME" "$DEST_DIR/$NAME"
+( cd "$DEST_DIR/$NAME" && sha256sum -c SHA256SUMS.txt >/dev/null 2>&1 ) || { rm -rf "$DEST_DIR/$NAME"; fail "$NAME corrompido após mover para o destino"; }
 
 find "$DEST_DIR" -mindepth 1 -maxdepth 1 -type d -name '2*_*' -mtime +"$RETENTION_DAYS" -exec rm -rf {} +
 echo "$(date -Is) copiado $NAME ($(du -sh "$DEST_DIR/$NAME" | cut -f1))" >> "$DEST_DIR/offsite.log"
