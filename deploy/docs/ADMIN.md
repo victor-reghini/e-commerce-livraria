@@ -590,6 +590,34 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
-- **Pendente:** limite por IP na borda (Traefik `rateLimit`). Requer confirmar se o IP real do cliente chega ao Traefik
-  (hoje o Service do Traefik usa `externalTrafficPolicy: Cluster`, que pode mascarar o IP); teste proposto: um pod `whoami` temporário.
+- **Limite por IP na borda (pendente, diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
+  (`X-Forwarded-For: 10.42.0.1`), porque o Service do Traefik usa `externalTrafficPolicy: Cluster` (o IP real é trocado por SNAT). Um `rateLimit` por IP trataria todos como um só.
+  Correção proposta (reinicia o Traefik, ~segundos de indisponibilidade; precisa de aprovação): `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
+  ```yaml
+  apiVersion: helm.cattle.io/v1
+  kind: HelmChartConfig
+  metadata: {name: traefik, namespace: kube-system}
+  spec:
+    valuesContent: |-
+      service:
+        spec:
+          externalTrafficPolicy: Local
+  ```
+  Depois confirmar com o whoami que o IP público aparece e só então criar o `rateLimit` do ingress público (mais estrito em `/api/v1/auth/login`).
+  Reverter: `kubectl -n kube-system delete helmchartconfig traefik`.
 
+---
+
+## 14. Servidores de casa (home-server e nuctuc-server)
+
+| | home-server (192.168.0.104) | nuctuc-server (192.168.0.103) |
+|---|---|---|
+| Hardware | i5-4250U, 9,6 GB RAM, SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 447 GB (65% usado) |
+| Papel | backup offsite da livraria; Jellyfin, PhotoPrism, Portainer, CasaOS, Samba | Jenkins (Java, ~29% da RAM) |
+| Ligado | **fica desligado por semanas** (boots: 5/11, 10/11, 18/11–1/12 e 22/12) | 4 semanas ligado |
+| Pendências | 153 atualizações; smartctl instalado (precisa de `sudo` para ler o SMART) | 64 atualizações + **reboot pendente**; `systemd-networkd-wait-online` falhando (atrasa o boot); sem smartmontools |
+
+Observações:
+- A cópia offsite só ocorre com o home-server **ligado**: o timer é `Persistent=true` (roda ao ligar), mas se ficar semanas desligado os backups não são copiados. Deixe-o ligado 24 h ou confira `STATUS.txt`.
+- Nenhum erro de I/O, ATA, EXT4 ou memória (EDAC/MCE) apareceu no log do kernel desde o boot atual do home-server. A corrupção intermitente observada na instalação continua sem causa; o próximo passo é `sudo smartctl -a /dev/sda` e um passe de `memtester`.
+- Regra combinada com o dono: **nada é apagado nem desinstalado nesses servidores sem perguntar antes.**
