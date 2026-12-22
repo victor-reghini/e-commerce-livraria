@@ -165,7 +165,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - name: Build local (para escanear ANTES de publicar)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with: {context: ., load: true, tags: "scan-target:${{ github.sha }}", cache-from: type=gha, cache-to: "type=gha,mode=max"}
       - name: Trivy na imagem (HIGH/CRITICAL com correção bloqueiam)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -181,7 +181,7 @@ jobs:
       - name: Publica imagem (só main)
         id: push
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
