@@ -1,0 +1,11 @@
+[Unit]
+Description=Cópia offsite diária do backup da livraria
+
+[Timer]
+# o backup do VPS roda às 03:10; a cópia às 04:00 e, se o servidor estava desligado, assim que ligar
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

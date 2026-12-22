@@ -42,6 +42,7 @@ fi
 kubectl -n $NS get secret ecommerce-secrets -o yaml > "$DEST/ecommerce-secrets.yaml"
 
 ( cd "$DEST" && sha256sum * > SHA256SUMS.txt )
+touch "$DEST/.complete"   # marcador: só backups completos são servidos para a cópia offsite
 echo "[$(date -u +%FT%TZ)] ok: $(du -sh "$DEST" | cut -f1)"
 
 find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +"$RETENTION" -exec rm -rf {} +
