@@ -23,7 +23,7 @@ jobs:
     name: Build & testes unitários
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with: {java-version: '21', distribution: temurin, cache: maven}
       - run: mvn -B verify
@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {fetch-depth: 0}
       - name: Bloqueia alteração/remoção de migrations já publicadas
         run: |
@@ -68,7 +68,7 @@ jobs:
         options: >-
           --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 10s --health-timeout 10s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with: {java-version: '21', distribution: temurin, cache: maven}
       - run: mvn -B -DskipTests package
@@ -99,7 +99,7 @@ jobs:
     name: Gitleaks (segredos no código)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {fetch-depth: 0}
       - uses: gitleaks/gitleaks-action@v2
         env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
@@ -109,19 +109,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: read, security-events: write}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
         with: {java-version: '21', distribution: temurin, cache: maven}
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with: {languages: java-kotlin, build-mode: manual, queries: security-extended}
       - run: mvn -B -DskipTests package
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
 
   dependency-scan:
     name: Trivy (dependências + IaC)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Vulnerabilidades em dependências (HIGH/CRITICAL com correção disponível bloqueiam)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -142,7 +142,7 @@ jobs:
     name: Lint Dockerfile & manifests Kubernetes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: hadolint/hadolint-action@v3.1.0
         with: {dockerfile: Dockerfile, failure-threshold: error}
       - name: kubeconform
@@ -162,10 +162,10 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Build local (para escanear ANTES de publicar)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with: {context: ., load: true, tags: "scan-target:${{ github.sha }}", cache-from: type=gha, cache-to: "type=gha,mode=max"}
       - name: Trivy na imagem (HIGH/CRITICAL com correção bloqueiam)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -176,12 +176,12 @@ jobs:
           exit-code: '1'
       - name: Login no GHCR
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
       - name: Publica imagem (só main)
         id: push
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
