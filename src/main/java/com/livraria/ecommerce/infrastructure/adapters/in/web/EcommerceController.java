@@ -4,13 +4,19 @@ import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
+import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
+import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
+import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,6 +49,23 @@ public class EcommerceController {
         }
         return TenantContext.getTenantId()
                 .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+    }
+
+    /** Id do usuário logado quando ele é CLIENTE da loja (que só pode ver os próprios pedidos); null para a equipe. */
+    private UUID currentCustomerId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal && principal.getRole() == UserRole.CUSTOMER) {
+            return principal.getId();
+        }
+        return null;
+    }
+
+    /** Cliente só enxerga o próprio pedido; para os demais responde 404 (não revela que o pedido existe). */
+    private void assertCanAccess(Order order) {
+        UUID customerId = currentCustomerId();
+        if (customerId != null && !customerId.equals(order.getCustomerId())) {
+            throw new EntityNotFoundException("Pedido não encontrado com ID: " + order.getId());
+        }
     }
 
     @GetMapping("/cart")
@@ -130,13 +153,16 @@ public class EcommerceController {
     }
 
     @GetMapping("/orders")
-    @Operation(summary = "Listar pedidos do e-commerce")
+    @Operation(summary = "Listar pedidos do e-commerce (cliente logado: apenas os próprios pedidos; equipe: todos do tenant)")
     public ResponseEntity<List<EcommerceDto.OrderResponse>> listOrders(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        List<Order> orders = ecommerceUseCase.listOrders(tenantId, page, size);
+        UUID customerId = currentCustomerId();
+        List<Order> orders = customerId != null
+                ? ecommerceUseCase.listOrdersByCustomer(tenantId, customerId)
+                : ecommerceUseCase.listOrders(tenantId, page, size);
         return ResponseEntity.ok(orders.stream().map(this::toOrderResponse).toList());
     }
 
@@ -147,11 +173,13 @@ public class EcommerceController {
             @PathVariable UUID id) {
         UUID tenantId = getTenantId(tenantIdHeader);
         Order order = ecommerceUseCase.getOrder(tenantId, id);
+        assertCanAccess(order);
         return ResponseEntity.ok(toOrderResponse(order));
     }
 
     @PostMapping("/orders/{id}/ship")
     @Operation(summary = "Despachar pedido informando código de rastreio")
+    @PreAuthorize("!hasAuthority(\'ROLE_CUSTOMER\')")
     public ResponseEntity<EcommerceDto.OrderResponse> shipOrder(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @PathVariable UUID id,
@@ -163,6 +191,7 @@ public class EcommerceController {
 
     @PostMapping("/orders/{id}/deliver")
     @Operation(summary = "Confirmar entrega do pedido ao cliente")
+    @PreAuthorize("!hasAuthority(\'ROLE_CUSTOMER\')")
     public ResponseEntity<EcommerceDto.OrderResponse> deliverOrder(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @PathVariable UUID id) {
@@ -178,12 +207,14 @@ public class EcommerceController {
             @PathVariable UUID id,
             @Valid @RequestBody EcommerceDto.CancelOrderRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
+        assertCanAccess(ecommerceUseCase.getOrder(tenantId, id));
         Order order = ecommerceUseCase.cancelOrder(tenantId, id, request.reason());
         return ResponseEntity.ok(toOrderResponse(order));
     }
 
     @PostMapping("/orders/{id}/boleto")
     @Operation(summary = "Gerar ou atualizar boleto do pedido com prazo de vencimento editável")
+    @PreAuthorize("!hasAuthority(\'ROLE_CUSTOMER\')")
     public ResponseEntity<EcommerceDto.OrderResponse> generateOrderBoleto(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @PathVariable UUID id,
@@ -200,6 +231,7 @@ public class EcommerceController {
 
     @PostMapping("/orders/{id}/confirm-payment")
     @Operation(summary = "Confirmar recebimento financeiro do pedido independentemente do status de envio")
+    @PreAuthorize("!hasAuthority(\'ROLE_CUSTOMER\')")
     public ResponseEntity<EcommerceDto.OrderResponse> confirmOrderPayment(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @PathVariable UUID id,

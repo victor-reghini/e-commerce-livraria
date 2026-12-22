@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Testes de fumaça da API contra o app real + Postgres real (rodado no job "smoke" do CI).
+# Cobre regressões que os testes unitários não pegam (FK/transação, RLS, segurança):
+#   - criar usuário já com filiais (antes: 500 por violação de user_companies_user_id_fkey)
+#   - erros do cliente respondem 4xx (antes: 500)
+#   - cliente (CUSTOMER) não consegue operações da equipe
+#   - limitador de tentativas de login (429)
+set -euo pipefail
+BASE="${BASE_URL:-http://localhost:8080}"
+TENANT=00000000-0000-0000-0000-000000000001
+COMPANY=00000000-0000-0000-0000-000000000500
+RUN="$(date +%s)"
+fail=0
+
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+expect() { # <descrição> <esperado> <obtido>
+  if [ "$2" = "$3" ]; then echo "  ok   $1 ($3)"; else echo "  FALHA $1: esperado $2, obtido $3"; fail=1; fi
+}
+login() { curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' -H "X-Tenant-ID: $TENANT" \
+  -d "{\"email\":\"$1\",\"password\":\"$2\"}" | jq -r '.accessToken // empty'; }
+
+echo "== login do administrador do seed"
+TOKEN="$(login admin@livrariamatriz.com.br 'Admin@123456')"
+[ -n "$TOKEN" ] || { echo "FALHA: login do admin do seed não retornou token"; exit 1; }
+H=(-H "Authorization: Bearer $TOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
+
+echo "== usuários e filiais"
+expect "criar usuário COM filial" 201 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" \
+  -d "{\"name\":\"Smoke A\",\"email\":\"smoke-a-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"TENANT_ADMIN\",\"companyIds\":[\"$COMPANY\"]}")"
+curl -s -X POST "$BASE/api/v1/users" "${H[@]}" \
+  -d "{\"name\":\"Smoke B\",\"email\":\"smoke-b-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"CUSTOMER\"}" >/dev/null
+USER_B="$(curl -s "$BASE/api/v1/users" "${H[@]}" | jq -r ".[] | select(.email==\"smoke-b-$RUN@example.com\") | .id")"
+[ -n "$USER_B" ] || { echo "FALHA: usuário B não encontrado"; exit 1; }
+expect "vincular filiais a usuário existente" 204 "$(code -X POST "$BASE/api/v1/users/$USER_B/companies" "${H[@]}" -d "[\"$COMPANY\"]")"
+
+echo "== erros do cliente respondem 4xx"
+expect "estoque sem companyId" 400 "$(code "$BASE/api/v1/stock/available" "${H[@]}")"
+expect "companyId inválido"    400 "$(code "$BASE/api/v1/stock/available?companyId=abc" "${H[@]}")"
+expect "método não permitido"  405 "$(code -X PUT "$BASE/api/v1/users/$USER_B/companies" "${H[@]}")"
+expect "JSON inválido"         400 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" -d '{nao-json')"
+
+echo "== cliente (CUSTOMER)"
+CTOKEN="$(login "smoke-b-$RUN@example.com" 'Senha@12345')"
+[ -n "$CTOKEN" ] || { echo "FALHA: login do cliente"; exit 1; }
+CH=(-H "Authorization: Bearer $CTOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
+expect "cliente lista os próprios pedidos" 200 "$(code "$BASE/api/v1/ecommerce/orders" "${CH[@]}")"
+expect "cliente NÃO despacha pedido"       403 "$(code -X POST "$BASE/api/v1/ecommerce/orders/$TENANT/ship" "${CH[@]}" -d '{"trackingCode":"x","trackingUrl":"y"}')"
+expect "cliente NÃO cria usuário"          403 "$(code -X POST "$BASE/api/v1/users" "${CH[@]}" -d '{"name":"x","email":"x@example.com","password":"Senha@12345","role":"CUSTOMER"}')"
+expect "sem token em rota protegida"       403 "$(code "$BASE/api/v1/users" -H "X-Tenant-ID: $TENANT")"
+
+echo "== limitador de tentativas de login"
+last=""
+for i in 1 2 3 4 5 6; do
+  last="$(code -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' -H "X-Tenant-ID: $TENANT" \
+    -d "{\"email\":\"smoke-a-$RUN@example.com\",\"password\":\"errada\"}")"
+done
+expect "6ª tentativa errada é bloqueada" 429 "$last"
+
+[ "$fail" = 0 ] && echo "Smoke da API: OK" || { echo "Smoke da API: FALHOU"; exit 1; }

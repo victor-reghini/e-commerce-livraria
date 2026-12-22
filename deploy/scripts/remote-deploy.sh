@@ -23,6 +23,14 @@ cfg_hash() { kubectl -n "$1" get configmap "$2" -o jsonpath='{.data}' 2>/dev/nul
 H_PROM="$(cfg_hash monitoring prometheus-config)"
 H_NGX="$(cfg_hash monitoring portal-nginx)"
 H_BB="$(cfg_hash monitoring blackbox-config)"
+H_RULES="$(cfg_hash monitoring prometheus-rules)"
+# O Alertmanager monta o Secret alertmanager-config; sem ele o pod não sobe. Cria um receptor vazio se ainda
+# não existir (o destino real — Telegram — é configurado depois por scripts/alerts-setup.sh e nunca é sobrescrito aqui).
+if ! kubectl -n monitoring get secret alertmanager-config >/dev/null 2>&1; then
+  kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n monitoring create secret generic alertmanager-config --from-literal=alertmanager.yml='route: {receiver: nenhum}
+receivers: [{name: nenhum}]'
+fi
 kubectl kustomize . \
   | envsubst '${API_HOST} ${S3_HOST} ${BASE_HOST}' \
   | sed -E "s#image: ghcr\.io/[^[:space:]]+backend:latest#image: ${IMAGE}#" \
@@ -33,6 +41,7 @@ restart_if_changed() { # <hash-antigo> <namespace> <configmap> <tipo/nome>
   [ "$1" = "$(cfg_hash "$2" "$3")" ] || { echo ">> config $3 mudou: reiniciando $4"; kubectl -n "$2" rollout restart "$4" || true; }
 }
 restart_if_changed "$H_PROM" monitoring prometheus-config statefulset/prometheus
+restart_if_changed "$H_RULES" monitoring prometheus-rules statefulset/prometheus
 restart_if_changed "$H_NGX" monitoring portal-nginx deployment/portal
 restart_if_changed "$H_BB" monitoring blackbox-config deployment/blackbox-exporter
 

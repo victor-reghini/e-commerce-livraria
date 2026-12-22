@@ -55,13 +55,27 @@ jobs:
 
       - name: Envia manifests e scripts
         run: |
-          SSH="ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes"
-          tar czf - deploy/k8s deploy/scripts/remote-deploy.sh \
-            | $SSH ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} \
-              'rm -rf /opt/ecommerce/k8s /opt/ecommerce/remote-deploy.sh && tar xzf - -C /opt/ecommerce --strip-components=1 && mv /opt/ecommerce/scripts/remote-deploy.sh /opt/ecommerce/ && chmod +x /opt/ecommerce/remote-deploy.sh'
+          # O SSH a partir dos runners do GitHub já falhou por "Connection timed out" de forma intermitente:
+          # tenta de novo (só quando o ssh sai com 255 = falha de conexão), com tempo limite curto por tentativa.
+          SSH="ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+          send() {
+            tar czf - deploy/k8s deploy/scripts/remote-deploy.sh \
+              | $SSH ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} \
+                'rm -rf /opt/ecommerce/k8s /opt/ecommerce/remote-deploy.sh && tar xzf - -C /opt/ecommerce --strip-components=1 && mv /opt/ecommerce/scripts/remote-deploy.sh /opt/ecommerce/ && chmod +x /opt/ecommerce/remote-deploy.sh'
+          }
+          for i in 1 2 3 4 5; do
+            send && exit 0
+            rc=$?; [ "$rc" -ne 255 ] && exit "$rc"
+            echo "::warning::SSH sem conexão (tentativa $i/5); aguardando $((i*20))s"; sleep $((i*20))
+          done
+          echo "::error::não foi possível conectar por SSH ao servidor"; exit 255
 
       - name: Rolling update + smoke test + rollback automático
         run: |
-          ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes \
-            ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} \
-            "/opt/ecommerce/remote-deploy.sh '${{ steps.img.outputs.ref }}'"
+          SSH="ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=40"
+          for i in 1 2 3 4 5; do
+            $SSH ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} "/opt/ecommerce/remote-deploy.sh '${{ steps.img.outputs.ref }}'" && exit 0
+            rc=$?; [ "$rc" -ne 255 ] && exit "$rc"   # falha real do deploy: não repete (o script já faz rollback)
+            echo "::warning::SSH sem conexão (tentativa $i/5); aguardando $((i*20))s"; sleep $((i*20))
+          done
+          echo "::error::não foi possível conectar por SSH ao servidor"; exit 255

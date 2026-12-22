@@ -93,8 +93,8 @@ ssh root@189.11.187.240 cat /root/admin-credentials.txt
 ```
 
 As senhas do RabbitMQ, MinIO e Postgres estão no Secret `ecommerce-secrets` (§6).
-Para trocar as credenciais de administração: `ROTATE=1 bash /opt/ecommerce/scripts/bootstrap-monitoring.sh`
-(depois reinicie o Grafana: `kubectl -n monitoring rollout restart statefulset/grafana`).
+Para ver/gerar/trocar qualquer senha ou token use a **central de credenciais** (§2.3):
+`/opt/ecommerce/scripts/credentials.sh list | show | export-csv | rotate <nome>`.
 
 **Como é montado:** namespace `monitoring` com Prometheus (retenção 15 dias), Loki (7 dias), Promtail
 (DaemonSet que lê os logs dos pods) e Grafana, usando as configs de `docker/` adaptadas. O Prometheus
@@ -143,6 +143,55 @@ leitura geral; reiniciar/escalar Deployments e StatefulSets e apagar pods **só*
 volumes, editar Secrets, mexer no sistema) é feito por SSH + `kubectl`. Para **revogar** o token:
 `kubectl -n monitoring delete secret headlamp-operator-token` e reaplique os manifests (gera outro).
 O mesmo conteúdo (topologia, workloads, comandos) está na seção 9 da página `/documentation` da API.
+
+---
+
+## 2.3 Central de credenciais (senhas e tokens)
+
+São vários painéis, mas só **uma senha** protege a maioria (BasicAuth do Traefik); o resto tem login próprio.
+Tudo é lido/gerado por **um único comando no servidor**, sem editar arquivos:
+
+```bash
+/opt/ecommerce/scripts/credentials.sh list              # sistemas e usuários (sem senhas)
+/opt/ecommerce/scripts/credentials.sh show [nome|all]   # mostra a senha/token no terminal
+/opt/ecommerce/scripts/credentials.sh export-csv        # CSV para o seu gerenciador de senhas (stdout)
+/opt/ecommerce/scripts/credentials.sh rotate <nome>     # gera nova senha/token e aplica
+```
+
+| Nome | Para quê | Usuário | Como trocar (`rotate <nome>`) |
+|---|---|---|---|
+| `admin` | **Senha única** dos painéis: painel, Prometheus, Loki, RabbitMQ, MinIO, `/documentation`, `/actuator/prometheus` | `admin` | troca na hora (Traefik lê o Secret); também refaz a senha do Grafana |
+| `grafana` | Grafana | `admin` | troca na hora (via `grafana cli`) |
+| `headlamp` | **Token** de login da gestão do cluster | token | recria a ServiceAccount: o token antigo deixa de valer imediatamente |
+| `rabbitmq` | console do RabbitMQ (depois do BasicAuth) | `rabbit_user` | `rabbitmqctl` + Secret + reinício gradual do backend |
+| `minio` | console do MinIO (depois do BasicAuth) | `minio_admin` | Secret + reinício do MinIO e do backend (segundos de mídias fora) |
+| `postgres-admin` | superusuário (ver todos os dados), só por túnel SSH | `postgres` | `ALTER ROLE` + Secret (backup/restore leem do Secret) |
+| `postgres-app` | usuário da aplicação (sujeito ao RLS) | `ecommerce_user` | `ALTER ROLE` + Secret + reinício gradual do backend |
+| `redis` | cache/sessões, só por túnel SSH | — | Secret + reinício do Redis e do backend |
+| `jwt` | chave que assina os logins da API (não é senha de pessoa) | — | Secret + reinício do backend; **desloga todos** |
+
+Fora do servidor (guarde no gerenciador de senhas e **gere** assim):
+
+| Credencial | Como gerar/trocar |
+|---|---|
+| Chave SSH pessoal | `ssh-keygen -t ed25519 -C "seu-nome"`; coloque a `.pub` em `/root/.ssh/authorized_keys` (§2) |
+| Chave de deploy do CI (secret `VPS_SSH_KEY`) | `ssh-keygen -t ed25519 -f deploy_key -N ""`; `deploy_key.pub` em `/home/deploy/.ssh/authorized_keys`; conteúdo de `deploy_key` no secret do GitHub; apague o arquivo local (§5) |
+| `VPS_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 189.11.187.240` |
+| Token do Gestor de Projetos | no gestor: **Perfil → Token de API → Gerar** (formato `gp_live_…`); revoga/gera outro no mesmo lugar |
+| Token do Headlamp | `credentials.sh show headlamp` (ou §2.2) |
+
+**Boas práticas**
+
+- **Gerenciador de senhas:** use um (Bitwarden, 1Password…) como cofre único da equipe. Importe de uma vez:
+  `ssh root@189.11.187.240 /opt/ecommerce/scripts/credentials.sh export-csv > credenciais.csv` (no *seu* computador),
+  importe o CSV (formato Bitwarden; o 1Password também lê) e **apague o `credenciais.csv`**. O script não grava
+  senhas em disco além do `/root/admin-credentials.txt` (modo 600).
+- **Rotação:** troque `admin`, `grafana` e `headlamp` a cada 90 dias ou quando alguém sair da equipe; depois de
+  trocar, reimporte o CSV. Troque tudo imediatamente se um arquivo/terminal com senhas vazar.
+- **Nunca** coloque senhas em git, chat ou tickets. O Gestor de Projetos é público para sugestões: não registre segredos lá.
+- **Login único (SSO) de verdade** (um só login para Grafana, MinIO, RabbitMQ e Headlamp) exige um provedor
+  OIDC (Keycloak/Authentik) rodando no cluster: é viável, mas é uma peça nova a manter (uns 500 MB de RAM);
+  está no backlog do projeto. Até lá, a combinação "senha única nos painéis + cofre de senhas" cobre o uso diário.
 
 ---
 
@@ -273,8 +322,19 @@ kubectl -n ecommerce create configmap ecommerce-env \
 kubectl -n ecommerce rollout restart deploy/backend
 ```
 
-**Rotacionar o `JWT_SECRET`:** troque o valor no Secret e reinicie o backend. Todos os usuários serão
-deslogados (tokens antigos deixam de valer).
+**Conta administrativa inicial TEMPORÁRIA (45 dias).** O usuário do seed (`admin@livrariamatriz.com.br`,
+senha de desenvolvimento documentada) existe para a configuração inicial. Em produção ele **expira sozinho**:
+`ecommerce-env` tem `APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45` (0 desliga). Na 1ª subida com o valor > 0 a
+conta ganha `expires_at = agora + 45 dias` (reinícios **não** renovam). Depois dessa data o login é recusado e uma
+rotina diária (03:30) inutiliza a conta (desativada, senha inválida, e-mail/nome anonimizados; a trilha de
+auditoria é imutável e preservada). O aviso `Conta administrativa inicial é TEMPORÁRIA: expira em …` aparece nos
+logs a cada subida. **Crie os administradores definitivos antes do prazo.** Enquanto a conta existe, a senha é
+conhecida: o login tem limite de 5 falhas/15 min por e-mail (429) e toda a atividade fica na trilha de auditoria.
+Para estender o prazo: `UPDATE users SET expires_at = now() + interval '15 days' WHERE id = '00000000-0000-0000-0000-000000000100'`
+(como superusuário do Postgres, com `SET app.bypass_rls='true'`).
+
+**Rotacionar segredos:** use `credentials.sh rotate <nome>` (§2.3) — ele já faz cada passo na ordem certa
+(banco/serviço, Secret e reinício do backend). Os blocos abaixo mostram o que ele executa, para casos manuais.
 
 **Rotacionar senha do Postgres do app** (precisa alterar no banco **e** no Secret):
 
@@ -313,14 +373,38 @@ kubectl -n ecommerce rollout restart deploy/backend
 `/var/backups/ecommerce/<data>/`: dump do Postgres (`pg_dump -Fc`), tar do volume do MinIO, cópia do
 Secret e `SHA256SUMS.txt`. Leva ~40 s. Retenção padrão: 7 dias.
 
-> ⚠️ **O agendamento NÃO vem ativado.** Ative com:
-> ```bash
-> echo '10 3 * * * root /opt/ecommerce/scripts/backup-cluster.sh >> /var/log/ecommerce-backup.log 2>&1' \
->   > /etc/cron.d/ecommerce-backup
-> ```
-> ⚠️ Os backups ficam **no mesmo servidor**. Copie-os para fora (outro servidor, bucket S3, etc.); se o
-> disco do VPS for perdido, eles vão junto. Os arquivos contêm as senhas do cluster (`ecommerce-secrets.yaml`): proteja-os.
-> Considere também os snapshots do próprio painel da Hostinger.
+**Agendamento (ativo):** cron diário às 03:10 em `/etc/cron.d/ecommerce-backup` (log em `/var/log/ecommerce-backup.log`).
+Cada backup só é considerado válido quando recebe o marcador `.complete` (gravado no fim, depois do `SHA256SUMS.txt`).
+
+**Cópia offsite (servidor de casa).** O VPS não alcança a rede de casa (NAT), então o servidor de casa **puxa** o backup:
+
+| Item | Onde / como |
+|---|---|
+| Quem roda | servidor `home-server` (192.168.0.104, disco de 1 TB em `/mnt/hd`), usuário `home` |
+| Quando | timer systemd de usuário `ecommerce-offsite.timer`, todos os dias às 04:00 (`Persistent=true`: se o servidor estava desligado, roda ao ligar) |
+| Script | `~/ecommerce-offsite/offsite-pull.sh` (fonte: `deploy/offsite/`) |
+| Destino | `/mnt/hd/Backups/ecommerce-livraria/<AAAAMMDD_HHMMSS>/` (retenção 30 dias), com `STATUS.txt` e `offsite.log` |
+| Segurança | chave SSH exclusiva (`~/.ssh/vps_backup`). No VPS ela está em `/root/.ssh/authorized_keys` com `restrict,command="/opt/ecommerce/scripts/backup-serve.sh"`: só consegue `latest` e `get <backup>`, em **somente leitura**, sem shell |
+| Verificação | confere o `SHA256SUMS.txt` e o cabeçalho do `pg_dump`; repete até 5× se a verificação falhar; confere de novo depois de mover para o destino |
+
+```bash
+# no servidor de casa (ssh home@192.168.0.104)
+cat /mnt/hd/Backups/ecommerce-livraria/STATUS.txt            # "OK <data> último=<backup>" ou "FALHA ..."
+tail /mnt/hd/Backups/ecommerce-livraria/offsite.log
+systemctl --user list-timers ecommerce-offsite.timer          # próxima execução
+systemctl --user start ecommerce-offsite.service              # roda agora
+journalctl --user -u ecommerce-offsite.service -n 50
+```
+
+> ⚠️ Os arquivos contêm as senhas do cluster (`ecommerce-secrets.yaml`) — o servidor de casa passa a ser
+> parte do perímetro de segurança. Mantenha-o atualizado e com senha forte.
+> ⚠️ **Diagnóstico (22/12/2026):** nos testes de instalação, ~1 em cada 3 gravações de 1,4 GB no `home-server`
+> chegou corrompida (o SHA256 pegou; a cópia repetida passou). A transferência em si estava íntegra
+> (streaming direto para `sha256sum` deu 4/4 corretos). Suspeita: disco/RAM do servidor de casa. Rode
+> `sudo smartctl -a /dev/sda` e um teste de memória (memtest86+) quando puder; até lá a verificação + repetição protege os backups.
+> **Reinstalar a cópia offsite em outra máquina:** gere um novo par de chaves, troque a linha `offsite-backup-pull@...`
+> em `/root/.ssh/authorized_keys` do VPS, copie `deploy/offsite/*` e ative o timer (`systemctl --user enable --now ecommerce-offsite.timer`
+> com `loginctl enable-linger <usuário>`).
 
 ### Restore
 
@@ -430,15 +514,110 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
 - **Não é 100% disponível.** Atualizações do app não derrubam o serviço, mas há **um único servidor e uma
   única instância de cada banco**: reboot, falha do VPS ou do disco = indisponibilidade/perda de dados
   desde o último backup. Mitigações incrementais, em ordem de custo-benefício:
-  1. Ativar o cron de backup **e** copiá-lo para fora do servidor (§7).
+  1. ~~Ativar o cron de backup e copiá-lo para fora do servidor~~ — feito (§7): cron diário + cópia para o servidor de casa.
   2. Snapshots do VPS no painel da Hostinger.
   3. Postgres gerenciado (ou réplica com CloudNativePG) e MinIO substituído por S3 (a pasta
      `deploy/aws-migration` tem um caminho para a AWS).
   4. Cluster com 3 nós (k3s HA) para sobreviver à perda de uma máquina.
-- **Observabilidade:** Prometheus, Loki, Promtail e Grafana estão instalados (§2.1), mas **sem alertas**:
-  ninguém é avisado se um pod cair, o disco passar de 80% ou um certificado estiver para vencer. Faltam também
-  métricas do nó (CPU/disco/RAM do servidor — `node-exporter`) e do Kubernetes (`kube-state-metrics`).
+- **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
+  `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
+  exporters de PostgreSQL, Redis, RabbitMQ e MinIO e um **vigia externo** (se o VPS inteiro cair, quem avisaria? ver §12.4).
 - **Spring Boot 3.5** está no fim do suporte open source (confira o calendário do Spring); duas CVEs do Spring MVC só têm correção no Spring Framework 7
   (Boot 4) e estão em `.trivyignore` com justificativa.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.
+
+---
+
+## 12. Alertas (Telegram + Alertmanager)
+
+### 12.1 Como funciona
+`prometheus-rules` (ConfigMap, `deploy/k8s/monitoring/alerting.yaml`) define as regras; o Prometheus avalia a cada 30 s e envia
+ao **Alertmanager**, que agrupa e entrega ao **Telegram** (e avisa quando o problema some — mensagem 🟢). Regras ativas:
+
+| Grupo | Alerta | Dispara quando |
+|---|---|---|
+| disponibilidade | `ModuloForaDoAr` | `probe_success == 0` por 2 min (qualquer módulo do painel) |
+| | `ApiLenta`, `CertificadoTLSVencendo` (<14 dias), `PrometheusSemDadosDoBackend` | |
+| kubernetes | `PodReiniciandoSemParar`, `PodNaoPronto`, `DeploymentSemReplicasDisponiveis` | |
+| servidor | `DiscoDoServidorCheio` (<15% livre), `MemoriaDoServidorAlta` (>90%), `CPUDoServidorAlta` | |
+| aplicação | `BackendErros5xx` (>5%), `BackendMemoriaJVMAlta`, `PoolDeConexoesEsgotado` | |
+| vigia | `Watchdog` | sempre ativo (prova que o caminho Prometheus→Alertmanager funciona; não vai para o Telegram) |
+
+Ver alertas: Prometheus → *Alerts* (`https://prometheus.<base>/alerts`). Silenciar durante manutenção:
+`kubectl -n monitoring port-forward svc/alertmanager 9093` e abra `http://localhost:9093` → *Silences*.
+
+### 12.2 Configurar o Telegram (uma vez)
+1. No Telegram, abra o **@BotFather** → `/newbot` → escolha nome e usuário (termina em `bot`). Ele devolve o **token** (`123456:ABC...`).
+2. Abra seu novo bot e envie `/start` (um bot só pode escrever para quem falou com ele). Para um **grupo**: crie o grupo, adicione o bot e mande uma mensagem.
+3. Descubra o **chat id**: abra `https://api.telegram.org/bot<TOKEN>/getUpdates` no navegador (ou `curl`) depois de mandar `/start`;
+   procure `"chat":{"id":123456789,...}` (para grupos o id é **negativo**, ex. `-1001234567890`).
+4. Grave as duas informações **em um arquivo no seu computador** (nunca no chat, nunca no git), por exemplo `~/Documents/Projects/outros/telegram-alertas.env`:
+   ```
+   TELEGRAM_BOT_TOKEN=123456:ABC...
+   TELEGRAM_CHAT_ID=123456789
+   ```
+5. Envie ao servidor e ative (o script valida o token, manda uma mensagem de teste e cria o Secret do Alertmanager):
+   ```bash
+   scp ~/Documents/Projects/outros/telegram-alertas.env root@189.11.187.240:/root/.alerts-telegram.env
+   ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env && /opt/ecommerce/scripts/alerts-setup.sh'
+   ```
+6. Teste de ponta a ponta: `kubectl -n ecommerce scale deploy/backend --replicas=0` por ~3 min dispara `ModuloForaDoAr` (volte com `--replicas=2`).
+   Trocar o bot/chat: edite `/root/.alerts-telegram.env` e rode o script de novo. Desligar: `alerts-setup.sh off`.
+   **Se o token vazar:** `@BotFather` → `/revoke`, atualize o arquivo e rode o script.
+
+### 12.3 App próprio de alertas (sem terceiros) — viabilidade
+Resumo (detalhes em `deploy/docs/DESIGN-SSO-E-ALERTAS.md`): é viável, mas **"sem nenhum terceiro" não é possível para notificação push em celular** —
+Android/iOS só entregam push com tela bloqueada através do FCM/APNs. Caminhos reais, do mais simples ao mais independente:
+(1) o Telegram atual; (2) **ntfy** auto-hospedado (Android sem Google via UnifiedPush; iOS usa o relay do ntfy.sh só como "cutucada", sem o conteúdo);
+(3) **PWA de alertas próprio** com Web Push (VAPID): hospedado por nós, mas o push passa pelo serviço do navegador/Apple/Google;
+(4) **SMS por modem GSM USB** no servidor de casa: 100% independente de terceiros de internet (só a operadora). O Alertmanager já fala webhook,
+então qualquer um deles entra como um novo `receiver` sem mexer nas regras — por isso o Telegram é um bom começo.
+
+### 12.4 Vigia externo (pendente)
+Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer no servidor de casa que, a cada minuto, testa
+`https://api.<base>/actuator/health` e o `Watchdog` (`/api/v1/alerts` do Alertmanager via túnel) e manda mensagem direta ao Telegram por conta própria.
+
+---
+
+## 13. Segurança de acesso à API
+
+- **Limite de tentativas de login:** 5 falhas em 15 min por (tenant, e-mail) bloqueiam novas tentativas com **HTTP 429 + `Retry-After`**
+  (contador no Redis; se o Redis cair o login continua, e o erro é registrado). Configurável: `app.security.login.max-failures` /
+  `app.security.login.window-minutes`. Para liberar alguém antes: `redis-cli DEL auth:login-fail:<tenant>:<email>`.
+- **Conta administrativa inicial temporária (45 dias):** ver §2.3. Após o prazo ela é inutilizada automaticamente.
+- **Erros do cliente são 4xx:** parâmetro/cabeçalho ausente → 400, método → 405, mídia → 415, JSON inválido → 400 (antes eram 500).
+- **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
+- **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
+  e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
+- **Limite por IP na borda (pendente, diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
+  (`X-Forwarded-For: 10.42.0.1`), porque o Service do Traefik usa `externalTrafficPolicy: Cluster` (o IP real é trocado por SNAT). Um `rateLimit` por IP trataria todos como um só.
+  Correção proposta (reinicia o Traefik, ~segundos de indisponibilidade; precisa de aprovação): `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
+  ```yaml
+  apiVersion: helm.cattle.io/v1
+  kind: HelmChartConfig
+  metadata: {name: traefik, namespace: kube-system}
+  spec:
+    valuesContent: |-
+      service:
+        spec:
+          externalTrafficPolicy: Local
+  ```
+  Depois confirmar com o whoami que o IP público aparece e só então criar o `rateLimit` do ingress público (mais estrito em `/api/v1/auth/login`).
+  Reverter: `kubectl -n kube-system delete helmchartconfig traefik`.
+
+---
+
+## 14. Servidores de casa (home-server e nuctuc-server)
+
+| | home-server (192.168.0.104) | nuctuc-server (192.168.0.103) |
+|---|---|---|
+| Hardware | i5-4250U, 9,6 GB RAM, SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 447 GB (65% usado) |
+| Papel | backup offsite da livraria; Jellyfin, PhotoPrism, Portainer, CasaOS, Samba | Jenkins (Java, ~29% da RAM) |
+| Ligado | **fica desligado por semanas** (boots: 5/11, 10/11, 18/11–1/12 e 22/12) | 4 semanas ligado |
+| Pendências | 153 atualizações; smartctl instalado (precisa de `sudo` para ler o SMART) | 64 atualizações + **reboot pendente**; `systemd-networkd-wait-online` falhando (atrasa o boot); sem smartmontools |
+
+Observações:
+- A cópia offsite só ocorre com o home-server **ligado**: o timer é `Persistent=true` (roda ao ligar), mas se ficar semanas desligado os backups não são copiados. Deixe-o ligado 24 h ou confira `STATUS.txt`.
+- Nenhum erro de I/O, ATA, EXT4 ou memória (EDAC/MCE) apareceu no log do kernel desde o boot atual do home-server. A corrupção intermitente observada na instalação continua sem causa; o próximo passo é `sudo smartctl -a /dev/sda` e um passe de `memtester`.
+- Regra combinada com o dono: **nada é apagado nem desinstalado nesses servidores sem perguntar antes.**

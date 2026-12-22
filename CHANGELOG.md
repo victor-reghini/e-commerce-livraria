@@ -3,7 +3,30 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **209 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)**
+Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+
+---
+
+## [Não lançado] - 2026-12-22 (Operação em produção e correções da validação)
+
+### Correções (validação de 22/12)
+- **POST /api/v1/users com `companyIds` retornava 500** (FK `user_companies_user_id_fkey`): `saveAndFlush` no `UserPersistenceAdapter`.
+- **Erros do cliente retornavam 500**: `GET /stock/available` sem `companyId` agora é 400; 405/415/400 para método, mídia e JSON inválidos (`GlobalExceptionHandler`).
+- **Meus Pedidos**: cliente só vê/cancela os próprios pedidos; ações da equipe bloqueadas para `CUSTOMER`.
+- **Frontend** (repo `e-commerce-livraria-frontend`, PR #1): `suppressHydrationWarning` em `<html>`/`<body>` (aviso de hidratação em `/store`; não reproduzido, mitigação).
+
+### Segurança
+- Limite de tentativas de login (5 falhas/15 min por tenant+e-mail → 429 + `Retry-After`), `LoginAttemptLimiter` (Redis, falha aberta).
+- Conta administrativa inicial **temporária**: coluna `users.expires_at` (V11), expiração configurável (45 dias em produção) e rotina diária que inutiliza a conta.
+
+### Operação / Infraestrutura
+- Backup: cron diário 03:10; marcador `.complete`; cópia **offsite** por pull para o servidor de casa (timer 04:00, chave somente-leitura, SHA256 + repetição).
+- Alertas: 14 regras Prometheus, Alertmanager → Telegram (`alerts-setup.sh`), `node-exporter`, `kube-state-metrics`.
+- CI/CD: smoke de API contra Postgres real, Dependabot (maven/actions/docker), retentativas de SSH no deploy.
+- Documentação: `ADMIN.md` §7, §11, §12 (alertas) e §13 (segurança da API); `ARCHITECTURE.md` §5; estudo `deploy/docs/DESIGN-SSO-E-ALERTAS.md`; seção 10 da página `/documentation`.
+
+### Testes
+- 229 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
 ---
 

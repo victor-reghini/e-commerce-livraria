@@ -1,0 +1,23 @@
+# Atualizações automáticas de dependências (abre PRs; o CI barra o que quebrar ou trouxer CVE).
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: "/"
+    schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/Sao_Paulo}
+    open-pull-requests-limit: 5
+    groups:
+      spring-boot:
+        patterns: ["org.springframework.boot*", "org.springframework*"]
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Spring Boot 4 é uma migração planejada à parte (ver backlog); não abrir PR de major automático.
+      - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/Sao_Paulo}
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: "/"
+    schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/Sao_Paulo}

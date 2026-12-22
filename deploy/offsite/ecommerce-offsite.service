@@ -1,0 +1,8 @@
+[Unit]
+Description=Cópia offsite do backup da livraria (puxa do VPS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/ecommerce-offsite/offsite-pull.sh

@@ -31,7 +31,9 @@ public class UserPersistenceAdapter implements UserRepositoryPort {
     @Override
     public User save(User user) {
         UserJpaEntity entity = mapper.toEntity(user);
-        UserJpaEntity saved = userRepository.save(entity);
+        // saveAndFlush: o INSERT do usuário precisa chegar ao banco ANTES do vínculo com as filiais (JdbcTemplate
+        // grava na hora; o Hibernate só envia o INSERT no commit) — senão user_companies_user_id_fkey falha (500).
+        UserJpaEntity saved = userRepository.saveAndFlush(entity);
         List<UUID> companyIds = findCompanyIdsByUserId(saved.getId());
         return mapper.toDomain(saved, companyIds);
     }
@@ -82,6 +84,13 @@ public class UserPersistenceAdapter implements UserRepositoryPort {
                 );
             }
         }
+    }
+
+    @Override
+    public boolean isExpired(UUID userId) {
+        Boolean expired = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(expires_at < now(), false) FROM users WHERE id = ?", Boolean.class, userId);
+        return Boolean.TRUE.equals(expired);
     }
 
     @Override

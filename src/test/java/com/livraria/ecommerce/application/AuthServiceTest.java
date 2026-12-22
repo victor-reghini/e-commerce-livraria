@@ -50,6 +50,9 @@ class AuthServiceTest {
     @Mock
     private ValueOperations<String, String> valueOperations;
 
+    @Mock
+    private com.livraria.ecommerce.infrastructure.security.LoginAttemptLimiter loginAttemptLimiter;
+
     @InjectMocks
     private AuthService authService;
 
@@ -95,6 +98,31 @@ class AuthServiceTest {
         when(passwordEncoder.matches("SenhaErrada", "$2a$10$hashedPass")).thenReturn(false);
 
         AuthUseCase.AuthCommand command = new AuthUseCase.AuthCommand(tenantId, "admin@livraria.com", "SenhaErrada");
+        assertThrows(AuthenticationFailedException.class, () -> authService.authenticate(command));
+    }
+
+    @Test
+    @DisplayName("Senha inválida registra a falha no limitador; limite excedido responde 429 antes de checar a senha")
+    void shouldRecordFailureAndHonorLimiter() {
+        when(userRepository.findByEmailAndTenantId("admin@livraria.com", tenantId)).thenReturn(Optional.of(activeUser));
+        when(passwordEncoder.matches("Errada", "$2a$10$hashedPass")).thenReturn(false);
+        AuthUseCase.AuthCommand bad = new AuthUseCase.AuthCommand(tenantId, "admin@livraria.com", "Errada");
+        assertThrows(AuthenticationFailedException.class, () -> authService.authenticate(bad));
+        org.mockito.Mockito.verify(loginAttemptLimiter).recordFailure(tenantId, "admin@livraria.com");
+
+        org.mockito.Mockito.doThrow(new com.livraria.ecommerce.domain.exception.TooManyRequestsException("bloqueado", 60))
+                .when(loginAttemptLimiter).assertAllowed(tenantId, "admin@livraria.com");
+        assertThrows(com.livraria.ecommerce.domain.exception.TooManyRequestsException.class, () -> authService.authenticate(bad));
+    }
+
+    @Test
+    @DisplayName("Conta temporária expirada não autentica, mesmo com a senha correta")
+    void shouldFailWhenTemporaryAccountExpired() {
+        when(userRepository.findByEmailAndTenantId("admin@livraria.com", tenantId)).thenReturn(Optional.of(activeUser));
+        when(passwordEncoder.matches("Senha@123", "$2a$10$hashedPass")).thenReturn(true);
+        when(userRepository.isExpired(userId)).thenReturn(true);
+
+        AuthUseCase.AuthCommand command = new AuthUseCase.AuthCommand(tenantId, "admin@livraria.com", "Senha@123");
         assertThrows(AuthenticationFailedException.class, () -> authService.authenticate(command));
     }
 

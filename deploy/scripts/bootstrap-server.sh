@@ -97,6 +97,7 @@ fi
 kubectl -n ecommerce create configmap ecommerce-env \
   --from-literal=CORS_ALLOWED_ORIGINS="${NETLIFY_URL%/}" \
   --from-literal=AWS_PUBLIC_ENDPOINT_URL="https://${S3_HOST}" \
+  --from-literal=APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS="${BOOTSTRAP_ADMIN_EXPIRY_DAYS:-45}" \
   --dry-run=client -o yaml | kubectl apply -f -
 # O repositório é público; se tornar a imagem privada, crie o imagePullSecret 'ghcr' aqui.
 
