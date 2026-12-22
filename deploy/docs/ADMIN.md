@@ -623,7 +623,7 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 | SMART (22/12) | HD: PASSED, 0 setores realocados/pendentes, 18 122 h; **G-Sense 90** (já sofreu choques/vibração). SSD: PASSED, 37 580 h, desgaste 82%, 1 erro CRC histórico | SSD: PASSED, 20 136 h, 0 erros |
 | **RAM** | ❌ **`memtester` achou falhas repetidas no mesmo endereço (`0x058d0500`)** → módulo de memória defeituoso | não testada (rodar `memtester`) |
 | Feito em 22/12 | `apt upgrade` (153 pacotes), `smartd` ativo, `vm.swappiness=10` | `apt upgrade` (64 pacotes), `smartmontools` instalado, `smartd` ativo, `vm.swappiness=10` |
-| Pendente | reboot (kernel novo); **trocar/retirar o módulo de RAM ruim** | ~~`systemd-networkd-wait-online` falhava~~ (Wi-Fi configurado sem conexão atrasava o boot): **corrigido em 22/12** com o drop-in `/etc/systemd/system/systemd-networkd-wait-online.service.d/override.conf` (espera só a `eno1`). Pendente: reboot (kernel novo, **para o Jenkins**) |
+| Pendente | **trocar/retirar o módulo de RAM ruim** (reiniciado em 22/12; Jellyfin, PhotoPrism e Portainer voltaram) | ~~`systemd-networkd-wait-online` falhava~~ (Wi-Fi configurado sem conexão atrasava o boot): **corrigido em 22/12** com o drop-in `/etc/systemd/system/systemd-networkd-wait-online.service.d/override.conf` (espera só a `eno1`). Reiniciado em 22/12 (kernel 5.15.0-208, Jenkins voltou, sem serviços falhos) |
 
 **O que a RAM defeituosa explica:** as gravações corrompidas de 1,4 GB (~1 em 3). Como o servidor **não tem ECC**, qualquer arquivo gravado/copiado nele pode ter sido corrompido sem aviso
 (fotos do PhotoPrism, mídia, etc.). Os backups da livraria estão protegidos pelo SHA256 + repetição, mas **trate o home-server como não confiável até trocar a memória.**
@@ -646,5 +646,7 @@ As senhas ficam **somente** no servidor, em `/root/test-credentials.txt` (modo 6
 ```bash
 BASE_URL=https://api.<base> ADMIN_EMAIL=<e-mail> ADMIN_PASSWORD=<senha> .github/scripts/smoke-api.sh
 ```
-(o script cria 2 usuários `smoke-*` por execução; defina `expires_at` neles ou desative-os depois).
+(o script cria 2 usuários `smoke-*` por execução; depois marque-os como vencidos para a rotina das 03:30 inutilizá-los:
+`UPDATE users SET expires_at = now() - interval '1 minute' WHERE email LIKE 'smoke-%@example.com'` com `SET app.bypass_rls='true'`).
+Validado em produção em 22/12/2026: 11 verificações OK.
 
