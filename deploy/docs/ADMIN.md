@@ -595,21 +595,11 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
-- **Limite por IP na borda (correção em PR; diagnóstico confirmado em 22/12):** o teste com um pod `whoami` temporário mostrou que o Traefik vê **todo cliente externo como `10.42.0.1`**
-  (`X-Forwarded-For: 10.42.0.1`), porque o Service do Traefik usa `externalTrafficPolicy: Cluster` (o IP real é trocado por SNAT). Um `rateLimit` por IP trataria todos como um só.
-  Correção (reinicia o Traefik, ~segundos de indisponibilidade), versionada em `deploy/k8s/cluster/traefik-config.yaml` e aplicada pelo CD após o merge: `HelmChartConfig` do k3s com `service.spec.externalTrafficPolicy: Local`:
-  ```yaml
-  apiVersion: helm.cattle.io/v1
-  kind: HelmChartConfig
-  metadata: {name: traefik, namespace: kube-system}
-  spec:
-    valuesContent: |-
-      service:
-        spec:
-          externalTrafficPolicy: Local
-  ```
-  Depois confirmar com o whoami que o IP público aparece e só então criar o `rateLimit` do ingress público (mais estrito em `/api/v1/auth/login`).
-  Reverter: `kubectl -n kube-system delete helmchartconfig traefik`.
+- **Limite por IP na borda (ativo):** `externalTrafficPolicy: Local` (`deploy/k8s/cluster/traefik-config.yaml`) faz o Traefik enxergar o IP **real** do cliente
+  (validado em 23/12 com um pod `whoami` temporário: `X-Forwarded-For` = IP público do cliente; antes era `10.42.0.1`). Sobre isso há dois `Middleware` em `deploy/k8s/app/ingress.yaml`:
+  `api-ratelimit` (50 req/s por IP, rajada 200, toda a API) e `login-ratelimit` (20 req/min por IP, rajada 20, em `/api/v1/auth/**`). Excedeu → **429**.
+  Isso soma ao limite por conta (5 falhas/15 min, §13). Ajustar: edite os números e faça o merge (CD aplica). Desligar: remova a anotação `router.middlewares` do Ingress.
+  Reverter o IP real: `kubectl -n kube-system delete helmchartconfig traefik`.
 
 ---
 

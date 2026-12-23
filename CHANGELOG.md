@@ -29,6 +29,9 @@ Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Migration V11 aplicada; alertas Prometheus→Alertmanager→Telegram validados com queda real do backend (6 alertas, mensagens recebidas); Dependabot abriu 11 PRs.
 - Servidores de casa: `memtester` encontrou **RAM defeituosa no home-server** (causa das cópias corrompidas); SMART dos discos ok; `apt upgrade` e `smartd` aplicados.
 
+### Limite por IP (23/12)
+- `externalTrafficPolicy: Local` no Traefik (IP real do cliente validado) e rate limit por IP: geral (50 req/s, rajada 200) e `/api/v1/auth/**` (20 req/min).
+
 ### Testes
 - 229 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
