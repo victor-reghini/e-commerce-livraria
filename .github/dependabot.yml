@@ -37,5 +37,6 @@ updates:
       # Troca de versão do Java (21 LTS -> 25/27) é decisão planejada junto com o Spring Boot 4.
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
+      # A imagem maven carrega a versão do Java na tag (…-temurin-21-alpine → …-temurin-26-alpine) e o Dependabot
+      # não distingue isso de um patch; por isso a imagem é atualizada manualmente junto com a troca do Java.
       - dependency-name: "maven"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
