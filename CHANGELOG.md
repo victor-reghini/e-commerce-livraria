@@ -29,6 +29,14 @@ Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Migration V11 aplicada; alertas Prometheus→Alertmanager→Telegram validados com queda real do backend (6 alertas, mensagens recebidas); Dependabot abriu 11 PRs.
 - Servidores de casa: `memtester` encontrou **RAM defeituosa no home-server** (causa das cópias corrompidas); SMART dos discos ok; `apt upgrade` e `smartd` aplicados.
 
+### Limite por IP (23/12)
+- `externalTrafficPolicy: Local` no Traefik (IP real do cliente validado) e rate limit por IP: geral (50 req/s, rajada 200) e `/api/v1/auth/**` (20 req/min).
+
+### Dependências (23/12) — Dependabot #17, #18, #19 incorporados ao PR
+- Actions: setup-java 6, upload-artifact 7, gitleaks-action 3, hadolint-action 3.5.0.
+- Maven: springdoc 2.10.2, logstash-logback-encoder 8.1, httpclient5 5.7 / httpcore5 5.5.1 (pins do Trivy), commons-io 2.22.0.
+- Não incluído: imagem `maven` com Java 26 (o projeto roda em Java 21; o Dependabot passa a ignorar essa imagem).
+
 ### Testes
 - 229 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
