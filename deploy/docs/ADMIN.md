@@ -603,6 +603,9 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 
 ---
 
+> **CI falhou com `status code: 429` do Maven Central?** É limite do repositório para IPs compartilhados, não erro de código.
+> O `Dockerfile` já repete o Maven até 5 vezes (`mvn-retry`); se ainda assim falhar, reexecute só o job: `gh run rerun <id> --failed`.
+
 ## 14. Servidores de casa (home-server e nuctuc-server)
 
 | | home-server (192.168.0.104) | nuctuc-server (192.168.0.103) |

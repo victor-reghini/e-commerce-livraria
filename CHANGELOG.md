@@ -37,6 +37,9 @@ Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Maven: springdoc 2.10.2, logstash-logback-encoder 8.1, httpclient5 5.7 / httpcore5 5.5.1 (pins do Trivy), commons-io 2.22.0.
 - Não incluído: imagem `maven` com Java 26 (o projeto roda em Java 21; o Dependabot passa a ignorar essa imagem).
 
+### Build resiliente (23/12)
+- `Dockerfile`: o download/compilação Maven roda via `mvn-retry` (até 5 tentativas, espera de 15s a 60s) porque o Maven Central devolve HTTP 429 para IPs compartilhados dos runners e o Maven não repete essa resposta. Falha real de build continua falhando.
+
 ### Testes
 - 229 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
