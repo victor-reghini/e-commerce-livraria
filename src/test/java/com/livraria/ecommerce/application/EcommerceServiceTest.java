@@ -16,6 +16,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
 import com.livraria.ecommerce.domain.port.out.CartRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
+import com.livraria.ecommerce.domain.port.out.PaymentEventPublisherPort;
 import com.livraria.ecommerce.domain.port.out.ShippingCalculatorPort;
 import com.livraria.ecommerce.domain.port.out.WebhookEventRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
@@ -33,7 +34,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -64,7 +64,7 @@ class EcommerceServiceTest {
     @Mock private SpringDataStockItemRepository stockItemRepository;
     @Mock private SpringDataStockMovementRepository stockMovementRepository;
     @Mock private SpringDataCompanyRepository companyRepository;
-    @Mock private RabbitTemplate rabbitTemplate;
+    @Mock private PaymentEventPublisherPort paymentEventPublisher;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private EcommerceService ecommerceService;
@@ -79,7 +79,7 @@ class EcommerceServiceTest {
         ecommerceService = new EcommerceService(
                 cartRepository, orderRepository, webhookRepository, pagarmeGateway,
                 shippingCalculator, skuRepository, productRepository, stockItemRepository,
-                stockMovementRepository, companyRepository, rabbitTemplate, objectMapper
+                stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper
         );
     }
 
@@ -163,6 +163,7 @@ class EcommerceServiceTest {
         assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
         assertThat(order.getTotalAmount()).isEqualByComparingTo(new BigDecimal("100.00"));
         assertThat(stock.getReservedQuantity()).isEqualTo(1); // Estoque reservado para PIX
+        verifyNoInteractions(paymentEventPublisher);
         verify(orderRepository).save(any(Order.class));
         verify(stockItemRepository).save(stock);
     }
@@ -203,6 +204,7 @@ class EcommerceServiceTest {
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PAGO);
         assertThat(stock.getQuantity()).isEqualTo(9); // Baixa direta no estoque
+        verify(paymentEventPublisher).publishPaymentApproved(tenantId, order.getId());
         verify(stockItemRepository).save(stock);
     }
 
@@ -235,7 +237,6 @@ class EcommerceServiceTest {
         assertThat(stock.getQuantity()).isEqualTo(9);
         assertThat(stock.getReservedQuantity()).isZero();
         verify(webhookRepository).markAsProcessed(tenantId, "PAGARME", "hook_1", "order.paid", payload);
-        verify(rabbitTemplate).convertAndSend("order.exchange", "order.payment.approved", (Object) payload);
 
         // charge.paid do mesmo pagamento chega com outro id de evento: não pode baixar estoque de novo
         String charge = """
@@ -244,6 +245,7 @@ class EcommerceServiceTest {
         ecommerceService.processPagarmeWebhook(tenantId, "hook_2", "charge.paid", charge);
         assertThat(stock.getQuantity()).isEqualTo(9);
         verify(orderRepository).save(order);
+        verify(paymentEventPublisher, times(1)).publishPaymentApproved(tenantId, order.getId());
     }
 
     @Test
@@ -259,7 +261,7 @@ class EcommerceServiceTest {
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
         verify(orderRepository, never()).save(any());
-        verifyNoInteractions(rabbitTemplate);
+        verifyNoInteractions(paymentEventPublisher);
     }
 
     @Test
@@ -274,7 +276,20 @@ class EcommerceServiceTest {
 
         verify(orderRepository, never()).save(any());
         verify(webhookRepository, times(3)).markAsProcessed(any(), any(), any(), any(), any());
-        verifyNoInteractions(rabbitTemplate);
+        verifyNoInteractions(paymentEventPublisher);
+    }
+
+    @Test
+    @DisplayName("Confirmação manual de pagamento avisa a emissão da nota")
+    void shouldPublishWhenPaymentIsConfirmedManually() {
+        Order order = pendingPixOrder();
+        reservedStock();
+        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.save(order)).thenReturn(order);
+
+        ecommerceService.confirmOrderPayment(tenantId, order.getId(), null);
+
+        verify(paymentEventPublisher).publishPaymentApproved(tenantId, order.getId());
     }
 
     private Order pendingPixOrder() {

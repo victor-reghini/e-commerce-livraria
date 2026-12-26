@@ -81,7 +81,8 @@ public class FiscalService implements FiscalUseCase {
     @Override
     @Transactional
     public FiscalInvoice emitNfeForOrder(UUID orderId, int series) {
-        Order order = orderRepository.findById(orderId)
+        // A trava impede duas notas para o mesmo pedido (emissão manual e automática ao mesmo tempo)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new EntityNotFoundException("Pedido não encontrado: " + orderId));
 
         if (order.getStatus() == OrderStatus.CANCELADO) {
@@ -206,6 +207,23 @@ public class FiscalService implements FiscalUseCase {
 
         log.info("NF-e Modelo 55 emitida para o Pedido {}: Chave={}, Status={}", order.getOrderNumber(), accessKey, saved.getStatus());
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public void emitNfeForPaidOrder(UUID orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new EntityNotFoundException("Pedido não encontrado: " + orderId));
+        if (order.getStatus() == OrderStatus.CANCELADO) {
+            log.warn("NF-e automática ignorada: pedido {} foi cancelado", order.getOrderNumber());
+            return;
+        }
+        // Nota rejeitada, cancelada ou em contingência exige decisão de uma pessoa
+        if (fiscalRepository.findByOrderId(orderId).isPresent()) {
+            log.info("NF-e automática ignorada: pedido {} já tem nota", order.getOrderNumber());
+            return;
+        }
+        emitNfeForOrder(orderId, 1);
     }
 
     @Override

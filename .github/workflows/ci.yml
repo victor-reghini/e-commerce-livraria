@@ -93,6 +93,9 @@ jobs:
         run: |
           sudo apt-get install -y -qq jq >/dev/null 2>&1 || true
           .github/scripts/smoke-api.sh || { echo "::error::smoke da API falhou"; tail -150 app.log; exit 1; }
+      - name: Smoke de pagamento (pedido pago -> RabbitMQ -> NF-e)
+        env: {SMOKE_DATABASE_URL: "postgresql://ecommerce_user:ci_password@localhost:5432/ecommerce_db"}
+        run: .github/scripts/smoke-pagamento.sh || { echo "::error::smoke de pagamento falhou"; tail -150 app.log; exit 1; }
 
   # --------------------------------------------------------------- segurança
   secrets-scan:

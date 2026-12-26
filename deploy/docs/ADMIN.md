@@ -498,8 +498,17 @@ curl -sfL https://get.k3s.io | sh -s - server --write-kubeconfig-mode 640 --writ
 | Deploy do CD falha no rollout | Imagem nova com erro | O script já fez rollback; veja `logs` do pod novo e o log do job |
 | Grafana/Prometheus/Loki 401 | BasicAuth ausente/errado, ou Secret `admin-basic-auth` não existe no namespace | `cat /root/admin-credentials.txt`; rode `bootstrap-monitoring.sh` |
 | Loki `503 Ingester not ready` | Acabou de subir (leva ~30 s) | Aguarde e tente de novo |
+| Pedido pago sem NF-e | RabbitMQ fora do ar na hora do pagamento, ou 3 falhas na emissão (a mensagem fica em `queue.nfe.emission.dlq`) | Veja "NF-e não emitida" abaixo |
 | Disco cheio | Logs, imagens antigas, backups | `df -h`; `k3s crictl rmi --prune`; `journalctl --vacuum-time=7d`; apagar backups antigos |
 | Postgres não sobe | Disco/permissão do volume | `logs postgres-0`; `describe pod postgres-0`; `df -h` |
+
+**NF-e não emitida:** ache os pedidos no log, corrija a causa e emita pelo Admin (a emissão é segura para repetir: nunca gera duas notas). Depois esvazie a fila de falhas.
+
+```bash
+kubectl -n ecommerce logs -l app=backend --tail=-1 --since=72h | grep -E "NF-e do pedido"
+kubectl -n ecommerce exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
+kubectl -n ecommerce exec rabbitmq-0 -- rabbitmqctl purge_queue queue.nfe.emission.dlq   # só depois de emitir as notas
+```
 
 Comandos úteis de diagnóstico:
 

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Pagamento aprovado -> RabbitMQ -> NF-e, contra app + Postgres + RabbitMQ reais (job "smoke" do CI).
+# SÓ para ambiente descartável: cria produto, estoque, pedido e nota fiscal. Não rode em produção.
+set -euo pipefail
+BASE="http://localhost:8080"
+TENANT="00000000-0000-0000-0000-000000000001"
+COMPANY="00000000-0000-0000-0000-000000000500"
+RUN="$(date +%s)"
+
+TOKEN="$(curl -fsS -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' -H "X-Tenant-ID: $TENANT" \
+  -d '{"email":"admin@livrariamatriz.com.br","password":"Admin@123456"}' | jq -r .accessToken)"
+H=(-H "Authorization: Bearer $TOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
+
+SKU="$(curl -fsS -X POST "$BASE/api/v1/products" "${H[@]}" -d "{\"tenantId\":\"$TENANT\",\"title\":\"Smoke $RUN\",\"slug\":\"smoke-$RUN\",\"productType\":\"BOOK\",
+  \"initialSkus\":[{\"tenantId\":\"$TENANT\",\"skuCode\":\"SMK$RUN\",\"weightGrams\":300,\"price\":39.9,\"costPrice\":20,\"ncm\":\"49019900\",\"cfop\":\"5102\"}]}" | jq -r '.skus[0].id')"
+psql "${SMOKE_DATABASE_URL:?defina SMOKE_DATABASE_URL}" -qc \
+  "INSERT INTO stock_items (tenant_id, company_id, sku_id, quantity) VALUES ('$TENANT', '$COMPANY', '$SKU', 10)"
+
+curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}"
+ORDER="$(curl -fsS -X POST "$BASE/api/v1/ecommerce/checkout" "${H[@]}" -d "{\"sessionId\":\"smoke-$RUN\",\"customerName\":\"Smoke\",
+  \"customerEmail\":\"smoke@example.com\",\"customerDocument\":\"12345678909\",\"shippingCarrier\":\"CORREIOS\",\"shippingService\":\"PAC\",
+  \"paymentMethod\":\"CREDIT_CARD\",\"cardToken\":\"tok_visa_smoke\",
+  \"shippingAddress\":{\"street\":\"Rua A\",\"number\":\"1\",\"neighborhood\":\"Centro\",\"city\":\"Santos\",\"state\":\"SP\",\"zipCode\":\"11000000\"}}" | jq -r .id)"
+
+for _ in $(seq 1 30); do
+  STATUS="$(curl -fsS "$BASE/api/v1/fiscal/invoices" "${H[@]}" | jq -r --arg o "$ORDER" '[.[] | select(.orderId==$o) | .status] | join(",")')"
+  if [ "$STATUS" = AUTORIZADA ]; then echo "  ok   pedido pago gerou NF-e pela fila"; exit 0; fi
+  sleep 1
+done
+echo "  FALHA pedido $ORDER pago sem NF-e após 30s (status: '${STATUS:-nenhuma}')"; exit 1
