@@ -9,6 +9,8 @@ import com.livraria.ecommerce.domain.port.in.AuthUseCase;
 import com.livraria.ecommerce.domain.port.out.TenantRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.UserRepositoryPort;
 import com.livraria.ecommerce.infrastructure.security.JwtTokenProvider;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore.TokenSession;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,7 +30,6 @@ public class AuthService implements AuthUseCase {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final String REDIS_REFRESH_PREFIX = "auth:refresh:";
-    private static final String REDIS_BLACKLIST_PREFIX = "auth:blacklist:";
 
     private final UserRepositoryPort userRepository;
     private final TenantRepositoryPort tenantRepository;
@@ -36,19 +37,22 @@ public class AuthService implements AuthUseCase {
     private final JwtTokenProvider jwtTokenProvider;
     private final StringRedisTemplate redisTemplate;
     private final LoginAttemptLimiter loginAttemptLimiter;
+    private final UserSessionStore sessions;
 
     public AuthService(UserRepositoryPort userRepository,
                        TenantRepositoryPort tenantRepository,
                        PasswordEncoder passwordEncoder,
                        JwtTokenProvider jwtTokenProvider,
                        StringRedisTemplate redisTemplate,
-                       LoginAttemptLimiter loginAttemptLimiter) {
+                       LoginAttemptLimiter loginAttemptLimiter,
+                       UserSessionStore sessions) {
         this.userRepository = userRepository;
         this.tenantRepository = tenantRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
         this.redisTemplate = redisTemplate;
         this.loginAttemptLimiter = loginAttemptLimiter;
+        this.sessions = sessions;
     }
 
     @Override
@@ -78,11 +82,39 @@ public class AuthService implements AuthUseCase {
 
         loginAttemptLimiter.reset(command.tenantId(), command.email());
 
-        Set<String> permissions = RolePermissions.getPermissionsForRole(user.getRole());
-        String accessToken = jwtTokenProvider.generateAccessToken(user, permissions);
-        String refreshToken = jwtTokenProvider.generateRefreshToken(user);
+        return issueTokens(user, new TokenSession(user.getId(), user.getTenantId(), UUID.randomUUID(),
+                sessions.currentVersion(user.getTenantId(), user.getId())));
+    }
 
-        storeRefreshToken(user.getId(), refreshToken);
+    @Override
+    @Transactional(readOnly = true)
+    public AuthResult refreshToken(String refreshToken) {
+        if (!jwtTokenProvider.validateToken(refreshToken) || !jwtTokenProvider.isRefreshToken(refreshToken)) {
+            throw new AuthenticationFailedException("Refresh token inválido ou expirado");
+        }
+
+        TokenSession session = jwtTokenProvider.getSession(refreshToken);
+        if (sessions.findActive(session).isEmpty()) {
+            throw new AuthenticationFailedException("Sessão encerrada. Faça login novamente.");
+        }
+        if (!isCurrentRefreshToken(session, refreshToken)) {
+            throw new AuthenticationFailedException("Refresh token revogado ou substituído");
+        }
+
+        User user = userRepository.findById(session.userId())
+                .orElseThrow(() -> new AuthenticationFailedException("Usuário não encontrado"));
+
+        // Token anterior à versão com sessões: ganha uma identificação na primeira renovação
+        UUID sessionId = session.sessionId() != null ? session.sessionId() : UUID.randomUUID();
+        return issueTokens(user, new TokenSession(session.userId(), session.tenantId(), sessionId, session.version()));
+    }
+
+    private AuthResult issueTokens(User user, TokenSession session) {
+        Set<String> permissions = RolePermissions.getPermissionsForRole(user.getRole());
+        String accessToken = jwtTokenProvider.generateAccessToken(user, permissions, session);
+        String refreshToken = jwtTokenProvider.generateRefreshToken(user, session);
+
+        storeRefreshToken(session, refreshToken);
 
         return new AuthResult(
                 accessToken,
@@ -98,63 +130,11 @@ public class AuthService implements AuthUseCase {
         );
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public AuthResult refreshToken(String refreshToken) {
-        if (!jwtTokenProvider.validateToken(refreshToken)) {
-            throw new AuthenticationFailedException("Refresh token inválido ou expirado");
-        }
-
-        UUID userId = jwtTokenProvider.getUserIdFromToken(refreshToken);
-        UUID tenantId = jwtTokenProvider.getTenantIdFromToken(refreshToken);
-
-        // Verifica se o refresh token ainda é o ativo no Redis
-        if (!isRefreshTokenValid(userId, refreshToken)) {
-            throw new AuthenticationFailedException("Refresh token revogado ou substituído");
-        }
-
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new AuthenticationFailedException("Usuário não encontrado"));
-
-        if (!user.isActive() || !user.getTenantId().equals(tenantId)) {
-            throw new AuthenticationFailedException("Usuário inativo ou não pertence ao tenant");
-        }
-        if (userRepository.isExpired(user.getId())) {
-            throw new AuthenticationFailedException("Usuário inativo ou não pertence ao tenant");
-        }
-
-        Set<String> permissions = RolePermissions.getPermissionsForRole(user.getRole());
-        String newAccessToken = jwtTokenProvider.generateAccessToken(user, permissions);
-        String newRefreshToken = jwtTokenProvider.generateRefreshToken(user);
-
-        storeRefreshToken(user.getId(), newRefreshToken);
-
-        return new AuthResult(
-                newAccessToken,
-                newRefreshToken,
-                "Bearer",
-                jwtTokenProvider.getExpirationSeconds(),
-                user.getId(),
-                user.getTenantId(),
-                user.getName(),
-                user.getEmail(),
-                user.getRole(),
-                permissions
-        );
-    }
-
+    // Sem @Transactional: a transação prenderia a conexão à loja da requisição, e o RLS esconderia o usuário
     @Override
     public void logout(String token) {
         if (token != null && jwtTokenProvider.validateToken(token)) {
-            try {
-                UUID userId = jwtTokenProvider.getUserIdFromToken(token);
-                redisTemplate.delete(REDIS_REFRESH_PREFIX + userId);
-                // Adiciona token à blacklist pelo tempo restante de expiração
-                long expiration = jwtTokenProvider.getExpirationSeconds();
-                redisTemplate.opsForValue().set(REDIS_BLACKLIST_PREFIX + token, "revoked", Duration.ofSeconds(expiration));
-            } catch (Exception e) {
-                log.warn("Erro ao registrar logout no Redis: {}", e.getMessage());
-            }
+            sessions.revoke(jwtTokenProvider.getSession(token), jwtTokenProvider.getRefreshExpirationSeconds());
         }
     }
 
@@ -225,18 +205,24 @@ public class AuthService implements AuthUseCase {
         return safe;
     }
 
-    private void storeRefreshToken(UUID userId, String refreshToken) {
+    private void storeRefreshToken(TokenSession session, String refreshToken) {
         try {
             long duration = jwtTokenProvider.getRefreshExpirationSeconds();
-            redisTemplate.opsForValue().set(REDIS_REFRESH_PREFIX + userId, refreshToken, Duration.ofSeconds(duration));
+            redisTemplate.opsForValue().set(refreshKey(session), refreshToken, Duration.ofSeconds(duration));
         } catch (Exception e) {
             log.warn("Não foi possível persistir o refresh token no Redis: {}", e.getMessage());
         }
     }
 
-    private boolean isRefreshTokenValid(UUID userId, String refreshToken) {
+    /** Um registro por sessão: entrar em outro aparelho não derruba este. */
+    private static String refreshKey(TokenSession session) {
+        return REDIS_REFRESH_PREFIX + session.userId() + ":" + session.sessionId();
+    }
+
+    /** Impede reusar um refresh token já trocado. O encerramento da sessão não depende do Redis (UserSessionStore). */
+    private boolean isCurrentRefreshToken(TokenSession session, String refreshToken) {
         try {
-            String storedToken = redisTemplate.opsForValue().get(REDIS_REFRESH_PREFIX + userId);
+            String storedToken = redisTemplate.opsForValue().get(refreshKey(session));
             return storedToken == null || storedToken.equals(refreshToken);
         } catch (Exception e) {
             log.warn("Falha ao checar refresh token no Redis, permitindo fallback: {}", e.getMessage());

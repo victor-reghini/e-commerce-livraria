@@ -3,6 +3,8 @@ package com.livraria.ecommerce.infrastructure.security;
 import com.livraria.ecommerce.domain.model.permission.RolePermissions;
 import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore.SessionUser;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore.TokenSession;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,9 +23,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 import java.io.IOException;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Component
@@ -32,11 +31,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
     private final JwtTokenProvider tokenProvider;
+    private final UserSessionStore sessions;
     private final HandlerExceptionResolver exceptionResolver;
 
     public JwtAuthenticationFilter(JwtTokenProvider tokenProvider,
+                                   UserSessionStore sessions,
                                    @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
         this.tokenProvider = tokenProvider;
+        this.sessions = sessions;
         this.exceptionResolver = exceptionResolver;
     }
 
@@ -46,10 +48,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
         String jwt = resolveToken(request);
 
-        if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt) && tokenProvider.isAccessToken(jwt)) {
-            UUID userId = tokenProvider.getUserIdFromToken(jwt);
-            UUID tenantId = tokenProvider.getTenantIdFromToken(jwt);
-            UserRole role = tokenProvider.getRoleFromToken(jwt);
+        TokenSession session = StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt) && tokenProvider.isAccessToken(jwt)
+                ? tokenProvider.getSession(jwt) : null;
+        // Papel, filiais e bloqueio vêm do banco, não do token. Sessão encerrada segue como visitante (sem login).
+        SessionUser user = session != null ? sessions.findActive(session).orElse(null) : null;
+
+        if (user != null) {
+            UUID userId = session.userId();
+            UUID tenantId = session.tenantId();
+            UserRole role = user.role();
 
             // O login vale só para a própria loja: trocar o X-Tenant-ID não dá acesso a outra (exceto SUPER_ADMIN)
             UUID requestedTenant = TenantContext.getTenantId().orElse(tenantId);
@@ -60,16 +67,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
 
-            String email = tokenProvider.getEmailFromToken(jwt);
-            String name = tokenProvider.getClaims(jwt).get("name", String.class);
-
-            List<String> tokenPermissions = tokenProvider.getPermissionsFromToken(jwt);
-            Set<String> permissions = new HashSet<>(tokenPermissions);
-            if (permissions.isEmpty()) {
-                permissions.addAll(RolePermissions.getPermissionsForRole(role));
-            }
-
-            UserPrincipal principal = new UserPrincipal(userId, tenantId, name, email, role, permissions);
+            UserPrincipal principal = new UserPrincipal(userId, tenantId, user.name(), user.email(), role,
+                    RolePermissions.getPermissionsForRole(role), user.companyIds());
 
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());

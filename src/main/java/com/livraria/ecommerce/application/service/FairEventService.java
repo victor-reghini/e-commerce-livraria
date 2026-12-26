@@ -24,6 +24,7 @@ import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.UserRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventDeviationJpaEntity;
@@ -43,6 +44,8 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
+import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -87,6 +90,7 @@ public class FairEventService {
     private final PosSaleRepositoryPort saleRepository;
     private final CompanyUseCase companyUseCase;
     private final PosUseCase posUseCase;
+    private final UserRepositoryPort userRepository;
 
     @Autowired(required = false)
     private SpringDataBundleItemRepository bundleItemRepository;
@@ -104,7 +108,8 @@ public class FairEventService {
                             StockTransferRepositoryPort transferRepository,
                             PosSaleRepositoryPort saleRepository,
                             CompanyUseCase companyUseCase,
-                            PosUseCase posUseCase) {
+                            PosUseCase posUseCase,
+                            UserRepositoryPort userRepository) {
         this.eventRepository = eventRepository;
         this.eventProductRepository = eventProductRepository;
         this.deviationRepository = deviationRepository;
@@ -119,6 +124,7 @@ public class FairEventService {
         this.saleRepository = saleRepository;
         this.companyUseCase = companyUseCase;
         this.posUseCase = posUseCase;
+        this.userRepository = userRepository;
     }
 
     private UUID getTenantId() {
@@ -136,7 +142,7 @@ public class FairEventService {
         List<FairEventDto.FairEventSummaryResponse> summaries = new ArrayList<>();
         for (FairEventJpaEntity ev : events) {
             CompanyJpaEntity company = companiesById.get(ev.getCompanyId());
-            if (company == null) continue;
+            if (company == null || !BranchAccess.allows(ev.getCompanyId())) continue;
             CompanyJpaEntity origin = ev.getOriginCompanyId() != null ? companiesById.get(ev.getOriginCompanyId()) : null;
             summaries.add(buildSummary(tenantId, ev, company, origin));
         }
@@ -145,7 +151,10 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse getEventDetail(UUID eventId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEvent(tenantId, eventId);
+        return detailOf(tenantId, requireEvent(tenantId, eventId));
+    }
+
+    private FairEventDto.FairEventDetailResponse detailOf(UUID tenantId, FairEventJpaEntity ev) {
         CompanyJpaEntity company = companyRepository.findById(ev.getCompanyId())
                 .orElseThrow(() -> new EntityNotFoundException("Unidade de estoque do evento não encontrada", ev.getCompanyId()));
         CompanyJpaEntity origin = ev.getOriginCompanyId() != null
@@ -194,6 +203,7 @@ public class FairEventService {
             if (originCompanyId == null) {
                 throw new BusinessException("Selecione o estoque principal de origem para separar os produtos.");
             }
+            BranchAccess.require(originCompanyId);
             for (Map.Entry<UUID, Integer> entry : physicalOriginDemand.entrySet()) {
                 int available = stockRepository.getAvailableStock(tenantId, originCompanyId, entry.getKey());
                 if (available < entry.getValue()) {
@@ -256,7 +266,13 @@ public class FairEventService {
                     .build());
         }
 
-        return getEventDetail(ev.getId());
+        // Quem é limitado a algumas filiais passa a operar o evento que criou
+        UserPrincipal creator = BranchAccess.restrictedUser();
+        if (creator != null) {
+            companyRepository.flush(); // a unidade precisa existir no banco antes do vínculo (JDBC)
+            userRepository.addUserCompany(creator.getId(), tenantId, createdCompany.getId());
+        }
+        return detailOf(tenantId, ev);
     }
 
     public FairEventDto.FairEventDetailResponse updateEvent(UUID eventId, FairEventDto.UpdateFairEventRequest request) {
@@ -314,6 +330,7 @@ public class FairEventService {
         if (originCompanyId == null) {
             throw new BusinessException("Selecione a unidade de estoque de origem.");
         }
+        BranchAccess.require(originCompanyId);
 
         List<FairEventDto.EventProductItemInput> items = request.items();
         Map<UUID, SkuJpaEntity> skuById = new HashMap<>();
@@ -406,6 +423,7 @@ public class FairEventService {
             }
             int delta = request.stockDelta();
             if (delta > 0) {
+                BranchAccess.require(originCompanyId);
                 Map<UUID, Integer> expanded = expandBundleStock(skuId, delta);
                 for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
                     int available = stockRepository.getAvailableStock(tenantId, originCompanyId, exp.getKey());
@@ -922,8 +940,10 @@ public class FairEventService {
     }
 
     private FairEventJpaEntity requireEvent(UUID tenantId, UUID eventId) {
-        return eventRepository.findByTenantIdAndId(tenantId, eventId)
+        FairEventJpaEntity ev = eventRepository.findByTenantIdAndId(tenantId, eventId)
                 .orElseThrow(() -> new EntityNotFoundException("Evento não encontrado", eventId));
+        BranchAccess.require(ev.getCompanyId());
+        return ev;
     }
 
     private FairEventJpaEntity requireEditableEvent(UUID tenantId, UUID eventId) {

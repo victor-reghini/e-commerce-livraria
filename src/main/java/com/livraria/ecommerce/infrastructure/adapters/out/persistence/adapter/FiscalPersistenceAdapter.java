@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -94,6 +95,16 @@ public class FiscalPersistenceAdapter implements FiscalRepositoryPort {
     @Transactional(readOnly = true)
     public List<FiscalInvoice> findAllByTenant(UUID tenantId, int page, int size) {
         return invoiceRepository.findByTenantIdOrderByCreatedAtDesc(tenantId, PageRequest.of(page, size))
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<FiscalInvoice> findAllByCompanies(UUID tenantId, Collection<UUID> companyIds, int page, int size) {
+        return invoiceRepository
+                .findByTenantIdAndCompanyIdInOrderByCreatedAtDesc(tenantId, companyIds, PageRequest.of(page, size))
                 .stream()
                 .map(this::toDomain)
                 .toList();

@@ -6,6 +6,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,5 +20,8 @@ public interface SpringDataFiscalInvoiceRepository extends JpaRepository<FiscalI
     Optional<FiscalInvoiceJpaEntity> findBySaleId(UUID saleId);
 
     Page<FiscalInvoiceJpaEntity> findByTenantIdOrderByCreatedAtDesc(UUID tenantId, Pageable pageable);
+
+    Page<FiscalInvoiceJpaEntity> findByTenantIdAndCompanyIdInOrderByCreatedAtDesc(
+            UUID tenantId, Collection<UUID> companyIds, Pageable pageable);
 }
 

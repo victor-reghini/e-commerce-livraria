@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **270 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **278 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -88,6 +88,14 @@ Cobertura: **270 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - **`expectedTotal`** (opcional no checkout): a API recusa com 400, sem cobrar, se o total atual for diferente do que o cliente viu.
 - Frontend: o frete é recalculado quando o carrinho ou o CEP muda, mantendo a opção escolhida; a simulação na página do produto não altera o carrinho.
 
+### Encerramento imediato de sessões e acesso por filial (26/12)
+- **Bloqueio, papel e filiais valem na requisição seguinte.** A API lê a situação atual do usuário no banco a cada chamada (`UserSessionStore`), em vez de confiar no que foi gravado no token (até 24 h desatualizado).
+- **"Sair" encerra a sessão no servidor.** Antes o token continuava aceito e ainda podia ser renovado; além disso, o site limpava o token antes de enviá-lo, então a saída nem chegava à API. Os outros aparelhos continuam conectados.
+- **Trocar a senha ou bloquear** desconecta todos os aparelhos. Reativar a conta não devolve o acesso às sessões antigas.
+- **Filiais:** gerentes e caixas operam só as filiais e eventos marcados no cadastro (PDV, estoque, transferências, conferências, eventos e notas). Sem nenhum marcado, o acesso é a todos, como a tela já dizia.
+- **Site:** seletores mostram só as filiais permitidas; papel e filiais são atualizados ao abrir a página; gerentes e caixas conseguem trocar a própria senha (antes dava erro 403).
+- Migration **V12** (`users.session_version` e `revoked_sessions`). Quem já está logado continua logado depois do deploy.
+
 ### Emissão automática de NF-e (26/12)
 - **Correção:** o aviso de pagamento aprovado ia para uma exchange que não existia (`order.exchange`), e a fila de NF-e não tinha consumidor nem fila de falhas.
 - Pedido pago (cartão, webhook ou confirmação manual) agora gera a NF-e pela fila `queue.nfe.emission`, uma única vez por pedido; após 3 falhas a mensagem vai para `queue.nfe.emission.dlq`.
@@ -95,7 +103,7 @@ Cobertura: **270 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
 
 ### Testes
-- 270 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
+- 278 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 

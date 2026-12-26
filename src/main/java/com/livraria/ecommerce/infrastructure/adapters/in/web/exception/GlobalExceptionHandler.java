@@ -5,6 +5,7 @@ import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.exception.TooManyRequestsException;
 import com.livraria.ecommerce.infrastructure.adapters.in.web.filter.MdcLoggingFilter;
+import com.livraria.ecommerce.infrastructure.security.BranchAccessDeniedException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,7 +80,8 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiErrorResponse.of(
                 HttpStatus.FORBIDDEN.value(),
                 "Forbidden",
-                "Acesso negado para o recurso solicitado",
+                ex instanceof BranchAccessDeniedException
+                        ? ex.getMessage() : "Acesso negado para o recurso solicitado",
                 request.getRequestURI(),
                 getCorrelationId()
         ));

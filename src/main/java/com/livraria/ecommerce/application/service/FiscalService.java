@@ -27,6 +27,8 @@ import com.livraria.ecommerce.infrastructure.adapters.out.fiscal.DanfeHtmlGenera
 import com.livraria.ecommerce.infrastructure.adapters.out.fiscal.NfeXmlBuilder;
 import com.livraria.ecommerce.infrastructure.adapters.out.fiscal.SefazAccessKeyGenerator;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
+import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -84,6 +86,7 @@ public class FiscalService implements FiscalUseCase {
         // A trava impede duas notas para o mesmo pedido (emissão manual e automática ao mesmo tempo)
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new EntityNotFoundException("Pedido não encontrado: " + orderId));
+        BranchAccess.require(order.getOriginCompanyId());
 
         if (order.getStatus() == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é permitido emitir NF-e para pedidos cancelados.");
@@ -231,6 +234,7 @@ public class FiscalService implements FiscalUseCase {
     public FiscalInvoice emitNfceForSale(UUID saleId, int series) {
         PosSale sale = posSaleRepository.findById(saleId)
                 .orElseThrow(() -> new EntityNotFoundException("Venda PDV não encontrada: " + saleId));
+        BranchAccess.require(sale.getCompanyId());
 
         if (sale.getStatus() == SaleStatus.CANCELADA) {
             throw new BusinessException("Não é permitido emitir NFC-e para vendas canceladas.");
@@ -352,15 +356,19 @@ public class FiscalService implements FiscalUseCase {
     @Override
     @Transactional(readOnly = true)
     public FiscalInvoice findById(UUID id) {
-        return fiscalRepository.findById(id)
+        FiscalInvoice invoice = fiscalRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Nota fiscal não encontrada: " + id));
+        BranchAccess.require(invoice.getCompanyId());
+        return invoice;
     }
 
     @Override
     @Transactional(readOnly = true)
     public FiscalInvoice findByAccessKey(String accessKey) {
-        return fiscalRepository.findByAccessKey(accessKey)
+        FiscalInvoice invoice = fiscalRepository.findByAccessKey(accessKey)
                 .orElseThrow(() -> new EntityNotFoundException("Nota fiscal não encontrada para a chave de acesso: " + accessKey));
+        BranchAccess.require(invoice.getCompanyId());
+        return invoice;
     }
 
     @Override
@@ -433,7 +441,10 @@ public class FiscalService implements FiscalUseCase {
     public List<FiscalInvoice> listInvoices(int page, int size) {
         UUID tenantId = TenantContext.getTenantId()
                 .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
-        return fiscalRepository.findAllByTenant(tenantId, page, size);
+        UserPrincipal restricted = BranchAccess.restrictedUser();
+        return restricted != null
+                ? fiscalRepository.findAllByCompanies(tenantId, restricted.getCompanyIds(), page, size)
+                : fiscalRepository.findAllByTenant(tenantId, page, size);
     }
 
     private Company resolveCompany(UUID tenantId, UUID originCompanyId) {

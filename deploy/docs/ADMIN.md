@@ -615,7 +615,11 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
   | Usuários, auditoria, cancelar nota | — | — | — | ✅ |
 
 - **`SUPER_ADMIN` acessa todas as lojas.** Só outro `SUPER_ADMIN` cria ou altera um. Para criar o primeiro, no Postgres: `SET app.bypass_rls='true'; UPDATE users SET role='SUPER_ADMIN' WHERE email='<e-mail>';`
-- **Bloqueio de usuário não é imediato:** quem já está logado continua até o token de acesso vencer.
+- **Bloquear, mudar papel ou filiais vale na hora** (Admin → Usuários): a próxima ação da pessoa já usa a nova situação. Bloquear ou trocar a senha desconecta todos os aparelhos; "Sair" desconecta só aquele.
+  Para desconectar alguém sem bloquear, no Postgres: `SET app.bypass_rls='true'; UPDATE users SET session_version = session_version + 1 WHERE email='<e-mail>';`
+  Para desconectar **todos** os usuários (suspeita de vazamento), rode o mesmo comando sem o `WHERE`.
+- **Acesso por filial** (Admin → Usuários → Filiais com Acesso Autorizado): gerentes e caixas operam só as filiais e eventos marcados; as demais respondem **403** ("Seu usuário não tem acesso a esta filial").
+  **Nenhuma marcada = acesso a todas.** Administradores sempre acessam todas. Filial ou evento criado depois precisa ser marcado para quem é limitado (exceto o evento criado pela própria pessoa).
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
 - **Webhook do Pagar.me** (`POST /api/v1/webhooks/pagarme`): exige prova do segredo da loja, senão **401**.

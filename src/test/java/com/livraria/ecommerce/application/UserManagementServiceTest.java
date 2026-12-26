@@ -124,6 +124,7 @@ class UserManagementServiceTest {
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         userService.changePassword(userId, "OldPassword", "NewPassword");
+        verify(userRepository).endSessions(userId);
 
         assertEquals("$2a$10$newHash", user.getPasswordHash());
         verify(userRepository).save(user);
@@ -154,6 +155,7 @@ class UserManagementServiceTest {
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         userService.toggleUserStatus(userId, false);
+        verify(userRepository).endSessions(userId);
         assertFalse(user.isActive());
 
         userService.toggleUserStatus(userId, true);

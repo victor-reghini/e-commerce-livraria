@@ -108,6 +108,9 @@ public class UserManagementService implements UserManagementUseCase {
             user.deactivate();
         }
         userRepository.save(user);
+        if (!active) {
+            userRepository.endSessions(id);
+        }
         if (auditUseCase != null) {
             auditUseCase.recordEvent("USER_STATUS_TOGGLED", "USER", id.toString(), Map.of(
                     "active", active,
@@ -125,6 +128,7 @@ public class UserManagementService implements UserManagementUseCase {
         }
         user.changePassword(passwordEncoder.encode(newPassword));
         userRepository.save(user);
+        userRepository.endSessions(id);
         if (auditUseCase != null) {
             auditUseCase.recordEvent("USER_PASSWORD_CHANGED", "USER", id.toString(), Map.of(
                     "email", user.getEmail()

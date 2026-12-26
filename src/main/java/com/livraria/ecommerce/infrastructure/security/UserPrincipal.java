@@ -20,15 +20,18 @@ public class UserPrincipal implements UserDetails {
     private final String email;
     private final UserRole role;
     private final Set<String> permissions;
+    private final Set<UUID> companyIds;
     private final Collection<? extends GrantedAuthority> authorities;
 
-    public UserPrincipal(UUID id, UUID tenantId, String name, String email, UserRole role, Set<String> permissions) {
+    public UserPrincipal(UUID id, UUID tenantId, String name, String email, UserRole role, Set<String> permissions,
+                         Set<UUID> companyIds) {
         this.id = id;
         this.tenantId = tenantId;
         this.name = name;
         this.email = email;
         this.role = role;
         this.permissions = permissions != null ? permissions : Collections.emptySet();
+        this.companyIds = companyIds;
 
         List<GrantedAuthority> auths = new ArrayList<>();
         auths.add(new SimpleGrantedAuthority("ROLE_" + role.name()));
@@ -40,6 +43,10 @@ public class UserPrincipal implements UserDetails {
 
     public UserPrincipal(UUID id, UUID tenantId, String name, String email, UserRole role) {
         this(id, tenantId, name, email, role, Collections.emptySet());
+    }
+
+    public UserPrincipal(UUID id, UUID tenantId, String name, String email, UserRole role, Set<String> permissions) {
+        this(id, tenantId, name, email, role, permissions, Set.of());
     }
 
     public UUID getId() {
@@ -64,6 +71,15 @@ public class UserPrincipal implements UserDetails {
 
     public Set<String> getPermissions() {
         return permissions;
+    }
+
+    public Set<UUID> getCompanyIds() {
+        return companyIds;
+    }
+
+    /** Administradores e quem não tem filial marcada operam todas as filiais. */
+    public boolean isBranchRestricted() {
+        return !companyIds.isEmpty() && role != UserRole.SUPER_ADMIN && role != UserRole.TENANT_ADMIN;
     }
 
     @Override

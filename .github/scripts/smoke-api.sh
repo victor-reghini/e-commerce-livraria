@@ -5,6 +5,7 @@
 #   - erros do cliente respondem 4xx (antes: 500)
 #   - cliente (CUSTOMER) não consegue operações da equipe
 #   - login de uma loja não acessa outra; preço de custo e e-book não são públicos
+#   - sair, bloquear e filiais do usuário valem na hora
 #   - limitador de tentativas de login (429)
 set -euo pipefail
 BASE="${BASE_URL:-http://localhost:8080}"
@@ -78,6 +79,29 @@ done
 expect "chamada pública sem loja" 400 "$(code "$BASE/api/v1/ecommerce/cart?sessionId=smoke-cart-$RUN-d")"
 BODY_S="{\"name\":\"Smoke S\",\"email\":\"smoke-s-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"SUPER_ADMIN\"}"
 expect "admin da loja NÃO cria SUPER_ADMIN" 403 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" -d "$BODY_S")"
+
+echo "== sair e bloquear valem na hora"
+expect "sair" 204 "$(code -X POST "$BASE/api/v1/auth/logout" "${CH[@]}")"
+expect "token recusado depois de sair" 403 "$(code "$BASE/api/v1/users/me" "${CH[@]}")"
+CTOKEN="$(login "smoke-b-$RUN@example.com" 'Senha@12345')"
+CH=(-H "Authorization: Bearer $CTOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
+expect "novo login funciona" 200 "$(code "$BASE/api/v1/users/me" "${CH[@]}")"
+expect "bloquear usuário" 204 "$(code -X PATCH "$BASE/api/v1/users/$USER_B/status?active=false" "${H[@]}")"
+expect "token recusado depois do bloqueio" 403 "$(code "$BASE/api/v1/users/me" "${CH[@]}")"
+
+echo "== gerente limitado a uma filial"
+BODY_F="{\"code\":\"SMK$RUN\",\"name\":\"Smoke $RUN\",\"tradeName\":\"Smoke\",\"cnpj\":\"\",\"taxRegime\":\"SIMPLES_NACIONAL\",\"headquarters\":false}"
+BRANCH="$(curl -s -X POST "$BASE/api/v1/companies" "${H[@]}" -d "$BODY_F" | jq -r '.id // empty')"
+[ -n "$BRANCH" ] || { echo "FALHA: filial de teste não criada"; exit 1; }
+BODY_G="{\"name\":\"Smoke G\",\"email\":\"smoke-g-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"STORE_MANAGER\",\"companyIds\":[\"$BRANCH\"]}"
+expect "criar gerente da filial" 201 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" -d "$BODY_G")"
+GTOKEN="$(login "smoke-g-$RUN@example.com" 'Senha@12345')"
+GH=(-H "Authorization: Bearer $GTOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
+for path in stock/available pos/shifts pos/sales audits; do
+  expect "gerente acessa /$path da própria filial" 200 "$(code "$BASE/api/v1/$path?companyId=$BRANCH" "${GH[@]}")"
+  expect "gerente NÃO acessa /$path da matriz" 403 "$(code "$BASE/api/v1/$path?companyId=$COMPANY" "${GH[@]}")"
+done
+curl -s -o /dev/null -X PATCH "$BASE/api/v1/companies/$BRANCH/status?active=false" "${H[@]}"
 
 echo "== webhook de pagamento"
 expect "webhook sem credencial é recusado" 401 "$(code -X POST "$BASE/api/v1/webhooks/pagarme" -H 'Content-Type: application/json' \
