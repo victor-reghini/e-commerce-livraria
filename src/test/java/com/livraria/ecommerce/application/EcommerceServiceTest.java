@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application;
 
+import com.livraria.ecommerce.domain.exception.BusinessException;
 import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.application.service.EcommerceService;
@@ -42,6 +43,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -188,7 +190,7 @@ class EcommerceServiceTest {
         EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest(
                 "sess_1", "Cliente", "cliente@email.com", "123.456.789-00",
                 null, addr, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
-                EcommercePaymentMethod.PIX, 1, null, "Obs");
+                EcommercePaymentMethod.PIX, 1, null, "Obs", new BigDecimal("100.00"));
 
         Order order = ecommerceService.checkout(tenantId, null, request);
 
@@ -230,7 +232,7 @@ class EcommerceServiceTest {
         EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest(
                 "sess_1", "Cliente", "cliente@email.com", "123.456.789-00",
                 null, addr, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
-                EcommercePaymentMethod.CREDIT_CARD, 1, "tok_visa_1234", null);
+                EcommercePaymentMethod.CREDIT_CARD, 1, "tok_visa_1234", null, null);
 
         Order order = ecommerceService.checkout(tenantId, null, request);
 
@@ -238,6 +240,64 @@ class EcommerceServiceTest {
         assertThat(stock.getQuantity()).isEqualTo(9); // Baixa direta no estoque
         verify(paymentEventPublisher).publishPaymentApproved(tenantId, order.getId());
         verify(stockItemRepository).save(stock);
+    }
+
+    /** Carrinho com 2 unidades guardadas a 50,00; hoje o catálogo tem preço 50,00 com promoção de 30,00. */
+    private EcommerceDto.CheckoutRequest promotionalCheckout(ShippingService service, String expectedTotal) {
+        Cart cart = Cart.createNew(tenantId, "sess_1", null);
+        cart.addItem(skuId, "SKU-1", "Livro", 2, new BigDecimal("50.00"));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(
+                CompanyJpaEntity.builder().id(companyId).name("Matriz").headquarters(true).build()));
+        when(stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, skuId)).thenReturn(Optional.of(
+                StockItemJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId).companyId(companyId).skuId(skuId)
+                        .quantity(10).reservedQuantity(0).build()));
+        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).skuCode("SKU-1").price(new BigDecimal("50.00"))
+                .promotionalPrice(new BigDecimal("30.00")).weightGrams(400).build();
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(skuRepository.findAllById(any())).thenReturn(List.of(sku));
+        when(shippingCalculator.calculate(any(), any(), any(), anyInt(), anyDouble(), anyDouble(), anyDouble(), any()))
+                .thenReturn(List.of(
+                        ShippingQuote.available(ShippingCarrier.CORREIOS, ShippingService.SEDEX, "SEDEX", new BigDecimal("25.00"), 2),
+                        ShippingQuote.available(ShippingCarrier.CORREIOS, ShippingService.PAC, "PAC", new BigDecimal("15.00"), 6)));
+        return new EcommerceDto.CheckoutRequest("sess_1", "Cliente", "cliente@email.com", "123.456.789-00", null,
+                new EcommerceDto.ShippingAddressDto("Rua A", "10", null, "Bairro", "Cidade", "SP", "01001-000"),
+                ShippingCarrier.CORREIOS, service, EcommercePaymentMethod.PIX, 1, null, null,
+                expectedTotal != null ? new BigDecimal(expectedTotal) : null);
+    }
+
+    @Test
+    @DisplayName("Checkout cobra o preço promocional atual, mesmo que o item tenha entrado no carrinho com outro preço")
+    void checkoutChargesCurrentPromotionalPrice() {
+        EcommerceDto.CheckoutRequest request = promotionalCheckout(ShippingService.PAC, "75.0");
+        when(pagarmeGateway.processPix(any(), any(), any(), any(), any(), any()))
+                .thenReturn(PaymentTransactionResult.pix("tx", new BigDecimal("75.00"), "qr", "cc"));
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        Order order = ecommerceService.checkout(tenantId, null, request);
+
+        assertThat(order.getTotalAmount()).isEqualByComparingTo("75.00"); // 2 x 30,00 + PAC 15,00
+        assertThat(order.getItems().getFirst().getUnitPrice()).isEqualByComparingTo("30.00");
+    }
+
+    @Test
+    @DisplayName("Checkout é recusado, sem cobrar, quando o total difere do que o cliente viu")
+    void checkoutRefusesDifferentTotal() {
+        EcommerceDto.CheckoutRequest request = promotionalCheckout(ShippingService.PAC, "115.00");
+
+        assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("R$ 75,00");
+        verifyNoInteractions(pagarmeGateway, orderRepository);
+    }
+
+    @Test
+    @DisplayName("Frete escolhido que não existe mais não é trocado por outro em silêncio")
+    void checkoutRefusesUnavailableShipping() {
+        EcommerceDto.CheckoutRequest request = promotionalCheckout(ShippingService.IMPRESSO_MODICO, null);
+
+        assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("frete");
+        verifyNoInteractions(pagarmeGateway, orderRepository);
     }
 
     @Test

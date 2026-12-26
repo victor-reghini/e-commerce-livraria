@@ -159,7 +159,7 @@ class EcommerceControllerTest {
         EcommerceDto.CheckoutRequest req = new EcommerceDto.CheckoutRequest(
                 "sess_1", "Comprador", "comprador@email.com", "123.456.789-00",
                 null, addrDto, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
-                EcommercePaymentMethod.PIX, 1, null, "Observação");
+                EcommercePaymentMethod.PIX, 1, null, "Observação", null);
 
         mockMvc.perform(post("/api/v1/ecommerce/checkout")
                         .header("X-Tenant-ID", tenantId.toString())

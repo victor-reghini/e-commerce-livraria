@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
@@ -467,13 +468,7 @@ public class PosService implements PosUseCase {
         if (eventPriceBySku != null && eventPriceBySku.containsKey(sku.getId())) {
             return eventPriceBySku.get(sku.getId());
         }
-        if (sku.getPromotionalPrice() != null
-                && sku.getPromotionalPrice().compareTo(BigDecimal.ZERO) > 0
-                && sku.getPrice() != null
-                && sku.getPromotionalPrice().compareTo(sku.getPrice()) < 0) {
-            return sku.getPromotionalPrice();
-        }
-        return sku.getPrice();
+        return Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice());
     }
 
     @Override

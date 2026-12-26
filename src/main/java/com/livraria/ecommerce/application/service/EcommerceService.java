@@ -1,5 +1,7 @@
 package com.livraria.ecommerce.application.service;
 
+import java.math.RoundingMode;
+import com.livraria.ecommerce.domain.model.catalog.Sku;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -133,6 +135,28 @@ public class EcommerceService implements EcommerceUseCase {
     @Override
     @Transactional
     public Cart getOrCreateCart(UUID tenantId, String sessionId, UUID customerId) {
+        Cart cart = loadCart(tenantId, sessionId, customerId);
+        refreshPrices(cart);
+        return cart;
+    }
+
+    /** O carrinho acompanha o preço atual do catálogo: é o mesmo que a loja mostra e o que será cobrado. */
+    private void refreshPrices(Cart cart) {
+        if (cart.isEmpty()) {
+            return;
+        }
+        Map<UUID, SkuJpaEntity> skus = new HashMap<>();
+        skuRepository.findAllById(cart.getItems().stream().map(CartItem::getSkuId).toList())
+                .forEach(sku -> skus.put(sku.getId(), sku));
+        for (CartItem item : cart.getItems()) {
+            SkuJpaEntity sku = skus.get(item.getSkuId());
+            if (sku != null) {
+                item.updateUnitPrice(Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice()));
+            }
+        }
+    }
+
+    private Cart loadCart(UUID tenantId, String sessionId, UUID customerId) {
         Optional<Cart> guestCart = sessionId != null && !sessionId.isBlank()
                 ? cartRepository.findGuestCartBySessionId(tenantId, sessionId)
                 : Optional.empty();
@@ -162,7 +186,8 @@ public class EcommerceService implements EcommerceUseCase {
         ProductJpaEntity product = productRepository.findById(sku.getProductId())
                 .orElseThrow(() -> new BusinessException("Produto não encontrado para o SKU: " + skuId));
 
-        cart.addItem(sku.getId(), sku.getSkuCode(), product.getTitle(), quantity, sku.getPrice());
+        cart.addItem(sku.getId(), sku.getSkuCode(), product.getTitle(), quantity,
+                Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice()));
         return cartRepository.save(cart);
     }
 
@@ -273,9 +298,9 @@ public class EcommerceService implements EcommerceUseCase {
         List<ShippingQuote> quotes = calculateShipping(tenantId, request.shippingAddress().zipCode(),
                 request.sessionId(), customerId);
         ShippingQuote selectedQuote = quotes.stream()
-                .filter(q -> q.carrier() == request.shippingCarrier() && q.service() == request.shippingService())
+                .filter(q -> q.isAvailable() && q.carrier() == request.shippingCarrier() && q.service() == request.shippingService())
                 .findFirst()
-                .orElse(quotes.getFirst());
+                .orElseThrow(() -> new BusinessException("A opção de frete escolhida não está mais disponível. Calcule o frete novamente."));
 
         BigDecimal shippingAmount = selectedQuote.price();
 
@@ -315,6 +340,13 @@ public class EcommerceService implements EcommerceUseCase {
                 request.customerPhone(), fulfillmentCompany.getId(), BigDecimal.ZERO,
                 shippingAmount, request.shippingCarrier(), request.shippingService(),
                 address, orderItems, request.notes());
+
+        // Nunca cobrar um valor diferente do que o cliente viu (preço, promoção ou frete podem ter mudado)
+        if (request.expectedTotal() != null && request.expectedTotal().compareTo(order.getTotalAmount()) != 0) {
+            throw new BusinessException("O valor da compra mudou para R$ "
+                    + order.getTotalAmount().setScale(2, RoundingMode.HALF_UP).toString().replace('.', ',')
+                    + ". Confira o resumo e confirme novamente.");
+        }
 
         // Processar Pagamento via Gateway Pagar.me V5
         PaymentTransactionResult txResult;

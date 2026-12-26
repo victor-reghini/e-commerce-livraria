@@ -33,6 +33,12 @@ public class CartItem {
         return unitPrice.multiply(BigDecimal.valueOf(quantity));
     }
 
+    public void updateUnitPrice(BigDecimal currentPrice) {
+        if (currentPrice != null && currentPrice.signum() >= 0) {
+            this.unitPrice = currentPrice;
+        }
+    }
+
     public void updateQuantity(int newQuantity) {
         if (newQuantity <= 0) {
             throw new BusinessException("A quantidade do item no carrinho deve ser maior que zero.");

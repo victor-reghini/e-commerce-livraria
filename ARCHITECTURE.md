@@ -1467,6 +1467,12 @@ Com `GET /orders?mine=true` a listagem traz só as compras de quem está logado,
 - Quem entra com a compra em andamento leva os itens de visitante se o carrinho da conta estiver vazio; se já houver itens, os dois não são misturados.
 - O frontend iguala o carrinho do servidor ao da tela antes de cotar frete e cobrar (define quantidades, não soma).
 
+**O valor cobrado é o valor mostrado:**
+- O servidor é a fonte do preço. `EcommerceService.getOrCreateCart` atualiza os itens com o preço atual a cada leitura; a regra da promoção é única (`Sku.effectivePrice`, usada por loja, checkout e PDV).
+- O checkout refaz a cotação. Transportadora/serviço que não existe mais responde 400, sem troca automática.
+- O frontend envia em `expectedTotal` o total que está na tela. Se preço, promoção ou frete mudaram, a API responde 400 antes de chamar o gateway e o cliente confirma o novo valor.
+- `Tenant.freeShippingThreshold()` é a fonte única do frete grátis: `shipping.freeShippingThreshold`, depois `freeShippingThreshold` e, sem configuração, R$ 150 (0 desliga).
+
 **Itens e pagamentos do pedido:** `Order`, `CorporateBudget` e as demais raízes com `orphanRemoval` devem ser salvas com os filhos **dentro da coleção** da entidade. Salvar o pai com a coleção vazia e os filhos à parte
 faz o Hibernate apagar os filhos existentes: até 26/12/2026 confirmar, enviar ou cancelar um pedido (ou avançar um orçamento) apagava itens e pagamentos, e a NF-e do PIX saía sem itens. Coberto por `OrderAndBudgetPersistenceTest` e `smoke-pagamento.sh`.
 

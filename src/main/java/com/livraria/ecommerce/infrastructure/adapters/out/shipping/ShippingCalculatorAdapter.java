@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Component
@@ -45,7 +46,8 @@ public class ShippingCalculatorAdapter implements ShippingCalculatorPort {
     public List<ShippingQuote> calculate(UUID tenantId, String originZip, String destinationZip,
                                          int totalWeightGrams, double height, double width, double depth,
                                          BigDecimal declaredValue) {
-        Map<String, Object> shippingSettings = loadShippingSettings(tenantId);
+        Tenant tenant = loadTenant(tenantId);
+        Map<String, Object> shippingSettings = shippingSettings(tenant);
 
         String configuredOrigin = stringSetting(shippingSettings, "originZip", "").replaceAll("\\D", "");
         String cleanOrigin = configuredOrigin.length() == 8
@@ -66,7 +68,7 @@ public class ShippingCalculatorAdapter implements ShippingCalculatorPort {
 
         int extraDays = Math.max(0, intSetting(shippingSettings, "extraDays", 0));
         double handlingFee = Math.max(0.0, doubleSetting(shippingSettings, "handlingFee", 0.0));
-        double freeThreshold = Math.max(0.0, doubleSetting(shippingSettings, "freeShippingThreshold", 0.0));
+        double freeThreshold = tenant != null ? tenant.freeShippingThreshold() : 0.0;
         int defaultWeight = Math.max(100, intSetting(shippingSettings, "defaultWeightGrams", 300));
 
         // Cálculo de peso cúbico padrão Correios/Melhor Envio (fator 6000)
@@ -77,7 +79,7 @@ public class ShippingCalculatorAdapter implements ShippingCalculatorPort {
             finalWeightGrams = defaultWeight;
         }
 
-        int configHash = shippingSettings.hashCode();
+        int configHash = Objects.hash(shippingSettings, freeThreshold);
         String cacheKey = String.format("shipping:quote:%s:%d:%s:%s:%d:%s",
                 tenantId, configHash, cleanOrigin, cleanDest, finalWeightGrams, declaredValue);
 
@@ -167,24 +169,23 @@ public class ShippingCalculatorAdapter implements ShippingCalculatorPort {
         return quotes;
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> loadShippingSettings(UUID tenantId) {
+    private Tenant loadTenant(UUID tenantId) {
         if (tenantRepository == null || tenantId == null) {
-            return Collections.emptyMap();
+            return null;
         }
         try {
-            Tenant tenant = tenantRepository.findById(tenantId).orElse(null);
-            if (tenant == null || tenant.getSettings() == null) {
-                return Collections.emptyMap();
-            }
-            Object raw = tenant.getSettings().get("shipping");
-            if (raw instanceof Map<?, ?> rawMap) {
-                return (Map<String, Object>) rawMap;
-            }
+            return tenantRepository.findById(tenantId).orElse(null);
         } catch (Exception e) {
             log.warn("Falha ao carregar configurações de frete do tenant {}: {}", tenantId, e.getMessage());
+            return null;
         }
-        return Collections.emptyMap();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> shippingSettings(Tenant tenant) {
+        return tenant != null && tenant.getSettings() != null && tenant.getSettings().get("shipping") instanceof Map<?, ?> map
+                ? (Map<String, Object>) map
+                : Collections.emptyMap();
     }
 
     private boolean boolSetting(Map<String, Object> map, String key, boolean fallback) {

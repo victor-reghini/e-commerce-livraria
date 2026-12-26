@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **266 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **270 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -81,6 +81,13 @@ Cobertura: **266 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - **Correção:** confirmar, enviar, entregar ou cancelar um pedido, ou avançar um orçamento, apagava do banco seus itens e pagamentos. A NF-e de pedido PIX saía sem itens e o cancelamento de pedido pago não devolvia o estoque.
 - Os itens já apagados não voltam com a correção; ela vale para as próximas atualizações.
 
+### Preço e frete cobrados iguais aos mostrados (26/12)
+- **Preço promocional:** carrinho e checkout passam a cobrar o preço promocional que a loja mostra (antes cobravam o cheio) e acompanham o preço atual, mesmo que o item já estivesse no carrinho.
+- **Frete:** opção que não existe mais é recusada; antes a compra seguia com a primeira da lista, normalmente o SEDEX.
+- **Frete grátis:** o limite anunciado e o aplicado têm uma única fonte (`Tenant.freeShippingThreshold`). Loja sem configuração anunciava R$ 150 mas nunca dava o frete grátis; agora dá. Para desligar, salve 0 em Admin → Frete.
+- **`expectedTotal`** (opcional no checkout): a API recusa com 400, sem cobrar, se o total atual for diferente do que o cliente viu.
+- Frontend: o frete é recalculado quando o carrinho ou o CEP muda, mantendo a opção escolhida; a simulação na página do produto não altera o carrinho.
+
 ### Emissão automática de NF-e (26/12)
 - **Correção:** o aviso de pagamento aprovado ia para uma exchange que não existia (`order.exchange`), e a fila de NF-e não tinha consumidor nem fila de falhas.
 - Pedido pago (cartão, webhook ou confirmação manual) agora gera a NF-e pela fila `queue.nfe.emission`, uma única vez por pedido; após 3 falhas a mensagem vai para `queue.nfe.emission.dlq`.
@@ -88,7 +95,7 @@ Cobertura: **266 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
 
 ### Testes
-- 266 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
+- 270 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 

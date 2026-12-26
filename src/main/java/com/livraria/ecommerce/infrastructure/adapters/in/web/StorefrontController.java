@@ -129,11 +129,7 @@ public class StorefrontController {
         result.put("address", settings.getOrDefault("address", ""));
         result.put("footerText", settings.getOrDefault("footerText", ""));
 
-        double freeThreshold = parseDoubleSafe(settings.get("freeShippingThreshold"), -1);
-        if (freeThreshold < 0 && settings.get("shipping") instanceof Map<?, ?> shipMap) {
-            freeThreshold = parseDoubleSafe(shipMap.get("freeShippingThreshold"), 150.0);
-        }
-        result.put("freeShippingThreshold", freeThreshold >= 0 ? freeThreshold : 150.0);
+        result.put("freeShippingThreshold", tenant.freeShippingThreshold());
 
         Map<String, Object> paymentPublic = new LinkedHashMap<>();
         if (settings.get("pagarme") instanceof Map<?, ?> pgMap) {
@@ -203,14 +199,6 @@ public class StorefrontController {
         if (val instanceof Number n) return n.intValue();
         if (val instanceof String s) {
             try { return Integer.parseInt(s); } catch (NumberFormatException ignored) {}
-        }
-        return fallback;
-    }
-
-    private double parseDoubleSafe(Object val, double fallback) {
-        if (val instanceof Number n) return n.doubleValue();
-        if (val instanceof String s) {
-            try { return Double.parseDouble(s); } catch (NumberFormatException ignored) {}
         }
         return fallback;
     }
