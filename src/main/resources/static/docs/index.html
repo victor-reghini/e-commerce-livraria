@@ -2184,12 +2184,14 @@ sequenceDiagram
     Ctrl-->>Cliente: 201 Created (Exibe QR Code na tela)
 
     Note over HookCtrl,Queue: 2. Webhook Assíncrono de Pagamento e Idempotência
-    Gateway->>HookCtrl: POST /api/v1/webhooks/pagarme {event: "order.paid", id: "evt_123"}
+    Gateway->>HookCtrl: POST /api/v1/webhooks/pagarme {type: "order.paid", id: "hook_123"}
+    HookCtrl->>HookCtrl: Confere a prova do segredo da loja (HMAC ou Basic Auth), senão 401
     HookCtrl->>Service: processPagarmeWebhook(tenantId, eventId, payload)
-    Service->>DB: Consulta processed_webhooks (evt_123)
+    Service->>DB: Consulta processed_webhooks (hook_123)
     alt Webhook Já Processado Anteriormente
         Service-->>HookCtrl: Ignora com idempotência (200 OK)
     else Primeiro Recebimento do Webhook
+        Service->>DB: Trava o pedido pelo id da transação e confere o valor em centavos
         Service->>DB: Atualiza Order para PAGO e debita estoque real (VENDA_ECOMMERCE)
         Service->>DB: Registra evento na tabela processed_webhooks
         Service->>Queue: Publica mensagem na fila order.payment.approved para emissão de NF-e
@@ -2874,7 +2876,7 @@ sequenceDiagram
                             <td><span class="method-badge method-post">POST</span></td>
                             <td class="endpoint-path">/api/v1/webhooks/pagarme</td>
                             <td><span class="badge-public">PÚBLICO</span></td>
-                            <td>Endpoint assíncrono para notificações do Pagar.me V5 com garantia de idempotência estrita.</td>
+                            <td>Notificações do Pagar.me V5, com idempotência estrita. Sem login, mas exige a prova do segredo de webhook da loja (HMAC em <code>X-Hub-Signature</code> ou Basic Auth); sem ela responde <code>401</code>.</td>
                         </tr>
                         <!-- Vendas a Prazo e Orçamentos Corporativos -->
                         <tr>
@@ -3589,6 +3591,8 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
             <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Limite de login:</strong> 5 falhas em 15 min por e-mail e tenant → resposta <code>429</code> com <code>Retry-After</code>. Liberar antes: <code>redis-cli DEL auth:login-fail:&lt;tenant&gt;:&lt;email&gt;</code>.</li>
                 <li><strong>Swagger público</strong>, mas quase todos os endpoints exigem autenticação (apenas catálogo, carrinho/checkout, frete e webhooks são públicos).</li>
+                <li><strong>Webhook do Pagar.me:</strong> só aceita chamadas que provem o segredo da loja. Cadastre-o em <em>Admin → Pagamentos → Segredo do Webhook</em> e use o mesmo valor no Pagar.me. Sem segredo cadastrado, todo webhook é recusado (<code>401</code>). O pedido só é marcado como pago se o id da transação e o valor conferirem.</li>
+                <li><strong>Lojas (<code>/api/v1/tenants</code>):</strong> listar, criar e consultar lojas é só do SUPER_ADMIN, e nenhuma resposta traz chaves ou segredos.</li>
                 <li><strong>Erros do cliente</strong> respondem 4xx (400/405/415/429), nunca 500.</li>
                 <li><strong>Meus Pedidos:</strong> o cliente só acessa os próprios pedidos; ações logísticas/financeiras são só da equipe.</li>
             </ul>

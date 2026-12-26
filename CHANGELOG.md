@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **231 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **241 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -54,8 +54,15 @@ Cobertura: **231 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 ### Alertas (26/12)
 - `PodNaoPronto` ignora pods de Job concluído: o `minio-init` gerava um aviso falso no Telegram cerca de 10 min depois de cada deploy.
 
+### Webhook do Pagar.me (26/12)
+- Passa a exigir a prova do segredo da loja (HMAC em `X-Hub-Signature` ou Basic Auth). Sem segredo cadastrado, recusa tudo. **Ação após o deploy:** cadastrar o segredo (`ADMIN.md` §13).
+- Só `order.paid`/`charge.paid` confirmam pedido, pelo id da transação e com o valor conferido; antes a busca olhava apenas os 100 pedidos mais recentes e aceitava o número do pedido.
+- Uma única baixa de estoque quando `order.paid` e `charge.paid` chegam juntos; funciona sem `X-Tenant-ID`; o evento de aprovação só é publicado quando o pedido foi de fato pago.
+- Evento sem `id`/`type` responde 400; falha interna responde 500, sem detalhes do erro na resposta.
+- `/api/v1/tenants` (listar, criar, consultar): só `SUPER_ADMIN`, e as respostas não trazem mais chaves e segredos.
+
 ### Testes
-- 231 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
+- 241 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
 ---
 

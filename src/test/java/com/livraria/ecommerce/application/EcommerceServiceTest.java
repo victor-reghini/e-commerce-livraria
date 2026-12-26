@@ -6,6 +6,7 @@ import com.livraria.ecommerce.application.service.EcommerceService;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentTransactionResult;
@@ -37,6 +38,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,7 +46,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -209,8 +213,84 @@ class EcommerceServiceTest {
 
         ecommerceService.processPagarmeWebhook(tenantId, "evt_duplicate", "order.paid", "{}");
 
-        verify(orderRepository, never()).findAllByTenantId(any(), anyInt(), anyInt());
+        verifyNoInteractions(orderRepository);
         verify(webhookRepository, never()).markAsProcessed(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Webhook: order.paid com o id da transação e valor correto marca pago, baixa estoque e publica evento")
+    void shouldConfirmPaymentFromOrderPaid() {
+        Order order = pendingPixOrder();
+        StockItemJpaEntity stock = reservedStock();
+        String payload = """
+                {"data": {"id": "or_gw", "amount": 5000, "charges": [{"id": "ch_1", "last_transaction": {"id": "tran_1"}}]}}""";
+        when(orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, Set.of("or_gw", "ch_1", "tran_1")))
+                .thenReturn(Optional.of(order));
+
+        ecommerceService.processPagarmeWebhook(tenantId, "hook_1", "order.paid", payload);
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAGO);
+        assertThat(order.getPayments().getFirst().getStatus()).isEqualTo(PaymentStatus.PAGO);
+        assertThat(order.getPayments().getFirst().getGatewayTransactionId()).isEqualTo("or_gw");
+        assertThat(stock.getQuantity()).isEqualTo(9);
+        assertThat(stock.getReservedQuantity()).isZero();
+        verify(webhookRepository).markAsProcessed(tenantId, "PAGARME", "hook_1", "order.paid", payload);
+        verify(rabbitTemplate).convertAndSend("order.exchange", "order.payment.approved", (Object) payload);
+
+        // charge.paid do mesmo pagamento chega com outro id de evento: não pode baixar estoque de novo
+        String charge = """
+                {"data": {"id": "ch_1", "amount": 5000, "order": {"id": "or_gw"}}}""";
+        when(orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, Set.of("ch_1", "or_gw"))).thenReturn(Optional.of(order));
+        ecommerceService.processPagarmeWebhook(tenantId, "hook_2", "charge.paid", charge);
+        assertThat(stock.getQuantity()).isEqualTo(9);
+        verify(orderRepository).save(order);
+    }
+
+    @Test
+    @DisplayName("Webhook: valor divergente ou ausente não marca o pedido como pago")
+    void shouldNotConfirmPaymentWithWrongAmount() {
+        Order order = pendingPixOrder();
+        when(orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, Set.of("or_gw"))).thenReturn(Optional.of(order));
+
+        for (String amount : List.of("50", "4999", "\"5000\"", "null")) {
+            ecommerceService.processPagarmeWebhook(tenantId, "hook_" + amount, "order.paid",
+                    "{\"data\": {\"id\": \"or_gw\", \"status\": \"paid\", \"amount\": " + amount + "}}");
+        }
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
+        verify(orderRepository, never()).save(any());
+        verifyNoInteractions(rabbitTemplate);
+    }
+
+    @Test
+    @DisplayName("Webhook: evento que não é de pagamento, sem id ou de pedido desconhecido não altera nada")
+    void shouldIgnoreUnrelatedEvents() {
+        when(orderRepository.findByGatewayTransactionIdsForUpdate(any(), any())).thenReturn(Optional.empty());
+
+        ecommerceService.processPagarmeWebhook(tenantId, "hook_1", "order.payment_failed", "{\"data\": {\"id\": \"or_gw\", \"status\": \"paid\"}}");
+        ecommerceService.processPagarmeWebhook(tenantId, "hook_2", "order.paid", "{}");
+        verifyNoInteractions(orderRepository);
+        ecommerceService.processPagarmeWebhook(tenantId, "hook_3", "order.paid", "{\"data\": {\"id\": \"PED-20261226-1234\", \"amount\": 5000}}");
+
+        verify(orderRepository, never()).save(any());
+        verify(webhookRepository, times(3)).markAsProcessed(any(), any(), any(), any(), any());
+        verifyNoInteractions(rabbitTemplate);
+    }
+
+    private Order pendingPixOrder() {
+        Order order = Order.create(tenantId, "PED-1", null, "Cliente", "c@email.com", "123", null, companyId,
+                BigDecimal.ZERO, BigDecimal.ZERO, ShippingCarrier.CORREIOS, ShippingService.SEDEX, null,
+                List.of(new com.livraria.ecommerce.domain.model.ecommerce.OrderItem(UUID.randomUUID(), skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("50.00"), "49019900", "5102")), null);
+        order.addPayment(new OrderPayment(null, EcommercePaymentMethod.PIX, null, "or_gw", PaymentStatus.PENDENTE,
+                new BigDecimal("50.00"), 1, null, null, null, null, null, null, null, null, null, null));
+        return order;
+    }
+
+    private StockItemJpaEntity reservedStock() {
+        StockItemJpaEntity stock = StockItemJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId)
+                .companyId(companyId).skuId(skuId).quantity(10).reservedQuantity(1).build();
+        when(stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, skuId)).thenReturn(Optional.of(stock));
+        return stock;
     }
 
     @Test
