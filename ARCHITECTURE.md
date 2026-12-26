@@ -1241,9 +1241,9 @@ Projetado sob o princípio do **Twelve-Factor App** e **Zero Cloud-Lock-In**, pe
 | `GET` | `/api/v1/tenants/{id}` | `SUPER_ADMIN` | Buscar Tenant por ID |
 | `GET` | `/api/v1/tenants/slug/{slug}` | `SUPER_ADMIN` | Buscar Tenant por slug |
 | `POST` | `/api/v1/companies` | `TENANT_ADMIN` | Cadastrar filial ou stand de feira/evento |
-| `GET` | `/api/v1/companies/{id}` | Autenticado | Buscar filial por ID |
+| `GET` | `/api/v1/companies/{id}` | `STOCK_READ` | Buscar filial por ID |
 | `GET` | `/api/v1/companies/code/{code}` | Autenticado | Buscar filial pelo código mnemônico (ex: MATRIZ) |
-| `GET` | `/api/v1/companies` | Autenticado | Listar todas as filiais do Tenant |
+| `GET` | `/api/v1/companies` | `STOCK_READ` | Listar todas as filiais do Tenant |
 | `POST` | `/api/v1/users` | `USER_MANAGE` | Criar novo usuário com atribuição de cargo e lojas permitidas |
 | `GET` | `/api/v1/users/me` | Autenticado | Consultar perfil, filiais e permissões do usuário logado |
 | `GET` | `/api/v1/users/{id}` | `USER_MANAGE` | Buscar colaborador por ID |
@@ -1268,11 +1268,11 @@ Projetado sob o princípio do **Twelve-Factor App** e **Zero Cloud-Lock-In**, pe
 | `GET` | `/api/v1/products/skus/barcode/{barcode}` | Pública | Busca rápida de SKU por código de barras (EAN-13) para PDV |
 | `GET` | `/api/v1/products/skus/isbn/{isbn}` | Pública | Busca de SKU por ISBN com validação de formato |
 | `DELETE` | `/api/v1/products/skus/{skuId}` | `CATALOG_WRITE` | Remover variação |
-| `GET` | `/api/v1/products/skus/{skuId}/stock` | Pública | Saldo disponível por filial (calcula dinamicamente para Kits) |
-| `GET` | `/api/v1/products/skus/{skuId}/fiscal-decomposition` | Pública | Decomposição e rateio proporcional de combo para NF-e/NFC-e |
+| `GET` | `/api/v1/products/skus/{skuId}/stock` | `STOCK_READ` | Saldo disponível por filial (calcula dinamicamente para Kits) |
+| `GET` | `/api/v1/products/skus/{skuId}/fiscal-decomposition` | `STOCK_READ` | Decomposição e rateio proporcional de combo para NF-e/NFC-e |
 | `POST` | `/api/v1/products/{id}/upload-cover-url` | `CATALOG_WRITE` | Gerar URL pré-assinada do S3 para upload direto de capa |
 | `POST` | `/api/v1/products/skus/{skuId}/upload-ebook-url` | `CATALOG_WRITE` | Gerar URL pré-assinada do S3 para upload de arquivo digital |
-| `GET` | `/api/v1/products/skus/{skuId}/download-ebook-url` | Autenticado | Gerar link temporário de download do e-book para cliente autorizado |
+| `GET` | `/api/v1/products/skus/{skuId}/download-ebook-url` | Autenticado + compra paga (ou `CATALOG_WRITE`) | Gerar link temporário de download do e-book |
 | `POST` | `/api/v1/products/import` | `CATALOG_WRITE` | Upload e importação em streaming de XLSX/CSV com rollback isolado |
 | `POST` | `/api/v1/transfers` | `STOCK_WRITE` | Criar transferência/remessa de estoque para evento ou filial com reserva |
 | `GET` | `/api/v1/transfers` | `STOCK_READ` | Listar transferências de estoque (com filtro opcional por filial) |
@@ -1287,6 +1287,10 @@ Projetado sob o princípio do **Twelve-Factor App** e **Zero Cloud-Lock-In**, pe
 | `POST` | `/api/v1/audits/{id}/finalize` | `STOCK_WRITE` | Finalizar contagem da conferência cega e fechar período de bipagem |
 | `POST` | `/api/v1/audits/{id}/reconcile` | `STOCK_WRITE` | Conciliar saldos físicos com base nas divergências da conferência no ledger |
 | `GET` | `/api/v1/stock/movements` | `STOCK_READ` | Consultar histórico contábil e imutável de movimentações de estoque (ledger) |
+| todos | `/api/v1/budgets/**` | `FINANCIAL_VIEW` | Orçamentos corporativos |
+| `GET` | `/api/v1/fiscal/**` | `FISCAL_EMIT_NFE` ou `FISCAL_EMIT_NFCE` | Consulta de notas, XML, DANFE e status da SEFAZ |
+| `POST` | `/api/v1/fiscal/invoices/{id}/cancel` | `TENANT_ADMIN` | Cancelar nota fiscal |
+| `GET` | `/api/v1/observability/summary` | `FINANCIAL_VIEW` | Resumo de métricas do negócio |
 | `GET` | `/api/v1/events/{companyId}/dashboard` | `STOCK_READ` | Dashboard em tempo real do evento/feira: despachados, faturamento e alertas |
 
 ### 3.2. Exemplos de Requisições via cURL
@@ -1340,7 +1344,8 @@ curl -X POST http://localhost:8080/api/v1/products \
 
 #### 4. Consultar Rateio Fiscal de um Kit de Livros
 ```bash
-curl -X GET "http://localhost:8080/api/v1/products/skus/<SKU_KIT_ID>/fiscal-decomposition?invoicedTotal=150.00"
+curl -X GET "http://localhost:8080/api/v1/products/skus/<SKU_KIT_ID>/fiscal-decomposition?invoicedTotal=150.00" \
+  -H "Authorization: Bearer <TOKEN>"
 ```
 
 #### 5. Importar Planilha de Estoque em Lote (Streaming XLSX/CSV)
@@ -1461,6 +1466,28 @@ Com `GET /orders?mine=true` a listagem traz só as compras de quem está logado,
 - Token enviado mas inválido/vencido: **401**, para o frontend renovar o login. Tratar como visitante deixaria a compra fora de "Meus Pedidos".
 - Quem entra com a compra em andamento leva os itens de visitante se o carrinho da conta estiver vazio; se já houver itens, os dois não são misturados.
 - O frontend iguala o carrinho do servidor ao da tela antes de cotar frete e cobrar (define quantidades, não soma).
+
+**Itens e pagamentos do pedido:** `Order`, `CorporateBudget` e as demais raízes com `orphanRemoval` devem ser salvas com os filhos **dentro da coleção** da entidade. Salvar o pai com a coleção vazia e os filhos à parte
+faz o Hibernate apagar os filhos existentes: até 26/12/2026 confirmar, enviar ou cancelar um pedido (ou avançar um orçamento) apagava itens e pagamentos, e a NF-e do PIX saía sem itens. Coberto por `OrderAndBudgetPersistenceTest` e `smoke-pagamento.sh`.
+
+### 5.4.1. Isolamento entre lojas e permissões (26/12/2026)
+```mermaid
+flowchart TD
+  R[Requisição] --> T[TenantFilter: loja pelo X-Tenant-ID ou domínio]
+  T --> J{Tem login válido?<br/>só token ACCESS}
+  J -- não --> P[Rota pública: exige a loja, senão 400]
+  J -- sim --> S{Loja pedida = loja do login?}
+  S -- não, e não é SUPER_ADMIN --> N[403]
+  S -- sim, ou SUPER_ADMIN --> A[Permissão da rota: PreAuthorize]
+  A --> D[Consultas filtradas pela loja + RLS no PostgreSQL]
+```
+- **O login vale só para a própria loja.** `JwtAuthenticationFilter` compara a loja pedida com a do token. O RLS sozinho não basta: ele filtra pela loja do contexto, que vinha do cabeçalho enviado por quem chama.
+- **Sem loja, 400.** Os controllers usam `TenantContext.resolve`; não existe mais loja padrão nem `tenantId` aceito no corpo. Exceção: o webhook do Pagar.me, que não envia o cabeçalho e é autenticado pelo segredo da loja.
+- **Toda rota declara sua permissão.** `ApiPermissionsTest` falha se surgir rota sem `@PreAuthorize` fora da lista de exceções (públicas ou com verificação de dono no método).
+- **Dados internos fora das respostas públicas:** `costPrice` e produtos inativos só para quem tem `CATALOG_WRITE`.
+- **E-book:** o download exige login e compra paga do SKU, avulso ou em kit (`EcommerceUseCase.hasPurchased`), ou `CATALOG_WRITE`. Pedido cancelado perde o acesso.
+- **`SUPER_ADMIN`** acessa todas as lojas, então só outro `SUPER_ADMIN` cria, promove ou altera um.
+- **Limitação conhecida:** as permissões ficam no token de acesso; bloquear um usuário ou mudar seu papel só vale quando o token vence.
 
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid

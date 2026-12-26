@@ -60,6 +60,7 @@ public class CompanyController {
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('STOCK_READ')")
     @Operation(summary = "Listar todas as filiais e unidades do tenant ativo")
     public ResponseEntity<List<CompanyDto>> listCompanies() {
         UUID tenantId = TenantContext.getRequiredTenantId();
@@ -70,6 +71,7 @@ public class CompanyController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('STOCK_READ')")
     @Operation(summary = "Buscar detalhes de uma filial pelo ID")
     public ResponseEntity<CompanyDto> getCompanyById(@PathVariable UUID id) {
         Company company = companyUseCase.getCompanyById(id);

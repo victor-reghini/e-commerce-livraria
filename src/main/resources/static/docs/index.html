@@ -3606,6 +3606,16 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.2 Dono do carrinho e do pedido</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">Carrinho, frete e checkout usam <strong>sempre o usuário do login</strong>; um <code>customerId</code> enviado na chamada é ignorado. Sem login, a compra é de visitante. Login vencido responde <code>401</code> e o site renova sozinho. "Meus Pedidos" usa <code>GET /api/v1/ecommerce/orders?mine=true</code> e mostra só as compras de quem está logado, inclusive para a equipe.</p>
 
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.3 Isolamento entre lojas e permissões</h3>
+            <ul style="margin: 0 0 12px 22px; color: var(--text-muted); line-height: 1.7;">
+                <li>O login vale <strong>só para a própria loja</strong>: <code>X-Tenant-ID</code> de outra loja responde <code>403</code>. Só o <code>SUPER_ADMIN</code> acessa todas.</li>
+                <li>Chamada pública sem a loja responde <code>400</code>; não existe loja padrão.</li>
+                <li>Cliente acessa só os próprios pedidos e e-books comprados. Orçamentos, notas, filiais e métricas são da equipe.</li>
+                <li>Preço de custo e produtos inativos só aparecem para quem gerencia o catálogo.</li>
+                <li>O e-book só é liberado depois do pagamento confirmado, inclusive quando faz parte de um kit.</li>
+                <li>Ao criar uma rota nova, declare <code>@PreAuthorize</code>: o teste <code>ApiPermissionsTest</code> falha se faltar.</li>
+            </ul>
+
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).
             O prazo começa na primeira subida com o valor ativo e <em>não</em> é renovado por reinícios. Depois dele o login é recusado e uma rotina diária (03:30) inutiliza a conta (desativa, invalida a senha e anonimiza os dados; a auditoria é preservada). Crie os administradores definitivos antes do prazo.</p>

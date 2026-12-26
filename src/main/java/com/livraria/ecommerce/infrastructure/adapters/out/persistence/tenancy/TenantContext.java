@@ -1,5 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy;
 
+import com.livraria.ecommerce.domain.exception.BusinessException;
+
 import java.util.Optional;
 import java.util.UUID;
 
@@ -37,6 +39,20 @@ public final class TenantContext {
     public static UUID getRequiredTenantId() {
         return getTenantId()
                 .orElseThrow(() -> new IllegalStateException("Nenhum tenant associado à requisição atual."));
+    }
+
+    /**
+     * Loja da requisição para os controllers. O contexto (já conferido com o login em {@code JwtAuthenticationFilter})
+     * vale mais que o cabeçalho; sem nenhum dos dois responde 400, em vez de assumir uma loja padrão.
+     */
+    public static UUID resolve(String tenantHeader) {
+        return getTenantId().orElseGet(() -> {
+            try {
+                return UUID.fromString(tenantHeader == null ? "" : tenantHeader.trim());
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException("Informe a loja no cabeçalho X-Tenant-ID.");
+            }
+        });
     }
 
     public static void clear() {

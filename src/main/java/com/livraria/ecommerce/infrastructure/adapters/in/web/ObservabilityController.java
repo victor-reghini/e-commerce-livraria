@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -23,6 +24,7 @@ public class ObservabilityController {
     }
 
     @GetMapping("/summary")
+    @PreAuthorize("hasAuthority('FINANCIAL_VIEW')")
     @Operation(summary = "Resumo Consolidado de Métricas de Negócio e Telemetria")
     public ResponseEntity<Map<String, Object>> getMetricsSummary() {
         Map<String, Object> summary = new HashMap<>();

@@ -497,6 +497,12 @@ public class EcommerceService implements EcommerceUseCase {
 
     @Override
     @Transactional(readOnly = true)
+    public boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId) {
+        return orderRepository.hasPurchased(tenantId, customerId, skuId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<Order> listOrdersByCustomer(UUID tenantId, UUID customerId) {
         return orderRepository.findAllByTenantIdAndCustomerId(tenantId, customerId);
     }

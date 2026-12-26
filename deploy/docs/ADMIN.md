@@ -602,6 +602,18 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **Erros do cliente são 4xx:** parâmetro/cabeçalho ausente → 400, método → 405, mídia → 415, JSON inválido → 400 (antes eram 500).
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Carrinho e checkout:** o dono é sempre o usuário do login; `customerId` enviado na chamada é ignorado. Login vencido nessas rotas responde **401** (o site renova sozinho).
+- **Isolamento entre lojas:** o login só vale na própria loja; `X-Tenant-ID` de outra responde **403** (log: `Acesso entre lojas recusado`). Chamada pública sem a loja responde **400**.
+- **O que cada papel acessa:**
+
+  | Área | Cliente | Caixa (`ATTENDANT`) | Gerente | Admin da loja |
+  |---|---|---|---|---|
+  | Próprios pedidos, e-books comprados | ✅ | ✅ | ✅ | ✅ |
+  | PDV, estoque, filiais, consulta de notas | — | ✅ | ✅ | ✅ |
+  | Orçamentos, métricas, catálogo com preço de custo, emitir NF-e | — | — | ✅ | ✅ |
+  | Usuários, auditoria, cancelar nota | — | — | — | ✅ |
+
+- **`SUPER_ADMIN` acessa todas as lojas.** Só outro `SUPER_ADMIN` cria ou altera um. Para criar o primeiro, no Postgres: `SET app.bypass_rls='true'; UPDATE users SET role='SUPER_ADMIN' WHERE email='<e-mail>';`
+- **Bloqueio de usuário não é imediato:** quem já está logado continua até o token de acesso vencer.
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
 - **Webhook do Pagar.me** (`POST /api/v1/webhooks/pagarme`): exige prova do segredo da loja, senão **401**.

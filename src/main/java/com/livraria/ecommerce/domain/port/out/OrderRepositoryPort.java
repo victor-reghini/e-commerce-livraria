@@ -28,6 +28,8 @@ public interface OrderRepositoryPort {
      * Verifica se o cliente (por CPF/CNPJ) possui pedidos faturados a prazo ou pendentes
      * com boletos ou pagamentos em aberto já vencidos.
      */
+    boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId);
+
     boolean hasOverdueInvoices(UUID tenantId, String customerDocument);
 
     Order save(Order order);

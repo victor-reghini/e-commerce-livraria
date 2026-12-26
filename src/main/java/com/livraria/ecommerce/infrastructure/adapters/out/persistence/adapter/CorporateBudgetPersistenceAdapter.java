@@ -85,8 +85,8 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                 .approvedAt(budget.getApprovedAt())
                 .build();
 
-        budgetRepository.save(entity);
-
+        // Os filhos vão pela coleção do agregado (cascade + orphanRemoval): salvá-los à parte faz o merge do pai, com a
+        // coleção vazia, apagar do banco todos os filhos existentes a cada atualização.
         for (CorporateBudgetItem item : budget.getItems()) {
             CorporateBudgetItemJpaEntity itemEntity = CorporateBudgetItemJpaEntity.builder()
                     .id(item.getId())
@@ -100,8 +100,9 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                     .discount(item.getDiscount())
                     .total(item.getTotal())
                     .build();
-            itemRepository.save(itemEntity);
+            entity.getItems().add(itemEntity);
         }
+        budgetRepository.save(entity);
 
         return budget;
     }

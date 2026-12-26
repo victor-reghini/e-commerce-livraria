@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
@@ -25,9 +26,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/budgets")
 @Tag(name = "Vendas a Prazo e Orçamentos", description = "Gestão de orçamentos corporativos, faturamento a prazo e Trava de Inadimplência")
+@PreAuthorize("hasAuthority('FINANCIAL_VIEW')")
 public class CorporateBudgetController {
 
-    private static final UUID DEFAULT_TENANT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private final CorporateBudgetUseCase budgetUseCase;
 
     public CorporateBudgetController(CorporateBudgetUseCase budgetUseCase) {
@@ -35,10 +36,7 @@ public class CorporateBudgetController {
     }
 
     private UUID getTenantId(String headerTenantId) {
-        if (headerTenantId != null && !headerTenantId.isBlank()) {
-            return UUID.fromString(headerTenantId);
-        }
-        return TenantContext.getTenantId().orElse(DEFAULT_TENANT_ID);
+        return TenantContext.resolve(headerTenantId);
     }
 
     @PostMapping

@@ -26,6 +26,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/fiscal")
 @Tag(name = "Homologação Fiscal SEFAZ", description = "Emissão, consulta, homologação e cancelamento de NF-e (Modelo 55) e NFC-e (Modelo 65)")
+@PreAuthorize("hasAnyAuthority('FISCAL_EMIT_NFE', 'FISCAL_EMIT_NFCE')")
 public class FiscalController {
 
     private final FiscalUseCase fiscalUseCase;
@@ -35,7 +36,7 @@ public class FiscalController {
     }
 
     @PostMapping("/invoices/nfe/order/{orderId}")
-    @PreAuthorize("hasAnyAuthority('FISCAL_EMIT_NFE', 'ORDER_WRITE', 'ADMIN', 'ROLE_TENANT_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('FISCAL_EMIT_NFE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
     @Operation(summary = "Emitir NF-e Modelo 55 para Pedido E-Commerce/Corporativo",
             description = "Gera chave de acesso de 44 dígitos com dígito verificador Módulo 11, monta o XML canônico com imunidade tributária de livros e transmite para autorização SEFAZ.")
     public ResponseEntity<FiscalDto.FiscalInvoiceResponse> emitNfeForOrder(
@@ -89,7 +90,7 @@ public class FiscalController {
     }
 
     @PostMapping("/invoices/{id}/cancel")
-    @PreAuthorize("hasAnyAuthority('FISCAL_CANCEL', 'ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
     @Operation(summary = "Cancelar Nota Fiscal perante a SEFAZ com Registro de Evento (cStat 135)")
     public ResponseEntity<FiscalDto.FiscalInvoiceResponse> cancelInvoice(
             @PathVariable UUID id,

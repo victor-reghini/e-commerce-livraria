@@ -50,11 +50,7 @@ public class StorefrontController {
     }
 
     private UUID getTenantId(String headerTenantId) {
-        if (headerTenantId != null && !headerTenantId.isBlank()) {
-            return UUID.fromString(headerTenantId);
-        }
-        return TenantContext.getTenantId()
-                .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        return TenantContext.resolve(headerTenantId);
     }
 
     @GetMapping("/products")
@@ -229,6 +225,6 @@ public class StorefrontController {
         return CatalogResponseMapper.toProductResponse(
                 product,
                 sku -> catalogUseCase.calculateAvailableStock(tenantId, companyId, sku.getId())
-        );
+        ).withoutCost();
     }
 }

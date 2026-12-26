@@ -4,6 +4,7 @@
 #   - criar usuário já com filiais (antes: 500 por violação de user_companies_user_id_fkey)
 #   - erros do cliente respondem 4xx (antes: 500)
 #   - cliente (CUSTOMER) não consegue operações da equipe
+#   - login de uma loja não acessa outra; preço de custo e e-book não são públicos
 #   - limitador de tentativas de login (429)
 set -euo pipefail
 BASE="${BASE_URL:-http://localhost:8080}"
@@ -57,6 +58,26 @@ cart() { curl -s "$BASE/api/v1/ecommerce/cart?sessionId=smoke-cart-$RUN-$1&custo
 expect "visitante não assume o carrinho de um cliente" null "$(cart a "$USER_B" -H "X-Tenant-ID: $TENANT")"
 expect "cliente logado usa o próprio carrinho" "$USER_B" "$(cart b 11111111-1111-4111-8111-111111111111 "${CH[@]}")"
 expect "login vencido no carrinho" 401 "$(code "$BASE/api/v1/ecommerce/cart?sessionId=smoke-cart-$RUN-c" -H "X-Tenant-ID: $TENANT" -H 'Authorization: Bearer vencido')"
+
+echo "== permissões do cliente e dados internos"
+for path in budgets fiscal/invoices companies observability/summary audit/logs; do
+  expect "cliente NÃO lê /$path" 403 "$(code "$BASE/api/v1/$path" "${CH[@]}")"
+done
+expect "métricas do negócio exigem login" 403 "$(code "$BASE/api/v1/observability/summary" -H "X-Tenant-ID: $TENANT")"
+for path in store/products products; do
+  expect "preço de custo não é público em /$path" 0 "$(curl -s "$BASE/api/v1/$path" -H "X-Tenant-ID: $TENANT" | jq '[.. | .costPrice? // empty] | length')"
+done
+expect "e-book exige login" 403 "$(code "$BASE/api/v1/products/skus/$TENANT/download-ebook-url" -H "X-Tenant-ID: $TENANT")"
+expect "e-book exige compra" 403 "$(code "$BASE/api/v1/products/skus/$TENANT/download-ebook-url" "${CH[@]}")"
+
+echo "== isolamento entre lojas"
+OTHER=99999999-9999-4999-8999-999999999999
+for path in users ecommerce/orders budgets; do
+  expect "login não vale em outra loja (/$path)" 403 "$(code "$BASE/api/v1/$path" -H "Authorization: Bearer $TOKEN" -H "X-Tenant-ID: $OTHER")"
+done
+expect "chamada pública sem loja" 400 "$(code "$BASE/api/v1/ecommerce/cart?sessionId=smoke-cart-$RUN-d")"
+BODY_S="{\"name\":\"Smoke S\",\"email\":\"smoke-s-$RUN@example.com\",\"password\":\"Senha@12345\",\"role\":\"SUPER_ADMIN\"}"
+expect "admin da loja NÃO cria SUPER_ADMIN" 403 "$(code -X POST "$BASE/api/v1/users" "${H[@]}" -d "$BODY_S")"
 
 echo "== webhook de pagamento"
 expect "webhook sem credencial é recusado" 401 "$(code -X POST "$BASE/api/v1/webhooks/pagarme" -H 'Content-Type: application/json' \

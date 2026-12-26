@@ -89,6 +89,12 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
 
     @Override
     @Transactional(readOnly = true)
+    public boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId) {
+        return orderRepository.hasPurchased(tenantId, customerId, skuId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public boolean hasOverdueInvoices(UUID tenantId, String customerDocument) {
         if (customerDocument == null || customerDocument.isBlank()) {
             return false;
@@ -136,9 +142,8 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                 .canceledAt(order.getCanceledAt())
                 .build();
 
-        orderRepository.save(entity);
-
-        // Salvar Itens
+        // Os filhos vão pela coleção do agregado (cascade + orphanRemoval): salvá-los à parte faz o merge do pai, com a
+        // coleção vazia, apagar do banco todos os filhos existentes a cada atualização.
         for (OrderItem item : order.getItems()) {
             OrderItemJpaEntity itemEntity = OrderItemJpaEntity.builder()
                     .id(item.getId())
@@ -154,10 +159,9 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                     .ncm(item.getNcm())
                     .cfop(item.getCfop())
                     .build();
-            orderItemRepository.save(itemEntity);
+            entity.getItems().add(itemEntity);
         }
 
-        // Salvar Pagamentos
         for (OrderPayment p : order.getPayments()) {
             OrderPaymentJpaEntity paymentEntity = OrderPaymentJpaEntity.builder()
                     .id(p.getId())
@@ -180,8 +184,9 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                     .updatedAt(p.getUpdatedAt())
                     .paidAt(p.getPaidAt())
                     .build();
-            orderPaymentRepository.save(paymentEntity);
+            entity.getPayments().add(paymentEntity);
         }
+        orderRepository.save(entity);
 
         return order;
     }

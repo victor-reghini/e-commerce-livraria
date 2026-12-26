@@ -47,11 +47,7 @@ public class EcommerceController {
     }
 
     private UUID getTenantId(String headerTenantId) {
-        if (headerTenantId != null && !headerTenantId.isBlank()) {
-            return UUID.fromString(headerTenantId);
-        }
-        return TenantContext.getTenantId()
-                .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        return TenantContext.resolve(headerTenantId);
     }
 
     private static UserPrincipal currentPrincipal() {
