@@ -28,7 +28,8 @@ curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smok
 # Total diferente do que o cliente viu é recusado, sem criar pedido (o curl -f falha com o 400)
 if new_order "smoke-pix-$RUN" PIX 1 >/dev/null 2>&1; then echo "  FALHA compra com total divergente foi aceita"; exit 1; else echo "  ok   total diferente do mostrado é recusado"; fi
 # Produto desativado: quem já o tinha no carrinho não finaliza, e ninguém mais adiciona
-activate() { psql "$SMOKE_DATABASE_URL" -qc "UPDATE products SET active=$1 WHERE id=(SELECT product_id FROM skus WHERE id='$SKU')"; }
+PRODUCT="$(psql "$SMOKE_DATABASE_URL" -Atc "SELECT product_id FROM skus WHERE id='$SKU'")"
+activate() { curl -fsS -o /dev/null -X PATCH "$BASE/api/v1/products/$PRODUCT/status?active=$1" "${H[@]}"; }
 activate false
 if new_order "smoke-pix-$RUN" PIX >/dev/null 2>&1; then echo "  FALHA produto desativado foi vendido"; exit 1; else echo "  ok   produto desativado não é vendido"; fi
 ADD="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-ina-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}")"

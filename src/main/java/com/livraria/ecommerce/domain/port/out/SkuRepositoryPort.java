@@ -14,6 +14,7 @@ public interface SkuRepositoryPort {
     Optional<Sku> findByIsbn(UUID tenantId, String isbn);
     List<Sku> findAllByProductId(UUID productId);
     List<Sku> findAllByIds(List<UUID> ids);
+    void setActive(UUID id, boolean active);
     void deleteById(UUID id);
 }
 

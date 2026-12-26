@@ -152,6 +152,12 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
 
     @Override
     @Transactional
+    public void setActive(UUID id, boolean active) {
+        skuRepository.setActive(id, active);
+    }
+
+    @Override
+    @Transactional
     public void deleteById(UUID id) {
         bundleItemRepository.deleteAllByBundleSkuId(id);
         ebookMetadataRepository.deleteBySkuId(id);

@@ -1258,12 +1258,14 @@ Projetado sob o princípio do **Twelve-Factor App** e **Zero Cloud-Lock-In**, pe
 | `GET` | `/api/v1/taxonomy/publishers` | Pública | Listar todas as editoras |
 | `POST` | `/api/v1/products` | `CATALOG_WRITE` | Criar Produto Pai com SKUs iniciais opcionais |
 | `PUT` | `/api/v1/products/{id}` | `CATALOG_WRITE` | Atualizar metadados gerais do Produto Pai |
+| `PATCH` | `/api/v1/products/{id}/status?active=` | `CATALOG_WRITE` | Colocar ou tirar o produto de venda na loja (num kit, a variação acompanha) |
 | `GET` | `/api/v1/products/{id}` | Pública | Buscar produto completo por ID com variações e autores |
 | `GET` | `/api/v1/products/slug/{slug}` | Pública | Buscar produto pelo slug amigável (Loja Pública / SEO) |
 | `GET` | `/api/v1/products` | Pública | Pesquisar catálogo com filtros facetados e paginação |
 | `DELETE` | `/api/v1/products/{id}` | `CATALOG_WRITE` | Remover produto e todas as suas variações associadas |
 | `POST` | `/api/v1/products/{id}/skus` | `CATALOG_WRITE` | Adicionar SKU/Variação ao produto com dados de frete e fiscais |
 | `PUT` | `/api/v1/products/skus/{skuId}` | `CATALOG_WRITE` | Atualizar variação (SKU) |
+| `PATCH` | `/api/v1/products/skus/{skuId}/status?active=` | `CATALOG_WRITE` | Colocar ou tirar a variação de venda (loja e PDV) |
 | `GET` | `/api/v1/products/skus/{skuId}` | Pública | Buscar SKU por ID |
 | `GET` | `/api/v1/products/skus/barcode/{barcode}` | Pública | Busca rápida de SKU por código de barras (EAN-13) para PDV |
 | `GET` | `/api/v1/products/skus/isbn/{isbn}` | Pública | Busca de SKU por ISBN com validação de formato |

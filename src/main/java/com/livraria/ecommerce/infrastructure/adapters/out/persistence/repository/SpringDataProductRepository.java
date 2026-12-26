@@ -4,6 +4,7 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.Pro
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -33,5 +34,8 @@ public interface SpringDataProductRepository extends JpaRepository<ProductJpaEnt
             @Param("active") Boolean active,
             Pageable pageable
     );
-}
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE ProductJpaEntity e SET e.active = :active, e.updatedAt = CURRENT_TIMESTAMP WHERE e.id = :id")
+    void setActive(@Param("id") UUID id, @Param("active") boolean active);
+}
