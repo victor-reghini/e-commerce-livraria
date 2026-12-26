@@ -29,7 +29,7 @@ COPY src ./src
 RUN mvn-retry clean package -DskipTests
 
 # Extração de camadas do Spring Boot para inicialização ultra-rápida (Layered JAR)
-RUN java -Djarmode=layertools -jar target/ecommerce-backend-*.jar extract
+RUN java -Djarmode=tools -jar target/ecommerce-backend-*.jar extract --layers --launcher --destination . --force
 
 # ------------------------------------------------------------------------------
 # Stage 2: Runtime Container Enxuto & Seguro

@@ -1,6 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.fiscal.FiscalDto;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalInvoice;
 import com.livraria.ecommerce.domain.model.fiscal.SefazStatusResult;

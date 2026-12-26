@@ -2,7 +2,7 @@
 
 [![CI - Build & Test](https://github.com/usuario/e-commerce-livraria/actions/workflows/ci.yml/badge.svg)](https://github.com/usuario/e-commerce-livraria/actions/workflows/ci.yml)
 [![Java 21 LTS](https://img.shields.io/badge/Java-21%20LTS-orange.svg)](https://openjdk.org/projects/jdk/21/)
-[![Spring Boot 3.3](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen.svg)](https://spring.io/projects/spring-boot)
+[![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2.1-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-v2-blue.svg)](https://docs.docker.com/compose/)
 [![Tests Passing](https://img.shields.io/badge/Tests-209%20passed-success.svg)](#8-executando-os-testes)
 [![Architecture](https://img.shields.io/badge/Architecture-Clean%20%2F%20Hexagonal-purple.svg)](ARCHITECTURE.md)
@@ -89,7 +89,7 @@ A plataforma foi projetada para unificar as operações digitais e presenciais d
 
 | Serviço | Porta / URL Local | Descrição |
 | :--- | :--- | :--- |
-| **Backend REST API** | `http://localhost:8080` | Servidor Spring Boot 3.3.5 com Virtual Threads |
+| **Backend REST API** | `http://localhost:8080` | Servidor Spring Boot 4.2.1 com Virtual Threads |
 | **Documentação Viva & UML** | `http://localhost:8080/documentation` | Portal web interativo com diagramas, zoom/pan e catálogo |
 | **Swagger UI (OpenAPI 3)** | `http://localhost:8080/swagger-ui.html` | Console interativo para teste de endpoints REST |
 | **OpenAPI Docs (JSON)** | `http://localhost:8080/v3/api-docs` | Especificação completa da API em JSON bruto |

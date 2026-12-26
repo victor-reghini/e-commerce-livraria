@@ -1,7 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.mapper;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.model.company.Address;
 import com.livraria.ecommerce.domain.model.company.Company;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
@@ -25,7 +25,7 @@ public class CompanyEntityMapper {
         if (entity.getAddressJson() != null && !entity.getAddressJson().isBlank()) {
             try {
                 address = objectMapper.readValue(entity.getAddressJson(), Address.class);
-            } catch (JsonProcessingException e) {
+            } catch (JacksonException e) {
                 // fallback to null
             }
         }
@@ -57,7 +57,7 @@ public class CompanyEntityMapper {
         if (domain.getAddress() != null) {
             try {
                 addressJson = objectMapper.writeValueAsString(domain.getAddress());
-            } catch (JsonProcessingException e) {
+            } catch (JacksonException e) {
                 // fallback to empty json
             }
         }

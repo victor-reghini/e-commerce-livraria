@@ -1,6 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.model.audit.AuditLog;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.out.AuditRepositoryPort;

@@ -65,7 +65,7 @@ spring:
         retry:
           enabled: true
           initial-interval: 1000ms
-          max-attempts: 3
+          max-retries: 2 # 3 tentativas no total (Boot 4 conta só as repetições)
           multiplier: 2.0
 
 server:
@@ -89,8 +89,6 @@ management:
       show-details: when_authorized
       probes:
         enabled: true
-    prometheus:
-      enabled: true
   metrics:
     tags:
       application: ${spring.application.name}

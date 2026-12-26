@@ -467,7 +467,7 @@ mesmo em `tenants.settings_json`), rode um deploy e atualize `NEXT_PUBLIC_API_UR
 | Atualizar k3s | a cada 1–3 meses | ver abaixo |
 | Atualizar cert-manager | a cada 6 meses | `kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/<versão>/cert-manager.yaml` |
 | Imagens de Postgres/Redis/RabbitMQ/MinIO | quando houver CVE/versão menor | altere a tag em `deploy/k8s/infra/*.yaml` via PR (Postgres: só versão **menor** da 16; major exige dump/restore) |
-| Dependências Java | contínuo | o Trivy do CI avisa; o suporte open source do Spring Boot 3.5 está encerrando/encerrado (confira o calendário do Spring) — **planeje a migração para Spring Boot 4** (ver `.trivyignore`) |
+| Dependências Java | contínuo | o Trivy do CI avisa; mantenha a linha atual do Spring Boot (4.2.x) com suporte aberto e suba a cada minor: quando o suporte aberto acaba, CVE novo **bloqueia o deploy** sem correção gratuita (aconteceu com o 3.5 em 23/12) |
 | Teste de restore | trimestral | §7 |
 
 **Reiniciar o servidor:** o backend tem 2 réplicas, mas os bancos são instância única e o nó também —
@@ -526,8 +526,7 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
 - **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
   `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
   exporters de PostgreSQL, Redis, RabbitMQ e MinIO e um **vigia externo** (se o VPS inteiro cair, quem avisaria? ver §12.4).
-- **Spring Boot 3.5** está no fim do suporte open source (confira o calendário do Spring); duas CVEs do Spring MVC só têm correção no Spring Framework 7
-  (Boot 4) e estão em `.trivyignore` com justificativa.
+- **Spring Boot 4.2 / Java 21** (migrado em 26/12/2026). O `.trivyignore` está vazio. Próximo passo possível: Java 25 LTS.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.
 

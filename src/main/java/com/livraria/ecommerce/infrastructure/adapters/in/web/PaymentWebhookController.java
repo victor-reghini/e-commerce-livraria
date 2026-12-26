@@ -1,7 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,8 +51,8 @@ public class PaymentWebhookController {
 
         try {
             JsonNode json = objectMapper.readTree(rawPayload);
-            String eventId = json.has("id") ? json.get("id").asText() : "evt_" + UUID.randomUUID().toString().replace("-", "");
-            String eventType = json.has("type") ? json.get("type").asText() : "order.paid";
+            String eventId = json.has("id") ? json.get("id").asString() : "evt_" + UUID.randomUUID().toString().replace("-", "");
+            String eventType = json.has("type") ? json.get("type").asString() : "order.paid";
 
             log.info("Processando webhook Pagar.me V5: eventId={}, eventType={}", eventId, eventType);
             ecommerceUseCase.processPagarmeWebhook(tenantId, eventId, eventType, rawPayload);

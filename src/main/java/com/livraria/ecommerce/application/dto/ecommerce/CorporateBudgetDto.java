@@ -54,8 +54,7 @@ public class CorporateBudgetDto {
             BigDecimal shippingAmount,
 
             @NotEmpty(message = "O orçamento deve conter itens")
-            @Valid
-            List<BudgetItemRequest> items,
+            List<@Valid BudgetItemRequest> items,
 
             String notes
     ) {}

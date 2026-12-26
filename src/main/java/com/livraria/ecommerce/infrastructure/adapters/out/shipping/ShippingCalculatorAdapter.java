@@ -1,7 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.shipping;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;

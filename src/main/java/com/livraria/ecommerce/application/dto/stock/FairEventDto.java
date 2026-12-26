@@ -36,7 +36,7 @@ public final class FairEventDto {
             LocalDate endDate,
             String notes,
             UUID originCompanyId,
-            @Valid List<EventProductItemInput> items
+            List<@Valid EventProductItemInput> items
     ) {}
 
     public record UpdateFairEventRequest(
@@ -54,7 +54,7 @@ public final class FairEventDto {
 
     public record AddEventProductsRequest(
             UUID originCompanyId,
-            @NotNull @Valid List<EventProductItemInput> items
+            @NotNull List<@Valid EventProductItemInput> items
     ) {}
 
     public record UpdateEventProductRequest(
@@ -85,16 +85,16 @@ public final class FairEventDto {
             String customerName,
             String customerCpfCnpj,
             BigDecimal discount,
-            @NotNull @Valid List<SaleItemInput> items,
-            @NotNull @Valid List<SalePaymentInput> payments
+            @NotNull List<@Valid SaleItemInput> items,
+            @NotNull List<@Valid SalePaymentInput> payments
     ) {}
 
     public record UpdateEventSaleRequest(
             String customerName,
             String customerCpfCnpj,
             BigDecimal discount,
-            @NotNull @Valid List<SaleItemInput> items,
-            @NotNull @Valid List<SalePaymentInput> payments
+            @NotNull List<@Valid SaleItemInput> items,
+            @NotNull List<@Valid SalePaymentInput> payments
     ) {}
 
     public record UpsertFinancialEntryRequest(
