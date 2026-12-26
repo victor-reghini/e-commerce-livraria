@@ -54,8 +54,7 @@ public class EcommerceDto {
             @NotBlank(message = "CEP de destino é obrigatório")
             String destinationZip,
 
-            String sessionId,
-            UUID customerId
+            String sessionId
     ) {}
 
     public record ShippingQuoteResponse(
@@ -92,7 +91,6 @@ public class EcommerceDto {
 
     public record CheckoutRequest(
             String sessionId,
-            UUID customerId,
 
             @NotBlank(message = "Nome do cliente é obrigatório")
             String customerName,

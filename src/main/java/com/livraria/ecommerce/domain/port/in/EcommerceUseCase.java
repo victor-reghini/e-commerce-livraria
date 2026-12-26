@@ -23,7 +23,8 @@ public interface EcommerceUseCase {
 
     List<ShippingQuote> calculateShipping(UUID tenantId, String destinationZip, String sessionId, UUID customerId);
 
-    Order checkout(UUID tenantId, EcommerceDto.CheckoutRequest request);
+    /** @param customerId usuário logado que está comprando; null para visitante. */
+    Order checkout(UUID tenantId, UUID customerId, EcommerceDto.CheckoutRequest request);
 
     void processPagarmeWebhook(UUID tenantId, String eventId, String eventType, String payload);
 

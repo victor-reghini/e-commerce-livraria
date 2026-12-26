@@ -1454,6 +1454,14 @@ sequenceDiagram
 `EcommerceController` resolve o `UserPrincipal` e, para o papel `CUSTOMER`, restringe listagem (`listOrdersByCustomer`), leitura e cancelamento aos pedidos cujo `customerId` é o do usuário
 (404 para pedido alheio, sem revelar existência). Operações da equipe (`ship`, `deliver`, `boleto`, `confirm-payment`) exigem `!hasAuthority('ROLE_CUSTOMER')`.
 
+Com `GET /orders?mine=true` a listagem traz só as compras de quem está logado, também para a equipe (tela "Meus Pedidos" da loja; a gestão usa a rota sem o parâmetro).
+
+**Dono do carrinho e do pedido (26/12/2026):** carrinho, frete e checkout são rotas públicas, então a identidade vem **sempre do token**, nunca da requisição (`EcommerceController.loggedShopperId`). O antigo `customerId` (query/corpo) é ignorado.
+- Sem token, ou com login de outra loja: compra de visitante, com o carrinho da sessão. A busca por sessão só devolve carrinhos **sem** cliente.
+- Token enviado mas inválido/vencido: **401**, para o frontend renovar o login. Tratar como visitante deixaria a compra fora de "Meus Pedidos".
+- Quem entra com a compra em andamento leva os itens de visitante se o carrinho da conta estiver vazio; se já houver itens, os dois não são misturados.
+- O frontend iguala o carrinho do servidor ao da tela antes de cotar frete e cobrar (define quantidades, não soma).
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR

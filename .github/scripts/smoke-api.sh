@@ -52,6 +52,12 @@ expect "sem token em rota protegida"       403 "$(code "$BASE/api/v1/users" -H "
 expect "cliente NÃO lista lojas (tenants)"   403 "$(code "$BASE/api/v1/tenants" "${CH[@]}")"
 expect "cliente NÃO lê configurações da loja" 403 "$(code "$BASE/api/v1/tenants/$TENANT" "${CH[@]}")"
 
+echo "== carrinho: o dono é o usuário do login"
+cart() { curl -s "$BASE/api/v1/ecommerce/cart?sessionId=smoke-cart-$RUN-$1&customerId=$2" "${@:3}" | jq -r '.customerId'; }
+expect "visitante não assume o carrinho de um cliente" null "$(cart a "$USER_B" -H "X-Tenant-ID: $TENANT")"
+expect "cliente logado usa o próprio carrinho" "$USER_B" "$(cart b 11111111-1111-4111-8111-111111111111 "${CH[@]}")"
+expect "login vencido no carrinho" 401 "$(code "$BASE/api/v1/ecommerce/cart?sessionId=smoke-cart-$RUN-c" -H "X-Tenant-ID: $TENANT" -H 'Authorization: Bearer vencido')"
+
 echo "== webhook de pagamento"
 expect "webhook sem credencial é recusado" 401 "$(code -X POST "$BASE/api/v1/webhooks/pagarme" -H 'Content-Type: application/json' \
   -H "X-Tenant-ID: $TENANT" -d '{"id":"hook_smoke","type":"order.paid","data":{"id":"inexistente","status":"paid"}}')"

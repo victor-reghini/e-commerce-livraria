@@ -132,7 +132,7 @@ class EcommerceControllerTest {
 
         when(ecommerceUseCase.calculateShipping(eq(tenantId), eq("01310100"), eq("sess_1"), any())).thenReturn(quotes);
 
-        EcommerceDto.CalculateShippingRequest req = new EcommerceDto.CalculateShippingRequest("01310100", "sess_1", null);
+        EcommerceDto.CalculateShippingRequest req = new EcommerceDto.CalculateShippingRequest("01310100", "sess_1");
 
         mockMvc.perform(post("/api/v1/ecommerce/shipping/calculate")
                         .header("X-Tenant-ID", tenantId.toString())
@@ -153,11 +153,11 @@ class EcommerceControllerTest {
                 "12345678900", null, UUID.randomUUID(), BigDecimal.ZERO, new BigDecimal("20.00"),
                 ShippingCarrier.CORREIOS, ShippingService.SEDEX, addr, List.of(item), null);
 
-        when(ecommerceUseCase.checkout(eq(tenantId), any())).thenReturn(order);
+        when(ecommerceUseCase.checkout(eq(tenantId), any(), any())).thenReturn(order);
 
         EcommerceDto.ShippingAddressDto addrDto = new EcommerceDto.ShippingAddressDto("Rua Teste", "123", null, "Bairro", "SP", "SP", "01001-000");
         EcommerceDto.CheckoutRequest req = new EcommerceDto.CheckoutRequest(
-                "sess_1", null, "Comprador", "comprador@email.com", "123.456.789-00",
+                "sess_1", "Comprador", "comprador@email.com", "123.456.789-00",
                 null, addrDto, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
                 EcommercePaymentMethod.PIX, 1, null, "Observação");
 

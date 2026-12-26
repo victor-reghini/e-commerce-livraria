@@ -87,7 +87,7 @@ class EcommerceServiceTest {
     @DisplayName("Deve adicionar item ao carrinho de compras")
     void shouldAddItemToCart() {
         Cart cart = Cart.createNew(tenantId, "sess_1", null);
-        when(cartRepository.findByTenantIdAndSessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(any(Cart.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-1").price(new BigDecimal("99.90")).build();
@@ -103,11 +103,43 @@ class EcommerceServiceTest {
     }
 
     @Test
+    @DisplayName("Quem entra com a compra em andamento leva o carrinho de visitante para a conta (e ele deixa de ser visível sem login)")
+    void loginAdoptsGuestCart() {
+        UUID customerId = UUID.randomUUID();
+        Cart guest = Cart.createNew(tenantId, "sess_1", null);
+        guest.addItem(skuId, "SKU-1", "Livro", 2, new BigDecimal("50.00"));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(guest));
+        when(cartRepository.findByTenantIdAndCustomerId(tenantId, customerId)).thenReturn(Optional.empty());
+        when(cartRepository.save(any(Cart.class))).thenAnswer(i -> i.getArgument(0));
+
+        Cart cart = ecommerceService.getOrCreateCart(tenantId, "sess_1", customerId);
+
+        assertThat(cart.getCustomerId()).isEqualTo(customerId);
+        assertThat(cart.calculateTotalItems()).isEqualTo(2);
+        assertThat(guest.isEmpty()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Carrinho da conta que já tem itens não é misturado com o de visitante")
+    void loginKeepsExistingCustomerCart() {
+        UUID customerId = UUID.randomUUID();
+        Cart guest = Cart.createNew(tenantId, "sess_1", null);
+        guest.addItem(skuId, "SKU-1", "Livro", 2, new BigDecimal("50.00"));
+        Cart own = Cart.createNew(tenantId, "outra", customerId);
+        own.addItem(UUID.randomUUID(), "SKU-2", "Outro", 1, new BigDecimal("10.00"));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(guest));
+        when(cartRepository.findByTenantIdAndCustomerId(tenantId, customerId)).thenReturn(Optional.of(own));
+
+        assertThat(ecommerceService.getOrCreateCart(tenantId, "sess_1", customerId).calculateTotalItems()).isEqualTo(1);
+        assertThat(guest.calculateTotalItems()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("Deve calcular cotações de frete para carrinho com itens")
     void shouldCalculateShipping() {
         Cart cart = Cart.createNew(tenantId, "sess_1", null);
         cart.addItem(skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"));
-        when(cartRepository.findByTenantIdAndSessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
 
         CompanyJpaEntity matriz = CompanyJpaEntity.builder().id(companyId).name("Matriz").headquarters(true).build();
         when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(matriz));
@@ -131,7 +163,7 @@ class EcommerceServiceTest {
     void shouldCheckoutWithPix() {
         Cart cart = Cart.createNew(tenantId, "sess_1", null);
         cart.addItem(skuId, "SKU-1", "Livro", 1, new BigDecimal("80.00"));
-        when(cartRepository.findByTenantIdAndSessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
 
         CompanyJpaEntity matriz = CompanyJpaEntity.builder().id(companyId).name("Matriz").headquarters(true).build();
         when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(matriz));
@@ -154,11 +186,11 @@ class EcommerceServiceTest {
         EcommerceDto.ShippingAddressDto addr = new EcommerceDto.ShippingAddressDto(
                 "Rua A", "10", null, "Bairro", "Cidade", "SP", "01001-000");
         EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest(
-                "sess_1", null, "Cliente", "cliente@email.com", "123.456.789-00",
+                "sess_1", "Cliente", "cliente@email.com", "123.456.789-00",
                 null, addr, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
                 EcommercePaymentMethod.PIX, 1, null, "Obs");
 
-        Order order = ecommerceService.checkout(tenantId, request);
+        Order order = ecommerceService.checkout(tenantId, null, request);
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
         assertThat(order.getTotalAmount()).isEqualByComparingTo(new BigDecimal("100.00"));
@@ -173,7 +205,7 @@ class EcommerceServiceTest {
     void shouldCheckoutWithCreditCardApproved() {
         Cart cart = Cart.createNew(tenantId, "sess_1", null);
         cart.addItem(skuId, "SKU-1", "Livro", 1, new BigDecimal("100.00"));
-        when(cartRepository.findByTenantIdAndSessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
 
         CompanyJpaEntity matriz = CompanyJpaEntity.builder().id(companyId).name("Matriz").headquarters(true).build();
         when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(matriz));
@@ -196,11 +228,11 @@ class EcommerceServiceTest {
         EcommerceDto.ShippingAddressDto addr = new EcommerceDto.ShippingAddressDto(
                 "Rua B", "20", null, "Bairro", "Cidade", "SP", "01001-000");
         EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest(
-                "sess_1", null, "Cliente", "cliente@email.com", "123.456.789-00",
+                "sess_1", "Cliente", "cliente@email.com", "123.456.789-00",
                 null, addr, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
                 EcommercePaymentMethod.CREDIT_CARD, 1, "tok_visa_1234", null);
 
-        Order order = ecommerceService.checkout(tenantId, request);
+        Order order = ecommerceService.checkout(tenantId, null, request);
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PAGO);
         assertThat(stock.getQuantity()).isEqualTo(9); // Baixa direta no estoque

@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **247 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **255 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -61,6 +61,13 @@ Cobertura: **247 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Evento sem `id`/`type` responde 400; falha interna responde 500, sem detalhes do erro na resposta.
 - `/api/v1/tenants` (listar, criar, consultar): só `SUPER_ADMIN`, e as respostas não trazem mais chaves e segredos.
 
+### Carrinho, checkout e Meus Pedidos (26/12)
+- **Dono do carrinho e do pedido** vem do login (token); o `customerId` enviado na chamada é ignorado. Antes, quem informasse o id de outro cliente via e alterava o carrinho dele, e um id inexistente gerava 500.
+- Carrinho de visitante é levado para a conta ao entrar (se o da conta estiver vazio) e a sessão não expõe mais o carrinho de um cliente que saiu.
+- Token vencido em carrinho/frete/checkout responde 401 (antes a compra seguia sem login).
+- `GET /ecommerce/orders?mine=true`: só as próprias compras, também para a equipe.
+- Frontend: quantidades deixam de ser somadas de novo no checkout (a compra podia sair com quantidade maior que a da tela).
+
 ### Emissão automática de NF-e (26/12)
 - **Correção:** o aviso de pagamento aprovado ia para uma exchange que não existia (`order.exchange`), e a fila de NF-e não tinha consumidor nem fila de falhas.
 - Pedido pago (cartão, webhook ou confirmação manual) agora gera a NF-e pela fila `queue.nfe.emission`, uma única vez por pedido; após 3 falhas a mensagem vai para `queue.nfe.emission.dlq`.
@@ -68,7 +75,7 @@ Cobertura: **247 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
 
 ### Testes
-- 247 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
+- 255 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 
