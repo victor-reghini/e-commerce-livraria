@@ -22,6 +22,10 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderJpaEntity,
     Optional<OrderJpaEntity> findByTenantIdAndOrderNumber(UUID tenantId, String orderNumber);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM OrderJpaEntity o WHERE o.id = :id")
+    Optional<OrderJpaEntity> findByIdForUpdate(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
         SELECT o FROM OrderJpaEntity o
         WHERE o.tenantId = :tenantId

@@ -10,6 +10,10 @@ import java.util.UUID;
 
 public interface OrderRepositoryPort {
     Optional<Order> findById(UUID id);
+
+    /** Como {@link #findById}, travando o pedido até o fim da transação em curso. */
+    Optional<Order> findByIdForUpdate(UUID id);
+
     Optional<Order> findByTenantIdAndOrderNumber(UUID tenantId, String orderNumber);
 
     /** Pedido que tem um pagamento com um destes ids do gateway, travado até o fim da transação em curso. */

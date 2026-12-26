@@ -140,7 +140,7 @@ class FiscalServiceTest {
                 new Address("Av. Paulista", "1000", null, "Bela Vista", "São Paulo", "SP", "01310100")
         );
 
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
         when(fiscalRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
         when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
         when(fiscalRepository.getNextInvoiceNumber(eq(tenantId), eq(company.getId()), eq("55"), eq(1)))
@@ -181,7 +181,7 @@ class FiscalServiceTest {
         );
         existing.authorize("135260000000001", "<xml></xml>");
 
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
         when(fiscalRepository.findByOrderId(orderId)).thenReturn(Optional.of(existing));
 
         FiscalInvoice result = fiscalService.emitNfeForOrder(orderId, 1);
@@ -339,5 +339,21 @@ class FiscalServiceTest {
         assertTrue(html.contains("3526 1112 3456 7800 0190 5500 1000 0001 0011 2345 6781"));
         assertTrue(html.contains("IMUNIDADE TRIBUTÁRIA"));
     }
-}
 
+    @Test
+    @DisplayName("Emissão automática ignora pedido cancelado ou que já tem nota, mesmo rejeitada")
+    void automaticEmissionSkipsCancelledOrAlreadyInvoiced() {
+        UUID orderId = UUID.randomUUID();
+        Order order = org.mockito.Mockito.mock(Order.class);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+
+        when(order.getStatus()).thenReturn(OrderStatus.CANCELADO);
+        fiscalService.emitNfeForPaidOrder(orderId);
+
+        when(order.getStatus()).thenReturn(OrderStatus.PAGO);
+        when(fiscalRepository.findByOrderId(orderId)).thenReturn(Optional.of(new FiscalInvoice()));
+        fiscalService.emitNfeForPaidOrder(orderId);
+
+        org.mockito.Mockito.verifyNoInteractions(sefazGateway);
+    }
+}

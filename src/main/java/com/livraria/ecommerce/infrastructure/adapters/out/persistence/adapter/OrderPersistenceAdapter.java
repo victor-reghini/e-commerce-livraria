@@ -49,6 +49,12 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
     }
 
     @Override
+    @Transactional
+    public Optional<Order> findByIdForUpdate(UUID id) {
+        return orderRepository.findByIdForUpdate(id).map(this::toDomain);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Optional<Order> findByTenantIdAndOrderNumber(UUID tenantId, String orderNumber) {
         return orderRepository.findByTenantIdAndOrderNumber(tenantId, orderNumber).map(this::toDomain);

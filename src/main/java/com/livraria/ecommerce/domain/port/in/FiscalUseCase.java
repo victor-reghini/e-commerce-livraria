@@ -10,6 +10,9 @@ public interface FiscalUseCase {
 
     FiscalInvoice emitNfeForOrder(UUID orderId, int series);
 
+    /** Emissão automática após o pagamento: não faz nada se o pedido foi cancelado ou já tem nota. */
+    void emitNfeForPaidOrder(UUID orderId);
+
     FiscalInvoice emitNfceForSale(UUID saleId, int series);
 
     FiscalInvoice findById(UUID id);

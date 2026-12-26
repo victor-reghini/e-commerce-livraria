@@ -1007,7 +1007,8 @@ sequenceDiagram
     participant Gateway as PagarmeGatewayAdapter (API V5)
     participant DB as PostgreSQL (RLS)
     participant HookCtrl as PaymentWebhookController
-    participant Queue as RabbitMQ (order.exchange)
+    participant Queue as RabbitMQ (queue.nfe.emission)
+    participant Nfe as NfeEmissionListener
 
     Note over Cliente,DB: 1. Checkout Transparente e Reserva de Estoque
     Cliente->>Ctrl: POST /api/v1/ecommerce/checkout (Itens, Frete, Pagamento PIX/Cartão)
@@ -1030,8 +1031,10 @@ sequenceDiagram
         Service->>DB: Trava o pedido pelo id da transação e confere o valor em centavos
         Service->>DB: Atualiza Order para PAGO e debita estoque real (VENDA_ECOMMERCE)
         Service->>DB: Registra evento na tabela processed_webhooks
-        Service->>Queue: Publica mensagem na fila order.payment.approved para emissão de NF-e
         Service-->>HookCtrl: 200 OK (Sucesso)
+        Service->>Queue: Após o commit, publica {tenantId, orderId}
+        Queue->>Nfe: Entrega a mensagem (3 tentativas, depois queue.nfe.emission.dlq)
+        Nfe->>DB: Trava o pedido e emite a NF-e, se ele ainda não tiver nota
     end
 ```
 
@@ -1040,7 +1043,13 @@ sequenceDiagram
 - **Quem é pago:** só `order.paid`/`charge.paid`, localizando o pedido pelo id do gateway (nunca pelo número do pedido) e conferindo o valor. Valor divergente gera `ERROR` no log e não altera o pedido.
 - **Concorrência:** `order.paid` e `charge.paid` chegam quase juntos com ids diferentes; a leitura com `PESSIMISTIC_WRITE` garante uma única baixa de estoque.
 - **Loja:** o Pagar.me não envia `X-Tenant-ID`; vale o domínio da URL ou a loja padrão, e o controller define o `TenantContext` para o RLS.
-- **Pendências:** o `PagarmeGatewayAdapter` ainda **simula** o gateway (não chama a API do Pagar.me) e a exchange `order.exchange` ainda não é declarada.
+- **Pendências:** o `PagarmeGatewayAdapter` ainda **simula** o gateway (não chama a API do Pagar.me); o `SefazGatewayAdapter` também é simulado (as notas não têm valor fiscal).
+
+**Decisões da emissão automática de NF-e (26/12/2026):**
+- **Quando:** todo pedido que passa a pago gera a mensagem: cartão aprovado no checkout, webhook e confirmação manual no Admin.
+- **Fluxo:** `PaymentEventPublisherPort` → exchange `ecommerce.direct`, chave `nfe.emission` → `queue.nfe.emission` → `NfeEmissionListener` → `FiscalUseCase.emitNfeForPaidOrder`. A publicação ocorre **depois do commit**, para o consumidor enxergar o pedido pago e um rollback não gerar nota.
+- **Uma nota por pedido:** a emissão trava o pedido, então a automática e a manual não se duplicam. Pedido cancelado, ou que já tem nota (mesmo rejeitada ou cancelada), não é emitido automaticamente.
+- **Falhas:** 3 tentativas e depois `queue.nfe.emission.dlq`. Sem RabbitMQ o pagamento é confirmado do mesmo jeito, mas a mensagem se perde: o log registra o pedido e a nota precisa ser emitida no Admin. Uma tabela de *outbox* eliminaria essa perda (pendente).
 
 #### K. Venda a Prazo / Orçamento Institucional e Trava de Inadimplência Obrigatória
 ```mermaid

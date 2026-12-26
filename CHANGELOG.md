@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **241 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **247 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -61,8 +61,14 @@ Cobertura: **241 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Evento sem `id`/`type` responde 400; falha interna responde 500, sem detalhes do erro na resposta.
 - `/api/v1/tenants` (listar, criar, consultar): só `SUPER_ADMIN`, e as respostas não trazem mais chaves e segredos.
 
+### Emissão automática de NF-e (26/12)
+- **Correção:** o aviso de pagamento aprovado ia para uma exchange que não existia (`order.exchange`), e a fila de NF-e não tinha consumidor nem fila de falhas.
+- Pedido pago (cartão, webhook ou confirmação manual) agora gera a NF-e pela fila `queue.nfe.emission`, uma única vez por pedido; após 3 falhas a mensagem vai para `queue.nfe.emission.dlq`.
+- A emissão continua **simulada** (`SefazGatewayAdapter`): as notas não têm valor fiscal.
+- `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
+
 ### Testes
-- 241 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
+- 247 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 

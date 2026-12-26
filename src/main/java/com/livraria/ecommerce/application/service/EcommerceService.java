@@ -25,6 +25,7 @@ import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
 import com.livraria.ecommerce.domain.port.out.CartRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
+import com.livraria.ecommerce.domain.port.out.PaymentEventPublisherPort;
 import com.livraria.ecommerce.domain.port.out.ShippingCalculatorPort;
 import com.livraria.ecommerce.domain.port.out.WebhookEventRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
@@ -41,7 +42,6 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockMovementRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -79,7 +79,7 @@ public class EcommerceService implements EcommerceUseCase {
     private final SpringDataStockItemRepository stockItemRepository;
     private final SpringDataStockMovementRepository stockMovementRepository;
     private final SpringDataCompanyRepository companyRepository;
-    private final RabbitTemplate rabbitTemplate;
+    private final PaymentEventPublisherPort paymentEventPublisher;
     private final ObjectMapper objectMapper;
     private final AuditUseCase auditUseCase;
 
@@ -97,7 +97,7 @@ public class EcommerceService implements EcommerceUseCase {
                             SpringDataStockItemRepository stockItemRepository,
                             SpringDataStockMovementRepository stockMovementRepository,
                             SpringDataCompanyRepository companyRepository,
-                            @Autowired(required = false) RabbitTemplate rabbitTemplate,
+                            PaymentEventPublisherPort paymentEventPublisher,
                             ObjectMapper objectMapper,
                             @Autowired(required = false) AuditUseCase auditUseCase) {
         this.cartRepository = cartRepository;
@@ -110,7 +110,7 @@ public class EcommerceService implements EcommerceUseCase {
         this.stockItemRepository = stockItemRepository;
         this.stockMovementRepository = stockMovementRepository;
         this.companyRepository = companyRepository;
-        this.rabbitTemplate = rabbitTemplate;
+        this.paymentEventPublisher = paymentEventPublisher;
         this.objectMapper = objectMapper;
         this.auditUseCase = auditUseCase;
     }
@@ -125,9 +125,9 @@ public class EcommerceService implements EcommerceUseCase {
                             SpringDataStockItemRepository stockItemRepository,
                             SpringDataStockMovementRepository stockMovementRepository,
                             SpringDataCompanyRepository companyRepository,
-                            RabbitTemplate rabbitTemplate,
+                            PaymentEventPublisherPort paymentEventPublisher,
                             ObjectMapper objectMapper) {
-        this(cartRepository, orderRepository, webhookRepository, pagarmeGateway, shippingCalculator, skuRepository, productRepository, stockItemRepository, stockMovementRepository, companyRepository, rabbitTemplate, objectMapper, null);
+        this(cartRepository, orderRepository, webhookRepository, pagarmeGateway, shippingCalculator, skuRepository, productRepository, stockItemRepository, stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper, null);
     }
 
     @Override
@@ -356,6 +356,9 @@ public class EcommerceService implements EcommerceUseCase {
         }
 
         orderRepository.save(order);
+        if (order.getStatus() == OrderStatus.PAGO) {
+            paymentEventPublisher.publishPaymentApproved(tenantId, order.getId());
+        }
 
         if (auditUseCase != null) {
             auditUseCase.recordEvent("ORDER_CREATED", "ORDER", order.getId().toString(), Map.of(
@@ -387,20 +390,12 @@ public class EcommerceService implements EcommerceUseCase {
         }
 
         // 2. Só eventos de pagamento confirmam pedido
-        boolean paymentConfirmed = PAYMENT_CONFIRMED_EVENTS.contains(eventType)
-                && confirmPayment(tenantId, eventId, eventType, readWebhookData(payload));
+        if (PAYMENT_CONFIRMED_EVENTS.contains(eventType)) {
+            confirmPayment(tenantId, eventId, eventType, readWebhookData(payload));
+        }
 
         // 3. Registrar como processado
         webhookRepository.markAsProcessed(tenantId, "PAGARME", eventId, eventType, payload);
-
-        // 4. Se RabbitMQ estiver disponível, publicar evento assíncrono para emissão de NF-e
-        if (paymentConfirmed && rabbitTemplate != null) {
-            try {
-                rabbitTemplate.convertAndSend("order.exchange", "order.payment.approved", payload);
-            } catch (Exception e) {
-                log.warn("RabbitMQ offline, notificação assíncrona postergada: {}", e.getMessage());
-            }
-        }
     }
 
     private JsonNode readWebhookData(String payload) {
@@ -411,19 +406,19 @@ public class EcommerceService implements EcommerceUseCase {
         }
     }
 
-    /** Marca como pago o pedido dono da transação, se o valor conferir. Devolve se o pedido mudou de estado. */
-    private boolean confirmPayment(UUID tenantId, String eventId, String eventType, JsonNode data) {
+    /** Marca como pago o pedido dono da transação, se o valor conferir. */
+    private void confirmPayment(UUID tenantId, String eventId, String eventType, JsonNode data) {
         Set<String> gatewayIds = extractGatewayIds(data);
         // A trava evita baixa dupla de estoque: order.paid e charge.paid chegam quase juntos, com ids diferentes.
         Order order = gatewayIds.isEmpty() ? null
                 : orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, gatewayIds).orElse(null);
         if (order == null) {
             log.warn("Webhook {} ({}) não corresponde a nenhum pedido da loja {}", eventId, eventType, tenantId);
-            return false;
+            return;
         }
         if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
             log.info("Webhook {} ({}) ignorado: pedido {} está {}", eventId, eventType, order.getOrderNumber(), order.getStatus());
-            return false;
+            return;
         }
         OrderPayment payment = order.getPayments().stream()
                 .filter(p -> gatewayIds.contains(p.getGatewayTransactionId()))
@@ -433,7 +428,7 @@ public class EcommerceService implements EcommerceUseCase {
         if (!amount.isNumber() || payment.getAmount().movePointRight(2).compareTo(amount.decimalValue()) != 0) {
             log.error("Webhook {} ({}) com valor divergente para o pedido {}: esperado {}, recebido {} centavos. Pedido NÃO foi marcado como pago.",
                     eventId, eventType, order.getOrderNumber(), payment.getAmount(), amount);
-            return false;
+            return;
         }
 
         order.markAsPaid(payment.getGatewayTransactionId());
@@ -459,7 +454,7 @@ public class EcommerceService implements EcommerceUseCase {
                     )
             );
         }
-        return true;
+        paymentEventPublisher.publishPaymentApproved(tenantId, order.getId());
     }
 
     /** Ids do gateway presentes no evento: pedido ou cobrança (data), pedido da cobrança e transações. */
@@ -644,6 +639,7 @@ public class EcommerceService implements EcommerceUseCase {
 
         order.markAsPaid(effectiveTxId);
         Order saved = orderRepository.save(order);
+        paymentEventPublisher.publishPaymentApproved(tenantId, saved.getId());
         if (auditUseCase != null) {
             auditUseCase.recordEvent("ORDER_PAYMENT_CONFIRMED", "ORDER", saved.getId().toString(), Map.of(
                     "orderNumber", saved.getOrderNumber(),

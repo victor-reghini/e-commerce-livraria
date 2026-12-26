@@ -2171,7 +2171,8 @@ sequenceDiagram
     participant Gateway as PagarmeGatewayAdapter (API V5)
     participant DB as PostgreSQL (RLS)
     participant HookCtrl as PaymentWebhookController
-    participant Queue as RabbitMQ (order.exchange)
+    participant Queue as RabbitMQ (queue.nfe.emission)
+    participant Nfe as NfeEmissionListener
 
     Note over Cliente,DB: 1. Checkout Transparente e Reserva de Estoque
     Cliente->>Ctrl: POST /api/v1/ecommerce/checkout (Itens, Frete, Pagamento PIX/Cartão)
@@ -2194,8 +2195,10 @@ sequenceDiagram
         Service->>DB: Trava o pedido pelo id da transação e confere o valor em centavos
         Service->>DB: Atualiza Order para PAGO e debita estoque real (VENDA_ECOMMERCE)
         Service->>DB: Registra evento na tabela processed_webhooks
-        Service->>Queue: Publica mensagem na fila order.payment.approved para emissão de NF-e
         Service-->>HookCtrl: 200 OK (Sucesso)
+        Service->>Queue: Após o commit, publica {tenantId, orderId}
+        Queue->>Nfe: Entrega a mensagem (3 tentativas, depois queue.nfe.emission.dlq)
+        Nfe->>DB: Trava o pedido e emite a NF-e, se ele ainda não tiver nota
     end
                     </div>
                 </div>
@@ -3596,6 +3599,9 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
                 <li><strong>Erros do cliente</strong> respondem 4xx (400/405/415/429), nunca 500.</li>
                 <li><strong>Meus Pedidos:</strong> o cliente só acessa os próprios pedidos; ações logísticas/financeiras são só da equipe.</li>
             </ul>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.1 Nota fiscal automática e fila de falhas</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">Quando um pedido passa a pago, a NF-e é emitida pela fila <code>queue.nfe.emission</code>. Após 3 falhas a mensagem vai para <code>queue.nfe.emission.dlq</code>. Para resolver: ache o pedido no log (<code>NF-e do pedido</code>), emita a nota pelo Admin (repetir é seguro) e esvazie a fila de falhas. Hoje a comunicação com a SEFAZ é <strong>simulada</strong>: as notas não têm valor fiscal.</p>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).
