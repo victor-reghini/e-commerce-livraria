@@ -10,13 +10,9 @@ updates:
       maven-tudo:
         patterns: ["*"]
     ignore:
-      # Spring Boot 4 / Spring Framework 7 é uma migração planejada à parte (card no quadro).
+      # Major do Spring Boot (4 -> 5) é migração planejada à parte; springdoc e Jackson acompanham a versão dele.
       - dependency-name: "org.springframework.boot:*"
         update-types: ["version-update:semver-major"]
-      # logstash-logback-encoder 9 passa a usar Jackson 3 (tools.jackson), que no momento tem CVEs HIGH sem correção compatível.
-      - dependency-name: "net.logstash.logback:*"
-        update-types: ["version-update:semver-major"]
-      # springdoc 3.x exige Spring Boot 4 (a aplicação nem sobe com Boot 3.5: conflito de beans do ErrorMvc).
       - dependency-name: "org.springdoc:*"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
@@ -34,7 +30,7 @@ updates:
       docker-tudo:
         patterns: ["*"]
     ignore:
-      # Troca de versão do Java (21 LTS -> 25/27) é decisão planejada junto com o Spring Boot 4.
+      # Troca de versão do Java (21 LTS -> 25 LTS) é decisão planejada à parte.
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
       # A imagem maven carrega a versão do Java na tag (…-temurin-21-alpine → …-temurin-26-alpine) e o Dependabot

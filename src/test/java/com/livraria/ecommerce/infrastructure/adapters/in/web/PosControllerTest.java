@@ -1,6 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.NfceStatus;

@@ -44,7 +44,7 @@ flowchart TB
         Trf["Traefik v3 (Let's Encrypt / Auto-SSL)"]
     end
 
-    subgraph Backend["2. Camada Backend (Java 21 LTS / Spring Boot 3.3.5)"]
+    subgraph Backend["2. Camada Backend (Java 21 LTS / Spring Boot 4.2.1)"]
         direction TB
         Filtros["Filtros HTTP (TenantFilter, MdcLoggingFilter, JwtFilter)"]
         API["REST Controllers (Inbound Adapters)"]
@@ -1172,7 +1172,7 @@ Projetado sob o princípio do **Twelve-Factor App** e **Zero Cloud-Lock-In**, pe
 
 ```
 ┌────────────────────────────────────────────────────────┐
-│             Backend Spring Boot 3.3.5                  │
+│             Backend Spring Boot 4.2.1                  │
 │                                                        │
 │  MdcLoggingFilter (tenant_id, correlation_id, user_id) │
 │                          │                             │
@@ -1343,7 +1343,7 @@ Com o **Frontend desacoplado e hospedado no Netlify**, 100% dos recursos da VPS 
 
 | Container / Serviço | Limite Memória | Reserva (Base) | Limite CPU | Otimizações Específicas Aplicadas |
 | :--- | :--- | :--- | :--- | :--- |
-| **Backend (Java 21 / Spring Boot 3)** | `1792 MB` | `1024 MB` | `1.8 vCPU` | G1GC (`MaxGCPauseMillis=100`), String Deduplication, Virtual Threads, Heap: `-Xms768m -Xmx1344m`, HikariCP: `max=10, min=4` |
+| **Backend (Java 21 / Spring Boot 4)** | `1792 MB` | `1024 MB` | `1.8 vCPU` | G1GC (`MaxGCPauseMillis=100`), String Deduplication, Virtual Threads, Heap: `-Xms768m -Xmx1344m`, HikariCP: `max=10, min=4` |
 | **PostgreSQL 16 (Alpine)** | `1536 MB` | `512 MB` | `1.5 vCPU` | `shared_buffers=384MB`, `effective_cache_size=1280MB`, `work_mem=8MB`, `random_page_cost=1.1` (NVMe), `max_conn=60` |
 | **Redis 7.2 (Alpine)** | `384 MB` | `128 MB` | `0.5 vCPU` | `--maxmemory 256mb`, política `allkeys-lru`, AOF persistente |
 | **RabbitMQ 3.13 (Alpine)** | `512 MB` | `256 MB` | `0.75 vCPU` | `RABBITMQ_VM_MEMORY_HIGH_WATERMARK=0.6`, thread pooling Erlang otimizado |

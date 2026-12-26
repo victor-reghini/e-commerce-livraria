@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **231 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -37,8 +37,22 @@ Cobertura: **229 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Maven: springdoc 2.10.2, logstash-logback-encoder 8.1, httpclient5 5.7 / httpcore5 5.5.1 (pins do Trivy), commons-io 2.22.0.
 - Não incluído: imagem `maven` com Java 26 (o projeto roda em Java 21; o Dependabot passa a ignorar essa imagem).
 
+### Build resiliente (23/12)
+- `Dockerfile`: o download/compilação Maven roda via `mvn-retry` (até 5 tentativas, espera de 15s a 60s) porque o Maven Central devolve HTTP 429 para IPs compartilhados dos runners e o Maven não repete essa resposta. Falha real de build continua falhando.
+
+### Migração para o Spring Boot 4.2.1 (26/12)
+- **Motivo:** 3 CVEs do Spring Framework 6.2 (CVE-2026-59282, CVE-2026-47889, CVE-2026-59313) só têm correção aberta no Framework 7 e bloquearam o CI da `main` e o deploy desde 23/12 (o PR #20 não chegou à produção).
+- Spring Boot 3.5.16 → 4.2.1 (Framework 7.1, Security 7.2, Hibernate 7.4, Tomcat 11, Flyway 12), springdoc 3.3.1, logstash-logback-encoder 9.0. Java continua 21.
+- **Jackson 3** (`tools.jackson`) com os padrões do Jackson 2 (`JacksonConfig`), para não mudar o contrato da API; travado por `JacksonConfigTest`.
+- RabbitMQ: starter agora é `spring-boot-starter-rabbitmq` (no Boot 4.2 o `-amqp` é AMQP 1.0); `retry.max-attempts: 3` virou `retry.max-retries: 2` (mesmas 3 tentativas).
+- `Dockerfile`: extração das camadas com `-Djarmode=tools` (o `layertools` foi removido no Boot 4).
+- Removidos os overrides de segurança do `pom.xml` e as 2 exceções do `.trivyignore`: o BOM do Boot 4.2.1 já traz versões corrigidas.
+- Sem migration nova: voltar para a imagem anterior é seguro.
+- Verificação: contrato OpenAPI idêntico; 646 chamadas e um fluxo de 52 passos comparados entre as versões, sem mudança de status; Trivy sem HIGH/CRITICAL.
+- Métricas: `lettuce_command_*` virou `lettuce_seconds` e as `*_active_seconds` do HTTP/Security não são mais expostas (nenhum alerta ou painel usa).
+
 ### Testes
-- 229 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
+- 231 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
 ---
 

@@ -1,6 +1,6 @@
 package com.livraria.ecommerce.application;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.application.service.EcommerceService;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;

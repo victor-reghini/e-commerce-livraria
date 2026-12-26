@@ -1,8 +1,8 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.mapper;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.model.tenant.Tenant;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.TenantJpaEntity;
 import org.springframework.stereotype.Component;
@@ -28,7 +28,7 @@ public class TenantEntityMapper {
         if (entity.getSettingsJson() != null && !entity.getSettingsJson().isBlank()) {
             try {
                 settings = objectMapper.readValue(entity.getSettingsJson(), new TypeReference<>() {});
-            } catch (JsonProcessingException e) {
+            } catch (JacksonException e) {
                 // fallback to empty settings
             }
         }
@@ -57,7 +57,7 @@ public class TenantEntityMapper {
         if (domain.getSettings() != null && !domain.getSettings().isEmpty()) {
             try {
                 settingsJson = objectMapper.writeValueAsString(domain.getSettings());
-            } catch (JsonProcessingException e) {
+            } catch (JacksonException e) {
                 // fallback to empty json
             }
         }

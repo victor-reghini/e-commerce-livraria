@@ -1,6 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

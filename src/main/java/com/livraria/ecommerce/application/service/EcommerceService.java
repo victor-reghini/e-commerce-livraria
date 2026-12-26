@@ -1,7 +1,7 @@
 package com.livraria.ecommerce.application.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
@@ -390,19 +390,19 @@ public class EcommerceService implements EcommerceUseCase {
             if (root.has("data")) {
                 JsonNode data = root.get("data");
                 if (data.has("id")) {
-                    txId = data.get("id").asText();
+                    txId = data.get("id").asString();
                 }
                 if (data.has("status")) {
-                    status = data.get("status").asText();
+                    status = data.get("status").asString();
                 }
                 // Se vier de uma charge
                 if (data.has("charges") && data.get("charges").isArray() && !data.get("charges").isEmpty()) {
                     JsonNode firstCharge = data.get("charges").get(0);
                     if (firstCharge.has("last_transaction") && firstCharge.get("last_transaction").has("id")) {
-                        txId = firstCharge.get("last_transaction").get("id").asText();
+                        txId = firstCharge.get("last_transaction").get("id").asString();
                     }
                     if (firstCharge.has("status")) {
-                        status = firstCharge.get("status").asText();
+                        status = firstCharge.get("status").asString();
                     }
                 }
             }

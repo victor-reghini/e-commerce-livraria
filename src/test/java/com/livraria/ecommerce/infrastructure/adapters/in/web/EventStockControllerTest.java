@@ -1,6 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.stock.EventStockDto;
 import com.livraria.ecommerce.domain.model.stock.AuditStatus;
 import com.livraria.ecommerce.domain.model.stock.BlindAudit;

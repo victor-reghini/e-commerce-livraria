@@ -1,7 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.model.catalog.BindingType;
 import com.livraria.ecommerce.domain.model.catalog.BundleItem;
 import com.livraria.ecommerce.domain.model.catalog.BundleType;
@@ -164,7 +164,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
             if (sku.getDimensions() != null) {
                 dimensionsJson = objectMapper.writeValueAsString(sku.getDimensions());
             }
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             log.warn("Erro ao serializar dimensões do SKU {}: {}", sku.getSkuCode(), e.getMessage());
         }
 
