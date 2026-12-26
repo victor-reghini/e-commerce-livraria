@@ -601,6 +601,7 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **Conta administrativa inicial temporária (45 dias):** ver §2.3. Após o prazo ela é inutilizada automaticamente.
 - **Erros do cliente são 4xx:** parâmetro/cabeçalho ausente → 400, método → 405, mídia → 415, JSON inválido → 400 (antes eram 500).
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
+- **Carrinho e checkout:** o dono é sempre o usuário do login; `customerId` enviado na chamada é ignorado. Login vencido nessas rotas responde **401** (o site renova sozinho).
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
 - **Webhook do Pagar.me** (`POST /api/v1/webhooks/pagarme`): exige prova do segredo da loja, senão **401**.

@@ -2804,7 +2804,7 @@ sequenceDiagram
                             <td><span class="method-badge method-get">GET</span></td>
                             <td class="endpoint-path">/api/v1/ecommerce/cart</td>
                             <td><span class="badge-public">PÚBLICO</span></td>
-                            <td>Obter ou inicializar carrinho de compras via sessionId ou customerId.</td>
+                            <td>Obter ou inicializar carrinho de compras: o do usuário logado (token) ou, para visitante, o da sessão (sessionId).</td>
                         </tr>
                         <tr>
                             <td><span class="method-badge method-post">POST</span></td>
@@ -3602,6 +3602,9 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.1 Nota fiscal automática e fila de falhas</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">Quando um pedido passa a pago, a NF-e é emitida pela fila <code>queue.nfe.emission</code>. Após 3 falhas a mensagem vai para <code>queue.nfe.emission.dlq</code>. Para resolver: ache o pedido no log (<code>NF-e do pedido</code>), emita a nota pelo Admin (repetir é seguro) e esvazie a fila de falhas. Hoje a comunicação com a SEFAZ é <strong>simulada</strong>: as notas não têm valor fiscal.</p>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.2 Dono do carrinho e do pedido</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">Carrinho, frete e checkout usam <strong>sempre o usuário do login</strong>; um <code>customerId</code> enviado na chamada é ignorado. Sem login, a compra é de visitante. Login vencido responde <code>401</code> e o site renova sozinho. "Meus Pedidos" usa <code>GET /api/v1/ecommerce/orders?mine=true</code> e mostra só as compras de quem está logado, inclusive para a equipe.</p>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).

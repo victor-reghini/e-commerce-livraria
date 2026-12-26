@@ -47,14 +47,14 @@ public class CartPersistenceAdapter implements CartRepositoryPort {
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Cart> findByTenantIdAndSessionId(UUID tenantId, String sessionId) {
-        return cartRepository.findByTenantIdAndSessionId(tenantId, sessionId).map(this::toDomain);
+    public Optional<Cart> findGuestCartBySessionId(UUID tenantId, String sessionId) {
+        return cartRepository.findFirstByTenantIdAndSessionIdAndCustomerIdIsNullOrderByUpdatedAtDesc(tenantId, sessionId).map(this::toDomain);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<Cart> findByTenantIdAndCustomerId(UUID tenantId, UUID customerId) {
-        return cartRepository.findByTenantIdAndCustomerId(tenantId, customerId).map(this::toDomain);
+        return cartRepository.findFirstByTenantIdAndCustomerIdOrderByUpdatedAtDesc(tenantId, customerId).map(this::toDomain);
     }
 
     @Override

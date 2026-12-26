@@ -4,6 +4,7 @@ import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
+import com.livraria.ecommerce.domain.exception.AuthenticationFailedException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
@@ -11,7 +12,9 @@ import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -51,11 +54,30 @@ public class EcommerceController {
                 .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
     }
 
+    private static UserPrincipal currentPrincipal() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getPrincipal() instanceof UserPrincipal principal ? principal : null;
+    }
+
     /** Id do usuário logado quando ele é CLIENTE da loja (que só pode ver os próprios pedidos); null para a equipe. */
     private UUID currentCustomerId() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal && principal.getRole() == UserRole.CUSTOMER) {
-            return principal.getId();
+        UserPrincipal principal = currentPrincipal();
+        return principal != null && principal.getRole() == UserRole.CUSTOMER ? principal.getId() : null;
+    }
+
+    /**
+     * Dono do carrinho/pedido: SEMPRE o usuário do token, nunca um id informado na requisição. Sem login (ou com login
+     * de outra loja) a compra é de visitante e o carrinho é o da sessão. Token presente mas inválido/vencido responde
+     * 401 para o frontend renovar o login, em vez de registrar a compra como de visitante.
+     */
+    private UUID loggedShopperId(UUID tenantId, HttpServletRequest http) {
+        UserPrincipal principal = currentPrincipal();
+        if (principal != null) {
+            return tenantId.equals(principal.getTenantId()) ? principal.getId() : null;
+        }
+        String authorization = http.getHeader(HttpHeaders.AUTHORIZATION);
+        if (authorization != null && authorization.startsWith("Bearer ")) {
+            throw new AuthenticationFailedException("Sessão expirada. Entre novamente para continuar a compra.");
         }
         return null;
     }
@@ -73,9 +95,9 @@ public class EcommerceController {
     public ResponseEntity<EcommerceDto.CartResponse> getCart(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(value = "sessionId", required = false) String sessionId,
-            @RequestParam(value = "customerId", required = false) UUID customerId) {
+            HttpServletRequest http) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        Cart cart = ecommerceUseCase.getOrCreateCart(tenantId, sessionId, customerId);
+        Cart cart = ecommerceUseCase.getOrCreateCart(tenantId, sessionId, loggedShopperId(tenantId, http));
         return ResponseEntity.ok(toCartResponse(cart));
     }
 
@@ -84,10 +106,10 @@ public class EcommerceController {
     public ResponseEntity<EcommerceDto.CartResponse> addItemToCart(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(value = "sessionId", required = false) String sessionId,
-            @RequestParam(value = "customerId", required = false) UUID customerId,
+            HttpServletRequest http,
             @Valid @RequestBody EcommerceDto.AddCartItemRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        Cart cart = ecommerceUseCase.addItemToCart(tenantId, sessionId, customerId, request.skuId(), request.quantity());
+        Cart cart = ecommerceUseCase.addItemToCart(tenantId, sessionId, loggedShopperId(tenantId, http), request.skuId(), request.quantity());
         return ResponseEntity.ok(toCartResponse(cart));
     }
 
@@ -96,11 +118,11 @@ public class EcommerceController {
     public ResponseEntity<EcommerceDto.CartResponse> updateCartItem(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(value = "sessionId", required = false) String sessionId,
-            @RequestParam(value = "customerId", required = false) UUID customerId,
+            HttpServletRequest http,
             @PathVariable UUID skuId,
             @Valid @RequestBody EcommerceDto.UpdateCartItemRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        Cart cart = ecommerceUseCase.updateCartItem(tenantId, sessionId, customerId, skuId, request.quantity());
+        Cart cart = ecommerceUseCase.updateCartItem(tenantId, sessionId, loggedShopperId(tenantId, http), skuId, request.quantity());
         return ResponseEntity.ok(toCartResponse(cart));
     }
 
@@ -109,10 +131,10 @@ public class EcommerceController {
     public ResponseEntity<EcommerceDto.CartResponse> removeCartItem(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(value = "sessionId", required = false) String sessionId,
-            @RequestParam(value = "customerId", required = false) UUID customerId,
+            HttpServletRequest http,
             @PathVariable UUID skuId) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        Cart cart = ecommerceUseCase.removeCartItem(tenantId, sessionId, customerId, skuId);
+        Cart cart = ecommerceUseCase.removeCartItem(tenantId, sessionId, loggedShopperId(tenantId, http), skuId);
         return ResponseEntity.ok(toCartResponse(cart));
     }
 
@@ -121,9 +143,9 @@ public class EcommerceController {
     public ResponseEntity<Void> clearCart(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(value = "sessionId", required = false) String sessionId,
-            @RequestParam(value = "customerId", required = false) UUID customerId) {
+            HttpServletRequest http) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        ecommerceUseCase.clearCart(tenantId, sessionId, customerId);
+        ecommerceUseCase.clearCart(tenantId, sessionId, loggedShopperId(tenantId, http));
         return ResponseEntity.noContent().build();
     }
 
@@ -131,10 +153,11 @@ public class EcommerceController {
     @Operation(summary = "Calcular frete multi-transportadora (Correios e Melhor Envio com cache Redis)")
     public ResponseEntity<List<EcommerceDto.ShippingQuoteResponse>> calculateShipping(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            HttpServletRequest http,
             @Valid @RequestBody EcommerceDto.CalculateShippingRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
         List<ShippingQuote> quotes = ecommerceUseCase.calculateShipping(
-                tenantId, request.destinationZip(), request.sessionId(), request.customerId());
+                tenantId, request.destinationZip(), request.sessionId(), loggedShopperId(tenantId, http));
         List<EcommerceDto.ShippingQuoteResponse> response = quotes.stream()
                 .map(q -> new EcommerceDto.ShippingQuoteResponse(
                         q.carrier(), q.service(), q.name(), q.price(), q.deliveryDays(), q.isAvailable(), q.error()))
@@ -146,20 +169,24 @@ public class EcommerceController {
     @Operation(summary = "Realizar Checkout transparente com Pagar.me V5 (PIX, Cartão Tokenizado ou Boleto)")
     public ResponseEntity<EcommerceDto.OrderResponse> checkout(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            HttpServletRequest http,
             @Valid @RequestBody EcommerceDto.CheckoutRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        Order order = ecommerceUseCase.checkout(tenantId, request);
+        Order order = ecommerceUseCase.checkout(tenantId, loggedShopperId(tenantId, http), request);
         return ResponseEntity.status(HttpStatus.CREATED).body(toOrderResponse(order));
     }
 
     @GetMapping("/orders")
-    @Operation(summary = "Listar pedidos do e-commerce (cliente logado: apenas os próprios pedidos; equipe: todos do tenant)")
+    @Operation(summary = "Listar pedidos do e-commerce (cliente logado: apenas os próprios pedidos; equipe: todos do tenant, "
+            + "ou só os próprios com mine=true)")
     public ResponseEntity<List<EcommerceDto.OrderResponse>> listOrders(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "false") boolean mine) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        UUID customerId = currentCustomerId();
+        UserPrincipal principal = currentPrincipal();
+        UUID customerId = mine && principal != null ? principal.getId() : currentCustomerId();
         List<Order> orders = customerId != null
                 ? ecommerceUseCase.listOrdersByCustomer(tenantId, customerId)
                 : ecommerceUseCase.listOrders(tenantId, page, size);

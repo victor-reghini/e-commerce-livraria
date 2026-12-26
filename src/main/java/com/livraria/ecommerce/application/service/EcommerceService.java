@@ -133,17 +133,24 @@ public class EcommerceService implements EcommerceUseCase {
     @Override
     @Transactional
     public Cart getOrCreateCart(UUID tenantId, String sessionId, UUID customerId) {
-        Optional<Cart> existing = Optional.empty();
-        if (customerId != null) {
-            existing = cartRepository.findByTenantIdAndCustomerId(tenantId, customerId);
+        Optional<Cart> guestCart = sessionId != null && !sessionId.isBlank()
+                ? cartRepository.findGuestCartBySessionId(tenantId, sessionId)
+                : Optional.empty();
+        if (customerId == null) {
+            return guestCart.orElseGet(() -> cartRepository.save(Cart.createNew(tenantId, sessionId, null)));
         }
-        if (existing.isEmpty() && sessionId != null && !sessionId.isBlank()) {
-            existing = cartRepository.findByTenantIdAndSessionId(tenantId, sessionId);
+        Cart cart = cartRepository.findByTenantIdAndCustomerId(tenantId, customerId)
+                .orElseGet(() -> cartRepository.save(Cart.createNew(tenantId, sessionId, customerId)));
+        // Quem entra com a compra em andamento leva o carrinho de visitante, se o da conta estiver vazio
+        if (cart.isEmpty() && guestCart.isPresent() && !guestCart.get().isEmpty()) {
+            Cart guest = guestCart.get();
+            guest.getItems().forEach(i -> cart.addItem(
+                    i.getSkuId(), i.getSkuCode(), i.getProductTitle(), i.getQuantity(), i.getUnitPrice()));
+            guest.clear();
+            cartRepository.save(guest);
+            return cartRepository.save(cart);
         }
-        return existing.orElseGet(() -> {
-            Cart newCart = Cart.createNew(tenantId, sessionId, customerId);
-            return cartRepository.save(newCart);
-        });
+        return cart;
     }
 
     @Override
@@ -230,8 +237,8 @@ public class EcommerceService implements EcommerceUseCase {
 
     @Override
     @Transactional
-    public Order checkout(UUID tenantId, EcommerceDto.CheckoutRequest request) {
-        Cart cart = getOrCreateCart(tenantId, request.sessionId(), request.customerId());
+    public Order checkout(UUID tenantId, UUID customerId, EcommerceDto.CheckoutRequest request) {
+        Cart cart = getOrCreateCart(tenantId, request.sessionId(), customerId);
         if (cart.isEmpty()) {
             throw new BusinessException("Não é possível realizar checkout de um carrinho vazio.");
         }
@@ -264,7 +271,7 @@ public class EcommerceService implements EcommerceUseCase {
 
         // Calcular frete para o checkout
         List<ShippingQuote> quotes = calculateShipping(tenantId, request.shippingAddress().zipCode(),
-                request.sessionId(), request.customerId());
+                request.sessionId(), customerId);
         ShippingQuote selectedQuote = quotes.stream()
                 .filter(q -> q.carrier() == request.shippingCarrier() && q.service() == request.shippingService())
                 .findFirst()
@@ -303,7 +310,7 @@ public class EcommerceService implements EcommerceUseCase {
                 request.shippingAddress().zipCode()
         );
 
-        Order order = Order.create(tenantId, orderNumber, request.customerId(),
+        Order order = Order.create(tenantId, orderNumber, customerId,
                 request.customerName(), request.customerEmail(), request.customerDocument(),
                 request.customerPhone(), fulfillmentCompany.getId(), BigDecimal.ZERO,
                 shippingAmount, request.shippingCarrier(), request.shippingService(),
