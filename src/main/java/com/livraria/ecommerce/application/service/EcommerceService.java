@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
@@ -53,7 +54,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -61,6 +64,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class EcommerceService implements EcommerceUseCase {
+
+    private static final Set<String> PAYMENT_CONFIRMED_EVENTS = Set.of("order.paid", "charge.paid");
 
     private static final Logger log = LoggerFactory.getLogger(EcommerceService.class);
 
@@ -381,88 +386,97 @@ public class EcommerceService implements EcommerceUseCase {
             return;
         }
 
-        // 2. Extrair dados do payload
-        try {
-            JsonNode root = objectMapper.readTree(payload);
-            String txId = null;
-            String status = null;
+        // 2. Só eventos de pagamento confirmam pedido
+        boolean paymentConfirmed = PAYMENT_CONFIRMED_EVENTS.contains(eventType)
+                && confirmPayment(tenantId, eventId, eventType, readWebhookData(payload));
 
-            if (root.has("data")) {
-                JsonNode data = root.get("data");
-                if (data.has("id")) {
-                    txId = data.get("id").asString();
-                }
-                if (data.has("status")) {
-                    status = data.get("status").asString();
-                }
-                // Se vier de uma charge
-                if (data.has("charges") && data.get("charges").isArray() && !data.get("charges").isEmpty()) {
-                    JsonNode firstCharge = data.get("charges").get(0);
-                    if (firstCharge.has("last_transaction") && firstCharge.get("last_transaction").has("id")) {
-                        txId = firstCharge.get("last_transaction").get("id").asString();
-                    }
-                    if (firstCharge.has("status")) {
-                        status = firstCharge.get("status").asString();
-                    }
-                }
+        // 3. Registrar como processado
+        webhookRepository.markAsProcessed(tenantId, "PAGARME", eventId, eventType, payload);
+
+        // 4. Se RabbitMQ estiver disponível, publicar evento assíncrono para emissão de NF-e
+        if (paymentConfirmed && rabbitTemplate != null) {
+            try {
+                rabbitTemplate.convertAndSend("order.exchange", "order.payment.approved", payload);
+            } catch (Exception e) {
+                log.warn("RabbitMQ offline, notificação assíncrona postergada: {}", e.getMessage());
             }
-
-            if ("order.paid".equalsIgnoreCase(eventType) || "charge.paid".equalsIgnoreCase(eventType) || "paid".equalsIgnoreCase(status)) {
-                if (txId != null) {
-                    // Localizar pagamento e pedido associado
-                    final String finalTxId = txId;
-                    List<Order> orders = orderRepository.findAllByTenantId(tenantId, 0, 100);
-                    for (Order order : orders) {
-                        for (OrderPayment payment : order.getPayments()) {
-                            if (finalTxId.equals(payment.getGatewayTransactionId()) || order.getOrderNumber().equals(finalTxId)) {
-                                if (order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO) {
-                                    order.markAsPaid(finalTxId);
-                                    // Liberar reserva e debitar do saldo real
-                                    releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
-                                    orderRepository.save(order);
-                                    log.info("Pedido {} marcado como PAGO via webhook Pagar.me", order.getOrderNumber());
-
-                                    if (auditUseCase != null) {
-                                        auditUseCase.recordEvent(
-                                                null,
-                                                "webhook@pagar.me",
-                                                "INTEGRATION_GATEWAY",
-                                                "127.0.0.1",
-                                                "ORDER_STATUS_GATEWAY_PAID",
-                                                "ORDER",
-                                                order.getId().toString(),
-                                                Map.of(
-                                                        "orderNumber", order.getOrderNumber(),
-                                                        "gatewayTxId", finalTxId,
-                                                        "eventType", eventType,
-                                                        "totalAmount", order.getTotalAmount()
-                                                )
-                                        );
-                                    }
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Registrar como processado
-            webhookRepository.markAsProcessed(tenantId, "PAGARME", eventId, eventType, payload);
-
-            // 4. Se RabbitMQ estiver disponível, publicar evento assíncrono para emissão de NF-e
-            if (rabbitTemplate != null) {
-                try {
-                    rabbitTemplate.convertAndSend("order.exchange", "order.payment.approved", payload);
-                } catch (Exception e) {
-                    log.warn("RabbitMQ offline, notificação assíncrona postergada: {}", e.getMessage());
-                }
-            }
-
-        } catch (Exception e) {
-            log.error("Erro ao processar payload do webhook Pagar.me: {}", e.getMessage(), e);
-            throw new BusinessException("Falha ao decodificar webhook Pagar.me: " + e.getMessage());
         }
+    }
+
+    private JsonNode readWebhookData(String payload) {
+        try {
+            return objectMapper.readTree(payload).path("data");
+        } catch (JacksonException e) {
+            throw new BusinessException("Webhook do Pagar.me com corpo em formato inválido");
+        }
+    }
+
+    /** Marca como pago o pedido dono da transação, se o valor conferir. Devolve se o pedido mudou de estado. */
+    private boolean confirmPayment(UUID tenantId, String eventId, String eventType, JsonNode data) {
+        Set<String> gatewayIds = extractGatewayIds(data);
+        // A trava evita baixa dupla de estoque: order.paid e charge.paid chegam quase juntos, com ids diferentes.
+        Order order = gatewayIds.isEmpty() ? null
+                : orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, gatewayIds).orElse(null);
+        if (order == null) {
+            log.warn("Webhook {} ({}) não corresponde a nenhum pedido da loja {}", eventId, eventType, tenantId);
+            return false;
+        }
+        if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
+            log.info("Webhook {} ({}) ignorado: pedido {} está {}", eventId, eventType, order.getOrderNumber(), order.getStatus());
+            return false;
+        }
+        OrderPayment payment = order.getPayments().stream()
+                .filter(p -> gatewayIds.contains(p.getGatewayTransactionId()))
+                .findFirst().orElseThrow();
+        // O Pagar.me informa valores em centavos
+        JsonNode amount = data.path("amount");
+        if (!amount.isNumber() || payment.getAmount().movePointRight(2).compareTo(amount.decimalValue()) != 0) {
+            log.error("Webhook {} ({}) com valor divergente para o pedido {}: esperado {}, recebido {} centavos. Pedido NÃO foi marcado como pago.",
+                    eventId, eventType, order.getOrderNumber(), payment.getAmount(), amount);
+            return false;
+        }
+
+        order.markAsPaid(payment.getGatewayTransactionId());
+        // Liberar reserva e debitar do saldo real
+        releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
+        orderRepository.save(order);
+        log.info("Pedido {} marcado como PAGO via webhook Pagar.me", order.getOrderNumber());
+
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent(
+                    null,
+                    "webhook@pagar.me",
+                    "INTEGRATION_GATEWAY",
+                    "127.0.0.1",
+                    "ORDER_STATUS_GATEWAY_PAID",
+                    "ORDER",
+                    order.getId().toString(),
+                    Map.of(
+                            "orderNumber", order.getOrderNumber(),
+                            "gatewayTxId", payment.getGatewayTransactionId(),
+                            "eventType", eventType,
+                            "totalAmount", order.getTotalAmount()
+                    )
+            );
+        }
+        return true;
+    }
+
+    /** Ids do gateway presentes no evento: pedido ou cobrança (data), pedido da cobrança e transações. */
+    private Set<String> extractGatewayIds(JsonNode data) {
+        List<JsonNode> nodes = new ArrayList<>(List.of(data, data.path("order"), data.path("last_transaction")));
+        for (JsonNode charge : data.path("charges")) {
+            nodes.add(charge);
+            nodes.add(charge.path("last_transaction"));
+        }
+        Set<String> ids = new HashSet<>();
+        for (JsonNode node : nodes) {
+            String id = node.path("id").asString("");
+            if (!id.isBlank()) {
+                ids.add(id);
+            }
+        }
+        return ids;
     }
 
     @Override

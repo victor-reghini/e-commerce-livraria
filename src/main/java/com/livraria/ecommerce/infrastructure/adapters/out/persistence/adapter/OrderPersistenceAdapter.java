@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -51,6 +52,12 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
     @Transactional(readOnly = true)
     public Optional<Order> findByTenantIdAndOrderNumber(UUID tenantId, String orderNumber) {
         return orderRepository.findByTenantIdAndOrderNumber(tenantId, orderNumber).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional
+    public Optional<Order> findByGatewayTransactionIdsForUpdate(UUID tenantId, Collection<String> gatewayTransactionIds) {
+        return orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, gatewayTransactionIds).map(this::toDomain);
     }
 
     @Override

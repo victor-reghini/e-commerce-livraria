@@ -1020,18 +1020,27 @@ sequenceDiagram
     Ctrl-->>Cliente: 201 Created (Exibe QR Code na tela)
 
     Note over HookCtrl,Queue: 2. Webhook Assíncrono de Pagamento e Idempotência
-    Gateway->>HookCtrl: POST /api/v1/webhooks/pagarme {event: "order.paid", id: "evt_123"}
+    Gateway->>HookCtrl: POST /api/v1/webhooks/pagarme {type: "order.paid", id: "hook_123"}
+    HookCtrl->>HookCtrl: Confere a prova do segredo da loja (HMAC ou Basic Auth), senão 401
     HookCtrl->>Service: processPagarmeWebhook(tenantId, eventId, payload)
-    Service->>DB: Consulta processed_webhooks (evt_123)
+    Service->>DB: Consulta processed_webhooks (hook_123)
     alt Webhook Já Processado Anteriormente
         Service-->>HookCtrl: Ignora com idempotência (200 OK)
     else Primeiro Recebimento do Webhook
+        Service->>DB: Trava o pedido pelo id da transação e confere o valor em centavos
         Service->>DB: Atualiza Order para PAGO e debita estoque real (VENDA_ECOMMERCE)
         Service->>DB: Registra evento na tabela processed_webhooks
         Service->>Queue: Publica mensagem na fila order.payment.approved para emissão de NF-e
         Service-->>HookCtrl: 200 OK (Sucesso)
     end
 ```
+
+**Decisões do webhook (26/12/2026):**
+- **Autenticação (`PagarmeWebhookAuthenticator`):** usa o `settings.pagarme.webhookSecret` da loja. A documentação pública da V5 manda "validar assinatura do webhook", mas não define cabeçalho nem algoritmo; por isso são aceitos `X-Hub-Signature: sha256=…|sha1=…` (HMAC do corpo) **ou** Basic Auth com o segredo como senha. Loja sem segredo recusa tudo (401). Quando o formato real for confirmado no painel do Pagar.me, remova o que não for usado.
+- **Quem é pago:** só `order.paid`/`charge.paid`, localizando o pedido pelo id do gateway (nunca pelo número do pedido) e conferindo o valor. Valor divergente gera `ERROR` no log e não altera o pedido.
+- **Concorrência:** `order.paid` e `charge.paid` chegam quase juntos com ids diferentes; a leitura com `PESSIMISTIC_WRITE` garante uma única baixa de estoque.
+- **Loja:** o Pagar.me não envia `X-Tenant-ID`; vale o domínio da URL ou a loja padrão, e o controller define o `TenantContext` para o RLS.
+- **Pendências:** o `PagarmeGatewayAdapter` ainda **simula** o gateway (não chama a API do Pagar.me) e a exchange `order.exchange` ainda não é declarada.
 
 #### K. Venda a Prazo / Orçamento Institucional e Trava de Inadimplência Obrigatória
 ```mermaid

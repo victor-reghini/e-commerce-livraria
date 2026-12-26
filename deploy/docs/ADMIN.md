@@ -594,6 +594,13 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Swagger/OpenAPI continua público** (decisão do dono do projeto). O que o torna seguro: quase todos os endpoints exigem autenticação,
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
+- **Webhook do Pagar.me** (`POST /api/v1/webhooks/pagarme`): exige prova do segredo da loja, senão **401**.
+  1. Gere um segredo: `openssl rand -hex 32`.
+  2. Cadastre em **Admin → Pagamentos → Segredo do Webhook** (a API nunca o devolve, só informa `hasWebhookSecret`).
+  3. No painel do Pagar.me, crie o webhook para `https://api.<base>/api/v1/webhooks/pagarme` com os eventos `order.paid` e `charge.paid` e o **mesmo segredo** (como senha, se o painel pedir usuário e senha; o usuário é livre).
+  - Recusas e divergências aparecem no log: `Webhook Pagar.me recusado` (sem segredo ou credencial errada), `não corresponde a nenhum pedido`, `valor divergente`.
+  - Trocar o segredo: cadastre o novo no Admin e logo depois no Pagar.me; o que falhar no intervalo pode ser reenviado pelo Pagar.me.
+- **`/api/v1/tenants`** (listar, criar, consultar por id/slug) é só `SUPER_ADMIN` e não devolve segredos. O lojista usa `/tenants/current`.
 - **Limite por IP na borda (ativo):** `externalTrafficPolicy: Local` (`deploy/k8s/cluster/traefik-config.yaml`) faz o Traefik enxergar o IP **real** do cliente
   (validado em 23/12 com um pod `whoami` temporário: `X-Forwarded-For` = IP público do cliente; antes era `10.42.0.1`). Sobre isso há dois `Middleware` em `deploy/k8s/app/ingress.yaml`:
   `api-ratelimit` (50 req/s por IP, rajada 200, toda a API) e `login-ratelimit` (20 req/min por IP, rajada 20, em `/api/v1/auth/**`). Excedeu → **429**.

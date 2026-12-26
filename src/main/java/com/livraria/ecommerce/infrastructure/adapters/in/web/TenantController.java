@@ -113,6 +113,7 @@ public class TenantController {
     ) {}
 
     @PostMapping
+    @PreAuthorize("hasAuthority('ROLE_SUPER_ADMIN')")
     @Operation(summary = "Cadastrar um novo tenant no ecossistema")
     public ResponseEntity<TenantDto> createTenant(@Valid @RequestBody CreateTenantRequest request) {
         TenantUseCase.CreateTenantCommand command = new TenantUseCase.CreateTenantCommand(
@@ -127,30 +128,33 @@ public class TenantController {
         );
 
         Tenant created = tenantUseCase.createTenant(command);
-        return ResponseEntity.status(HttpStatus.CREATED).body(TenantDto.fromDomain(created));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toAdminSafeDto(created));
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('ROLE_SUPER_ADMIN')")
     @Operation(summary = "Listar todos os tenants cadastrados")
     public ResponseEntity<List<TenantDto>> listAllTenants() {
         List<TenantDto> list = tenantUseCase.listAllTenants().stream()
-                .map(TenantDto::fromDomain)
+                .map(this::toAdminSafeDto)
                 .toList();
         return ResponseEntity.ok(list);
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('ROLE_SUPER_ADMIN')")
     @Operation(summary = "Buscar tenant por UUID")
     public ResponseEntity<TenantDto> getTenantById(@PathVariable UUID id) {
         Tenant tenant = tenantUseCase.getTenantById(id);
-        return ResponseEntity.ok(TenantDto.fromDomain(tenant));
+        return ResponseEntity.ok(toAdminSafeDto(tenant));
     }
 
     @GetMapping("/slug/{slug}")
+    @PreAuthorize("hasAuthority('ROLE_SUPER_ADMIN')")
     @Operation(summary = "Buscar tenant pelo slug")
     public ResponseEntity<TenantDto> getTenantBySlug(@PathVariable String slug) {
         Tenant tenant = tenantUseCase.getTenantBySlug(slug);
-        return ResponseEntity.ok(TenantDto.fromDomain(tenant));
+        return ResponseEntity.ok(toAdminSafeDto(tenant));
     }
 }
 

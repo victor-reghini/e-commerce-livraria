@@ -31,7 +31,7 @@ A plataforma foi projetada para unificar as operações digitais e presenciais d
 - **Importação em Lote via Streaming**: Ingestão de planilhas XLSX e CSV em blocos com rollback isolado por linha inválida e relatório de auditoria detalhado.
 - **Operações de Feiras & Eventos**: Remessas de estoque com romaneio de transporte, auditoria cega pós-feira com bipagem rápida e conciliação atômica no ledger de movimentações.
 - **Frente de Caixa (PDV) & Turnos**: Abertura de turno com fundo de troco, suprimentos, sangrias com trava de saldo em gaveta, fechamento cego de caixa e emissão de cupom térmico ESC/POS.
-- **Checkout Transparente Pagar.me V5**: Pagamentos via PIX instantâneo com QR Code dinâmico, Cartão de Crédito e Boleto Bancário com webhooks assíncronos e idempotência estrita.
+- **Checkout Transparente Pagar.me V5**: Pagamentos via PIX instantâneo com QR Code dinâmico, Cartão de Crédito e Boleto Bancário com webhooks autenticados pelo segredo da loja e idempotência estrita. (A chamada ao gateway ainda é simulada; ver `ARCHITECTURE.md` §J.)
 - **Venda a Prazo B2B com Trava de Inadimplência**: Emissão de orçamentos corporativos com bloqueio automático caso o cliente possua títulos ou pedidos faturados vencidos.
 - **Módulo Fiscal SEFAZ Homologado**: Emissão de NF-e (Modelo 55) e NFC-e (Modelo 65), chave de 44 dígitos com algoritmo Módulo 11, contingência offline automática, cancelamento perante SEFAZ e espelho de DANFE em HTML responsivo.
 - **Observabilidade & Compliance**: Trilha imutável de auditoria com mascaramento em tempo real (LGPD/PCI-DSS), logs JSON estruturados com MDC e métricas Prometheus integradas ao Micrometer.

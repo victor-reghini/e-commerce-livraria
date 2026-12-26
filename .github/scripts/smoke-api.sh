@@ -49,6 +49,12 @@ expect "cliente lista os próprios pedidos" 200 "$(code "$BASE/api/v1/ecommerce/
 expect "cliente NÃO despacha pedido"       403 "$(code -X POST "$BASE/api/v1/ecommerce/orders/$TENANT/ship" "${CH[@]}" -d '{"trackingCode":"x","trackingUrl":"y"}')"
 expect "cliente NÃO cria usuário"          403 "$(code -X POST "$BASE/api/v1/users" "${CH[@]}" -d '{"name":"x","email":"x@example.com","password":"Senha@12345","role":"CUSTOMER"}')"
 expect "sem token em rota protegida"       403 "$(code "$BASE/api/v1/users" -H "X-Tenant-ID: $TENANT")"
+expect "cliente NÃO lista lojas (tenants)"   403 "$(code "$BASE/api/v1/tenants" "${CH[@]}")"
+expect "cliente NÃO lê configurações da loja" 403 "$(code "$BASE/api/v1/tenants/$TENANT" "${CH[@]}")"
+
+echo "== webhook de pagamento"
+expect "webhook sem credencial é recusado" 401 "$(code -X POST "$BASE/api/v1/webhooks/pagarme" -H 'Content-Type: application/json' \
+  -H "X-Tenant-ID: $TENANT" -d '{"id":"hook_smoke","type":"order.paid","data":{"id":"inexistente","status":"paid"}}')"
 
 echo "== limitador de tentativas de login"
 last=""
