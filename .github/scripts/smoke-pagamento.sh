@@ -17,10 +17,18 @@ psql "${SMOKE_DATABASE_URL:?defina SMOKE_DATABASE_URL}" -qc \
   "INSERT INTO stock_items (tenant_id, company_id, sku_id, quantity) VALUES ('$TENANT', '$COMPANY', '$SKU', 10)"
 
 curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}"
-ORDER="$(curl -fsS -X POST "$BASE/api/v1/ecommerce/checkout" "${H[@]}" -d "{\"sessionId\":\"smoke-$RUN\",\"customerName\":\"Smoke\",
+new_order() { curl -fsS -X POST "$BASE/api/v1/ecommerce/checkout" "${H[@]}" -d "{\"sessionId\":\"$1\",\"customerName\":\"Smoke\",
   \"customerEmail\":\"smoke@example.com\",\"customerDocument\":\"12345678909\",\"shippingCarrier\":\"CORREIOS\",\"shippingService\":\"PAC\",
-  \"paymentMethod\":\"CREDIT_CARD\",\"cardToken\":\"tok_visa_smoke\",
-  \"shippingAddress\":{\"street\":\"Rua A\",\"number\":\"1\",\"neighborhood\":\"Centro\",\"city\":\"Santos\",\"state\":\"SP\",\"zipCode\":\"11000000\"}}" | jq -r .id)"
+  \"paymentMethod\":\"$2\",\"cardToken\":\"tok_visa_smoke\",
+  \"shippingAddress\":{\"street\":\"Rua A\",\"number\":\"1\",\"neighborhood\":\"Centro\",\"city\":\"Santos\",\"state\":\"SP\",\"zipCode\":\"11000000\"}}" | jq -r .id; }
+ORDER="$(new_order "smoke-$RUN" CREDIT_CARD)"
+
+# Atualizar o pedido não pode apagar itens e pagamentos (antes o PIX confirmado ficava sem itens e a NF-e saía vazia)
+curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-pix-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}"
+PIX="$(new_order "smoke-pix-$RUN" PIX)"
+curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/orders/$PIX/confirm-payment" "${H[@]}" -d '{}'
+KEPT="$(curl -fsS "$BASE/api/v1/ecommerce/orders/$PIX" "${H[@]}" | jq -r '"\(.status) \(.items|length) \(.payments|length)"')"
+if [ "$KEPT" = "PAGO 1 1" ]; then echo "  ok   pedido confirmado mantém itens e pagamentos"; else echo "  FALHA pedido confirmado: esperado 'PAGO 1 1', obtido '$KEPT'"; exit 1; fi
 
 for _ in $(seq 1 30); do
   STATUS="$(curl -fsS "$BASE/api/v1/fiscal/invoices" "${H[@]}" | jq -r --arg o "$ORDER" '[.[] | select(.orderId==$o) | .status] | join(",")')"

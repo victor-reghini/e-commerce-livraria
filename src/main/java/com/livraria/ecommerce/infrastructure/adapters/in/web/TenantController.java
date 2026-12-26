@@ -30,7 +30,6 @@ import java.util.UUID;
 @Tag(name = "Tenants", description = "Gestão de Lojistas e Configuração Multi-Tenant")
 public class TenantController {
 
-    private static final UUID DEFAULT_TENANT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
     private final TenantUseCase tenantUseCase;
 
@@ -39,10 +38,7 @@ public class TenantController {
     }
 
     private UUID resolveTenantId(String headerTenantId) {
-        if (headerTenantId != null && !headerTenantId.isBlank()) {
-            return UUID.fromString(headerTenantId.trim());
-        }
-        return TenantContext.getTenantId().orElse(DEFAULT_TENANT_ID);
+        return TenantContext.resolve(headerTenantId);
     }
 
     private TenantDto toAdminSafeDto(Tenant tenant) {

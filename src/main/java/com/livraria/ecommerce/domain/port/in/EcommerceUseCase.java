@@ -33,6 +33,9 @@ public interface EcommerceUseCase {
     List<Order> listOrders(UUID tenantId, int page, int size);
 
     /** Pedidos de um cliente específico (tela "Meus Pedidos"). */
+    /** Se o usuário tem um pedido pago (não cancelado) com o SKU, avulso ou dentro de um kit. */
+    boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId);
+
     List<Order> listOrdersByCustomer(UUID tenantId, UUID customerId);
 
     Order shipOrder(UUID tenantId, UUID orderId, String trackingCode, String trackingUrl);

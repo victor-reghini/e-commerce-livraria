@@ -42,6 +42,21 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderJpaEntity,
 
     List<OrderJpaEntity> findAllByTenantIdAndStatusOrderByCreatedAtDesc(UUID tenantId, String status);
 
+    @Query("""
+        SELECT COUNT(i) > 0
+        FROM OrderItemJpaEntity i
+        JOIN i.order o
+        WHERE o.tenantId = :tenantId
+          AND o.customerId = :customerId
+          AND o.status IN ('PAGO', 'FATURADO_A_PRAZO', 'EM_SEPARACAO', 'ENVIADO', 'ENTREGUE')
+          AND (i.skuId = :skuId
+               OR i.skuId IN (SELECT b.bundleSkuId FROM BundleItemJpaEntity b
+                              WHERE b.tenantId = :tenantId AND b.itemSkuId = :skuId))
+    """)
+    boolean hasPurchased(@Param("tenantId") UUID tenantId,
+                         @Param("customerId") UUID customerId,
+                         @Param("skuId") UUID skuId);
+
     /**
      * Trava de Inadimplência:
      * Retorna true se houver qualquer parcela/boleto não pago cuja data de vencimento seja anterior a hoje.

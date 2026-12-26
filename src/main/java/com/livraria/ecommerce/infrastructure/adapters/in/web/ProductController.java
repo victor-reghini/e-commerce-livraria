@@ -1,5 +1,11 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.access.AccessDeniedException;
+import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
+import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
 import com.livraria.ecommerce.application.dto.catalog.CatalogResponseMapper;
 import com.livraria.ecommerce.domain.model.catalog.EbookMetadata;
@@ -41,8 +47,11 @@ public class ProductController {
 
     private final CatalogUseCase catalogUseCase;
     private final BatchImportUseCase batchImportUseCase;
+    private final EcommerceUseCase ecommerceUseCase;
 
-    public ProductController(CatalogUseCase catalogUseCase, BatchImportUseCase batchImportUseCase) {
+    public ProductController(CatalogUseCase catalogUseCase, BatchImportUseCase batchImportUseCase,
+                             EcommerceUseCase ecommerceUseCase) {
+        this.ecommerceUseCase = ecommerceUseCase;
         this.catalogUseCase = catalogUseCase;
         this.batchImportUseCase = batchImportUseCase;
     }
@@ -53,7 +62,7 @@ public class ProductController {
     public ResponseEntity<CatalogDto.ProductResponse> createProduct(
             @Valid @RequestBody CatalogDto.CreateProductRequest request,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(request.tenantId(), tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         CatalogDto.CreateProductRequest scopedRequest = new CatalogDto.CreateProductRequest(
                 tenantId,
                 request.title(),
@@ -92,7 +101,7 @@ public class ProductController {
     public ResponseEntity<CatalogDto.ProductResponse> getProductBySlug(
             @PathVariable String slug,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         Product product = catalogUseCase.getProductBySlug(tenantId, slug);
         return ResponseEntity.ok(toProductResponse(product));
     }
@@ -107,8 +116,9 @@ public class ProductController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
-        List<Product> products = catalogUseCase.searchProducts(tenantId, query, categoryId, publisherId, active, page, size);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
+        List<Product> products = catalogUseCase.searchProducts(tenantId, query, categoryId, publisherId,
+                canManageCatalog() ? active : Boolean.TRUE, page, size);
         List<CatalogDto.ProductResponse> responses = products.stream()
                 .map(this::toProductResponse)
                 .toList();
@@ -130,7 +140,7 @@ public class ProductController {
             @PathVariable UUID id,
             @Valid @RequestBody CatalogDto.CreateSkuRequest request,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(request.tenantId(), tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         CatalogDto.CreateSkuRequest scopedRequest = new CatalogDto.CreateSkuRequest(
                 tenantId,
                 request.skuCode(),
@@ -182,7 +192,7 @@ public class ProductController {
             @PathVariable String barcode,
             @RequestParam(required = false) UUID companyId,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         Sku sku = catalogUseCase.getSkuByBarcode(tenantId, barcode);
         Integer stock = (companyId != null) ? catalogUseCase.calculateAvailableStock(sku.getTenantId(), companyId, sku.getId()) : null;
         return ResponseEntity.ok(toSkuResponse(sku, stock));
@@ -194,7 +204,7 @@ public class ProductController {
             @PathVariable String isbn,
             @RequestParam(required = false) UUID companyId,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         Sku sku = catalogUseCase.getSkuByIsbn(tenantId, isbn);
         Integer stock = (companyId != null) ? catalogUseCase.calculateAvailableStock(sku.getTenantId(), companyId, sku.getId()) : null;
         return ResponseEntity.ok(toSkuResponse(sku, stock));
@@ -209,17 +219,19 @@ public class ProductController {
     }
 
     @GetMapping("/skus/{skuId}/stock")
+    @PreAuthorize("hasAuthority('STOCK_READ')")
     @Operation(summary = "Consultar saldo de estoque disponível (calcula dinamicamente para Kits Virtuais)")
     public ResponseEntity<Integer> getSkuStock(
             @PathVariable UUID skuId,
             @RequestParam UUID companyId,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         int stock = catalogUseCase.calculateAvailableStock(tenantId, companyId, skuId);
         return ResponseEntity.ok(stock);
     }
 
     @GetMapping("/skus/{skuId}/fiscal-decomposition")
+    @PreAuthorize("hasAuthority('STOCK_READ')")
     @Operation(summary = "Calcular rateio fiscal proporcional de Kit para emissão de NF-e/NFC-e")
     public ResponseEntity<List<FiscalDecompositionItem>> decomposeKitFiscal(
             @PathVariable UUID skuId,
@@ -236,7 +248,7 @@ public class ProductController {
             @RequestParam String fileName,
             @RequestParam(defaultValue = "image/jpeg") String contentType,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         CatalogDto.PresignedUrlResponse response = catalogUseCase.generateCoverUploadUrl(tenantId, id, fileName, contentType);
         return ResponseEntity.ok(response);
     }
@@ -249,7 +261,7 @@ public class ProductController {
             @RequestParam String fileName,
             @RequestParam(defaultValue = "application/epub+zip") String contentType,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         CatalogDto.PresignedUrlResponse response = catalogUseCase.generateEbookUploadUrl(tenantId, skuId, fileName, contentType);
         return ResponseEntity.ok(response);
     }
@@ -261,7 +273,7 @@ public class ProductController {
             @PathVariable UUID id,
             @Valid @RequestBody CatalogDto.RegisterProductImageRequest request,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         ProductImage saved = catalogUseCase.registerProductImage(tenantId, id, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(new CatalogDto.ProductImageResponse(
                 saved.getId(), saved.getSkuId(), saved.getImageUrl(), saved.getS3Key(), saved.isPrimary(), saved.getDisplayOrder()
@@ -285,7 +297,7 @@ public class ProductController {
             @PathVariable UUID skuId,
             @Valid @RequestBody CatalogDto.RegisterSkuEbookRequest request,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         EbookMetadata saved = catalogUseCase.registerSkuEbook(tenantId, skuId, request);
         String key = saved.getFileS3Key();
         String fileName = key != null && key.contains("/") ? key.substring(key.lastIndexOf('/') + 1) : key;
@@ -295,12 +307,17 @@ public class ProductController {
     }
 
     @GetMapping("/skus/{skuId}/download-ebook-url")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Gerar link temporário pré-assinado de download para cliente com compra autorizada")
     public ResponseEntity<String> generateEbookDownloadUrl(
             @PathVariable UUID skuId,
             @RequestParam(required = false) String s3Key,
-            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        UUID tenantId = TenantContext.resolve(tenantHeader);
+        if (!canManageCatalog() && !ecommerceUseCase.hasPurchased(tenantId, principal.getId(), skuId)) {
+            throw new AccessDeniedException("Download disponível só para quem comprou este e-book, após a confirmação do pagamento.");
+        }
         String url = catalogUseCase.generateEbookDownloadUrl(tenantId, skuId, s3Key);
         return ResponseEntity.ok(url);
     }
@@ -312,31 +329,26 @@ public class ProductController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "companyId", required = false) UUID companyId,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader) throws IOException {
-        UUID tenantId = resolveTenantId(null, tenantHeader);
+        UUID tenantId = TenantContext.resolve(tenantHeader);
         CatalogDto.BatchImportResult result = batchImportUseCase.importSpreadsheet(
                 tenantId, companyId, file.getInputStream(), file.getOriginalFilename()
         );
         return ResponseEntity.ok(result);
     }
 
+    /** Rotas de leitura são públicas: preço de custo e produtos inativos só para quem gerencia o catálogo. */
+    private static boolean canManageCatalog() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> "CATALOG_WRITE".equals(a.getAuthority()));
+    }
+
     private CatalogDto.ProductResponse toProductResponse(Product product) {
-        return CatalogResponseMapper.toProductResponse(product, null);
+        CatalogDto.ProductResponse response = CatalogResponseMapper.toProductResponse(product, null);
+        return canManageCatalog() ? response : response.withoutCost();
     }
 
     private CatalogDto.SkuResponse toSkuResponse(Sku sku, Integer stock) {
-        return CatalogResponseMapper.toSkuResponse(sku, stock);
-    }
-
-    private UUID resolveTenantId(UUID explicitTenantId, String tenantHeader) {
-        if (explicitTenantId != null) {
-            return explicitTenantId;
-        }
-        if (tenantHeader != null && !tenantHeader.isBlank()) {
-            try {
-                return UUID.fromString(tenantHeader);
-            } catch (IllegalArgumentException ignored) {}
-        }
-        return TenantContext.getTenantId()
-                .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        CatalogDto.SkuResponse response = CatalogResponseMapper.toSkuResponse(sku, stock);
+        return canManageCatalog() ? response : response.withoutCost();
     }
 }

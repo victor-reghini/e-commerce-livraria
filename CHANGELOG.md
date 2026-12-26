@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **255 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **266 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -68,6 +68,19 @@ Cobertura: **255 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `GET /ecommerce/orders?mine=true`: só as próprias compras, também para a equipe.
 - Frontend: quantidades deixam de ser somadas de novo no checkout (a compra podia sair com quantidade maior que a da tela).
 
+### Isolamento entre lojas e permissões (26/12)
+- **Login só vale na própria loja:** antes, um administrador podia ler e alterar dados de outra loja trocando o `X-Tenant-ID`. Agora responde 403 (exceto `SUPER_ADMIN`).
+- **Chamada sem loja responde 400** (antes 500, ou uma loja padrão fixa). O `tenantId` do corpo é ignorado. Refresh token não autentica mais requisições.
+- **Permissões:** orçamentos, notas fiscais, filiais, estoque por SKU, decomposição fiscal e métricas passam a ser só da equipe; cliente não emite NF-e; o admin da loja passa a conseguir cancelar nota (antes ninguém conseguia).
+- **Preço de custo e produtos inativos** saem das respostas públicas do catálogo.
+- **E-book:** download só para quem comprou e pagou, avulso ou em kit (antes era público).
+- **`SUPER_ADMIN`:** só outro `SUPER_ADMIN` cria, promove ou altera um.
+- `ApiPermissionsTest` impede rota nova sem permissão explícita; `smoke-api.sh` cobre os casos acima.
+
+### Itens de pedidos e orçamentos apagados (26/12)
+- **Correção:** confirmar, enviar, entregar ou cancelar um pedido, ou avançar um orçamento, apagava do banco seus itens e pagamentos. A NF-e de pedido PIX saía sem itens e o cancelamento de pedido pago não devolvia o estoque.
+- Os itens já apagados não voltam com a correção; ela vale para as próximas atualizações.
+
 ### Emissão automática de NF-e (26/12)
 - **Correção:** o aviso de pagamento aprovado ia para uma exchange que não existia (`order.exchange`), e a fila de NF-e não tinha consumidor nem fila de falhas.
 - Pedido pago (cartão, webhook ou confirmação manual) agora gera a NF-e pela fila `queue.nfe.emission`, uma única vez por pedido; após 3 falhas a mensagem vai para `queue.nfe.emission.dlq`.
@@ -75,7 +88,7 @@ Cobertura: **255 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
 
 ### Testes
-- 255 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
+- 266 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 

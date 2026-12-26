@@ -91,12 +91,6 @@ public class TaxonomyController {
     }
 
     private UUID resolveTenantId(String tenantHeader) {
-        if (tenantHeader != null && !tenantHeader.isBlank()) {
-            try {
-                return UUID.fromString(tenantHeader);
-            } catch (IllegalArgumentException ignored) {}
-        }
-        return TenantContext.getTenantId()
-                .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        return TenantContext.resolve(tenantHeader);
     }
 }

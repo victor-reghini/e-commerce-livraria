@@ -176,7 +176,16 @@ public class CatalogDto {
             List<SkuResponse> skus,
             String coverUrl,
             List<ProductImageResponse> images
-    ) {}
+    ) {
+        /** Versão para respostas públicas: sem o preço de custo das variações. */
+        public ProductResponse withoutCost() {
+            return new ProductResponse(
+                    id, tenantId, title, subtitle, slug, synopsis, categoryId, categoryName, publisherId,
+                    publisherName, productType, active, authors,
+                    skus == null ? null : skus.stream().map(SkuResponse::withoutCost).toList(), coverUrl,
+                    images);
+        }
+    }
 
     public record AuthorResponse(
             UUID authorId,
@@ -213,7 +222,16 @@ public class CatalogDto {
             List<ProductImageResponse> images,
             EbookMetadataResponse ebookMetadata,
             List<AttachmentResponse> attachments
-    ) {}
+    ) {
+        /** Versão para respostas públicas: sem o preço de custo. */
+        public SkuResponse withoutCost() {
+            return new SkuResponse(
+                    id, tenantId, productId, skuCode, barcode, isbn, bindingType, editionYear, volume, pages,
+                    catalogingSheetText, weightGrams, dimensions, price, promotionalPrice, null, ncm, cfop,
+                    active, isBundle, isEbook, bundleItems, availableStock, coverUrl, images, ebookMetadata,
+                    attachments);
+        }
+    }
 
     public record BundleItemResponse(
             UUID itemSkuId,

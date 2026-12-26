@@ -87,6 +87,11 @@ public class JwtTokenProvider {
         }
     }
 
+    /** O refresh token só serve para renovar o login; não autentica requisições. */
+    public boolean isAccessToken(String token) {
+        return "ACCESS".equals(getClaims(token).get("token_type", String.class));
+    }
+
     public Claims getClaims(String token) {
         return Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
     }

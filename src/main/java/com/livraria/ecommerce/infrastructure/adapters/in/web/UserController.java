@@ -1,5 +1,9 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.access.AccessDeniedException;
+import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.application.dto.ChangePasswordRequest;
 import com.livraria.ecommerce.application.dto.CreateUserRequest;
 import com.livraria.ecommerce.application.dto.UpdateUserRequest;
@@ -44,6 +48,7 @@ public class UserController {
     @Operation(summary = "Cadastrar um novo usuário no tenant ativo")
     public ResponseEntity<UserDto> createUser(@Valid @RequestBody CreateUserRequest request) {
         UUID tenantId = TenantContext.getRequiredTenantId();
+        assertCanManageRole(request.role());
 
         UserManagementUseCase.CreateUserCommand command = new UserManagementUseCase.CreateUserCommand(
                 tenantId,
@@ -89,6 +94,8 @@ public class UserController {
     @Operation(summary = "Atualizar perfil e papel do usuário")
     public ResponseEntity<UserDto> updateUser(@PathVariable UUID id,
                                              @Valid @RequestBody UpdateUserRequest request) {
+        assertCanManageRole(request.role());
+        assertCanManageUser(id);
         UserManagementUseCase.UpdateUserCommand command = new UserManagementUseCase.UpdateUserCommand(
                 id,
                 request.name(),
@@ -104,6 +111,7 @@ public class UserController {
     @PreAuthorize("hasAuthority('USER_MANAGE')")
     @Operation(summary = "Ativar ou inativar usuário")
     public ResponseEntity<Void> toggleStatus(@PathVariable UUID id, @RequestParam boolean active) {
+        assertCanManageUser(id);
         userManagementUseCase.toggleUserStatus(id, active);
         return ResponseEntity.noContent().build();
     }
@@ -121,8 +129,22 @@ public class UserController {
     @PreAuthorize("hasAuthority('USER_MANAGE')")
     @Operation(summary = "Vincular filiais e unidades de eventos que o usuário pode operar")
     public ResponseEntity<Void> assignCompanies(@PathVariable UUID id, @RequestBody List<UUID> companyIds) {
+        assertCanManageUser(id);
         userManagementUseCase.assignCompanies(id, companyIds);
         return ResponseEntity.noContent().build();
     }
-}
 
+    private void assertCanManageUser(UUID id) {
+        assertCanManageRole(userManagementUseCase.getUserById(id).getRole());
+    }
+
+    /** SUPER_ADMIN acessa todas as lojas: só outro SUPER_ADMIN pode criar, promover ou alterar um. */
+    private static void assertCanManageRole(UserRole role) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean superAdmin = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+        if (role == UserRole.SUPER_ADMIN && !superAdmin) {
+            throw new AccessDeniedException("Só um SUPER_ADMIN pode criar ou alterar um usuário SUPER_ADMIN.");
+        }
+    }
+}

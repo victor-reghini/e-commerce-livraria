@@ -41,7 +41,7 @@ class TenantControllerSecretsTest {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new TenantController(useCase)).build();
 
         for (String path : List.of("/api/v1/tenants", "/api/v1/tenants/" + id, "/api/v1/tenants/slug/x", "/api/v1/tenants/current")) {
-            String body = mvc.perform(get(path)).andReturn().getResponse().getContentAsString();
+            String body = mvc.perform(get(path).header("X-Tenant-ID", id)).andReturn().getResponse().getContentAsString();
             assertThat(body).as(path).contains("hasWebhookSecret").doesNotContain("_SEGREDO");
         }
     }
