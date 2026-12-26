@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **278 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **281 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -88,6 +88,13 @@ Cobertura: **278 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - **`expectedTotal`** (opcional no checkout): a API recusa com 400, sem cobrar, se o total atual for diferente do que o cliente viu.
 - Frontend: o frete é recalculado quando o carrinho ou o CEP muda, mantendo a opção escolhida; a simulação na página do produto não altera o carrinho.
 
+### Produto desativado não é mais vendido (26/12)
+- **Correção:** quem já tinha o produto no carrinho, ou o link dele, ainda conseguia comprar depois de o produto ou a variação ser desativado.
+- Adicionar, cotar frete e finalizar respondem 400 com "Não está mais à venda: <título>". O item continua no carrinho até o cliente remover.
+- Pedidos já feitos (PIX ou boleto aguardando pagamento) seguem normalmente.
+- **Site:** a página do produto mostra "Fora de venda" com os botões desligados; carrinho e checkout mostram o motivo; a vitrine oferece a primeira variação à venda.
+- Sem migration. O PDV não mudou.
+
 ### Encerramento imediato de sessões e acesso por filial (26/12)
 - **Bloqueio, papel e filiais valem na requisição seguinte.** A API lê a situação atual do usuário no banco a cada chamada (`UserSessionStore`), em vez de confiar no que foi gravado no token (até 24 h desatualizado).
 - **"Sair" encerra a sessão no servidor.** Antes o token continuava aceito e ainda podia ser renovado; além disso, o site limpava o token antes de enviá-lo, então a saída nem chegava à API. Os outros aparelhos continuam conectados.
@@ -103,7 +110,7 @@ Cobertura: **278 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
 
 ### Testes
-- 278 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
+- 281 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 

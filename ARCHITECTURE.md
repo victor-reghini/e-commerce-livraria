@@ -1469,6 +1469,7 @@ Com `GET /orders?mine=true` a listagem traz só as compras de quem está logado,
 
 **O valor cobrado é o valor mostrado:**
 - O servidor é a fonte do preço. `EcommerceService.getOrCreateCart` atualiza os itens com o preço atual a cada leitura; a regra da promoção é única (`Sku.effectivePrice`, usada por loja, checkout e PDV).
+- Só é vendido o que está à venda: produto **e** variação ativos (`SpringDataSkuRepository.findSellableIds`). Adicionar, cotar e finalizar recusam com 400, citando os títulos; ler e remover continuam funcionando para o cliente resolver. Num kit vale a situação do próprio kit, não a dos componentes.
 - O checkout refaz a cotação. Transportadora/serviço que não existe mais responde 400, sem troca automática.
 - O frontend envia em `expectedTotal` o total que está na tela. Se preço, promoção ou frete mudaram, a API responde 400 antes de chamar o gateway e o cliente confirma o novo valor.
 - `Tenant.freeShippingThreshold()` é a fonte única do frete grátis: `shipping.freeShippingThreshold`, depois `freeShippingThreshold` e, sem configuração, R$ 150 (0 desliga).
