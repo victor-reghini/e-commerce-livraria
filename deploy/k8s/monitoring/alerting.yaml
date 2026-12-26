@@ -50,7 +50,10 @@ data:
               summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} reiniciando em loop"
               description: "{{ $value | humanize }} reinícios nos últimos 30 min (container {{ $labels.container }})."
           - alert: PodNaoPronto
-            expr: kube_pod_status_ready{condition="false", namespace=~"ecommerce|monitoring"} == 1
+            # "unless Succeeded": pod de Job concluído (minio-init, a cada deploy) nunca fica Ready e não é problema.
+            expr: |
+              (kube_pod_status_ready{condition="false", namespace=~"ecommerce|monitoring"} == 1)
+                unless on (namespace, pod) (kube_pod_status_phase{phase="Succeeded"} == 1)
             for: 10m
             labels: {severity: warning}
             annotations:

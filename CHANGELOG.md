@@ -51,6 +51,9 @@ Cobertura: **231 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Verificação: contrato OpenAPI idêntico; 646 chamadas e um fluxo de 52 passos comparados entre as versões, sem mudança de status; Trivy sem HIGH/CRITICAL.
 - Métricas: `lettuce_command_*` virou `lettuce_seconds` e as `*_active_seconds` do HTTP/Security não são mais expostas (nenhum alerta ou painel usa).
 
+### Alertas (26/12)
+- `PodNaoPronto` ignora pods de Job concluído: o `minio-init` gerava um aviso falso no Telegram cerca de 10 min depois de cada deploy.
+
 ### Testes
 - 231 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` no CI.
 
