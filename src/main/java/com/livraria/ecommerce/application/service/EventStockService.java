@@ -15,6 +15,7 @@ import com.livraria.ecommerce.domain.model.stock.TransferStatus;
 import com.livraria.ecommerce.domain.model.stock.TransferType;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.EventStockUseCase;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.livraria.ecommerce.domain.port.out.BlindAuditRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
@@ -111,6 +112,7 @@ public class EventStockService implements EventStockUseCase {
 
     @Override
     public StockTransfer createTransfer(EventStockDto.CreateTransferRequest request, UUID createdBy) {
+        BranchAccess.require(request.originCompanyId());
         UUID tenantId = getTenantId();
 
         if (request.originCompanyId().equals(request.destinationCompanyId())) {
@@ -181,8 +183,8 @@ public class EventStockService implements EventStockUseCase {
     @Override
     public StockTransfer dispatchTransfer(UUID transferId, UUID dispatchedBy) {
         UUID tenantId = getTenantId();
-        StockTransfer transfer = transferRepository.findById(transferId)
-                .orElseThrow(() -> new EntityNotFoundException("Transferência não encontrada: ", transferId));
+        StockTransfer transfer = getTransferById(transferId);
+        BranchAccess.require(transfer.getOriginCompanyId());
 
         transfer.dispatch(dispatchedBy);
 
@@ -220,8 +222,8 @@ public class EventStockService implements EventStockUseCase {
     @Override
     public StockTransfer receiveTransfer(UUID transferId, EventStockDto.ReceiveTransferRequest request, UUID receivedBy) {
         UUID tenantId = getTenantId();
-        StockTransfer transfer = transferRepository.findById(transferId)
-                .orElseThrow(() -> new EntityNotFoundException("Transferência não encontrada: ", transferId));
+        StockTransfer transfer = getTransferById(transferId);
+        BranchAccess.require(transfer.getDestinationCompanyId());
 
         Map<UUID, Integer> receivedMap = request != null ? request.receivedQuantities() : null;
         transfer.receive(receivedMap, receivedBy);
@@ -255,20 +257,25 @@ public class EventStockService implements EventStockUseCase {
     @Override
     @Transactional(readOnly = true)
     public StockTransfer getTransferById(UUID transferId) {
-        return transferRepository.findById(transferId)
+        StockTransfer transfer = transferRepository.findById(transferId)
                 .orElseThrow(() -> new EntityNotFoundException("Transferência não encontrada: ", transferId));
+        BranchAccess.require(transfer.getOriginCompanyId(), transfer.getDestinationCompanyId());
+        return transfer;
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<StockTransfer> listTransfersByCompany(UUID companyId) {
+        BranchAccess.require(companyId);
         return transferRepository.findAllByCompanyId(getTenantId(), companyId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<StockTransfer> listAllTransfers() {
-        return transferRepository.findAllByTenantId(getTenantId());
+        return transferRepository.findAllByTenantId(getTenantId()).stream()
+                .filter(t -> BranchAccess.allows(t.getOriginCompanyId(), t.getDestinationCompanyId()))
+                .toList();
     }
 
     @Override
@@ -313,6 +320,7 @@ public class EventStockService implements EventStockUseCase {
 
     @Override
     public BlindAudit createBlindAudit(EventStockDto.CreateAuditRequest request, UUID auditorId) {
+        BranchAccess.require(request.companyId());
         UUID tenantId = getTenantId();
 
         CompanyJpaEntity company = companyRepository.findById(request.companyId())
@@ -323,8 +331,7 @@ public class EventStockService implements EventStockUseCase {
 
         List<BlindAuditItem> items = new ArrayList<>();
         if (request.transferId() != null) {
-            StockTransfer transfer = transferRepository.findById(request.transferId())
-                    .orElseThrow(() -> new EntityNotFoundException("Transferência não encontrada: ", request.transferId()));
+            StockTransfer transfer = getTransferById(request.transferId());
 
             for (StockTransferItem tItem : transfer.getItems()) {
                 int expected = tItem.getQuantityDispatched() > 0 ? tItem.getQuantityDispatched() : tItem.getQuantityRequested();
@@ -348,8 +355,7 @@ public class EventStockService implements EventStockUseCase {
     @Override
     public BlindAudit scanBarcode(UUID auditId, String barcode, int quantity) {
         UUID tenantId = getTenantId();
-        BlindAudit audit = auditRepository.findById(auditId)
-                .orElseThrow(() -> new EntityNotFoundException("Conferência cega não encontrada: ", auditId));
+        BlindAudit audit = getBlindAuditById(auditId);
 
         if (barcode == null || barcode.isBlank()) {
             throw new BusinessException("Código de barras não pode ser vazio.");
@@ -375,8 +381,7 @@ public class EventStockService implements EventStockUseCase {
 
     @Override
     public BlindAudit finalizeAudit(UUID auditId) {
-        BlindAudit audit = auditRepository.findById(auditId)
-                .orElseThrow(() -> new EntityNotFoundException("Conferência cega não encontrada: ", auditId));
+        BlindAudit audit = getBlindAuditById(auditId);
 
         audit.finalizeAudit();
         return auditRepository.save(audit);
@@ -385,8 +390,7 @@ public class EventStockService implements EventStockUseCase {
     @Override
     public BlindAudit reconcileAudit(UUID auditId, UUID reconciledBy) {
         UUID tenantId = getTenantId();
-        BlindAudit audit = auditRepository.findById(auditId)
-                .orElseThrow(() -> new EntityNotFoundException("Conferência cega não encontrada: ", auditId));
+        BlindAudit audit = getBlindAuditById(auditId);
 
         audit.reconcile();
 
@@ -419,25 +423,30 @@ public class EventStockService implements EventStockUseCase {
     @Override
     @Transactional(readOnly = true)
     public BlindAudit getBlindAuditById(UUID auditId) {
-        return auditRepository.findById(auditId)
+        BlindAudit audit = auditRepository.findById(auditId)
                 .orElseThrow(() -> new EntityNotFoundException("Conferência cega não encontrada: ", auditId));
+        BranchAccess.require(audit.getCompanyId());
+        return audit;
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<BlindAudit> listBlindAuditsByCompany(UUID companyId) {
+        BranchAccess.require(companyId);
         return auditRepository.findAllByCompanyId(getTenantId(), companyId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<StockMovement> listMovementsByCompany(UUID companyId, int page, int size) {
+        BranchAccess.require(companyId);
         return movementRepository.findAllByCompanyId(getTenantId(), companyId, page, size);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Map<UUID, Integer> getAvailableStockByCompany(UUID companyId) {
+        BranchAccess.require(companyId);
         UUID tenantId = getTenantId();
         List<StockItemJpaEntity> items = stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, companyId);
         Map<UUID, Integer> availableBySku = new HashMap<>();
@@ -468,6 +477,7 @@ public class EventStockService implements EventStockUseCase {
     @Override
     @Transactional(readOnly = true)
     public EventDashboard getEventDashboard(UUID companyId) {
+        BranchAccess.require(companyId);
         UUID tenantId = getTenantId();
         CompanyJpaEntity company = companyRepository.findById(companyId)
                 .orElseThrow(() -> new EntityNotFoundException("Filial/Feira não encontrada: ", companyId));

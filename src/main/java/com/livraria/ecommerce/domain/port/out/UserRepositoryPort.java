@@ -24,4 +24,9 @@ public interface UserRepositoryPort {
     boolean isExpired(UUID userId);
 
     List<UUID> findCompanyIdsByUserId(UUID userId);
+
+    void addUserCompany(UUID userId, UUID tenantId, UUID companyId);
+
+    /** Derruba na hora todas as sessões do usuário, em todos os aparelhos. */
+    void endSessions(UUID userId);
 }

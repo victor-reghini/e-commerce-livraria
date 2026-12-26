@@ -1,9 +1,9 @@
 package com.livraria.ecommerce.application.service;
 
-import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
+import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.NfceGenerator;
 import com.livraria.ecommerce.domain.model.pos.NfceStatus;
@@ -20,6 +20,7 @@ import com.livraria.ecommerce.domain.model.stock.TransferStatus;
 import com.livraria.ecommerce.domain.model.stock.TransferType;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.PosUseCase;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.livraria.ecommerce.domain.port.out.CashShiftRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
@@ -152,6 +153,7 @@ public class PosService implements PosUseCase {
 
     @Override
     public CashShift openShift(UUID companyId, BigDecimal openingBalance, UUID cashierId) {
+        BranchAccess.require(companyId);
         UUID tenantId = getTenantId();
 
         Optional<CashShift> existing = shiftRepository.findCurrentOpenShift(tenantId, companyId, cashierId);
@@ -182,8 +184,7 @@ public class PosService implements PosUseCase {
 
     @Override
     public CashShift supplyCash(UUID shiftId, BigDecimal amount, String reason, UUID operatorId) {
-        CashShift shift = shiftRepository.findById(shiftId)
-                .orElseThrow(() -> new EntityNotFoundException("Turno de caixa não encontrado: ", shiftId));
+        CashShift shift = getShiftById(shiftId);
 
         shift.addSupply(amount, reason, operatorId);
         CashShift saved = shiftRepository.save(shift);
@@ -200,8 +201,7 @@ public class PosService implements PosUseCase {
 
     @Override
     public CashShift bleedCash(UUID shiftId, BigDecimal amount, String reason, UUID operatorId) {
-        CashShift shift = shiftRepository.findById(shiftId)
-                .orElseThrow(() -> new EntityNotFoundException("Turno de caixa não encontrado: ", shiftId));
+        CashShift shift = getShiftById(shiftId);
 
         shift.addBleed(amount, reason, operatorId);
         CashShift saved = shiftRepository.save(shift);
@@ -218,8 +218,7 @@ public class PosService implements PosUseCase {
 
     @Override
     public CashShift closeShift(UUID shiftId, BigDecimal countedCash, String notes, UUID operatorId) {
-        CashShift shift = shiftRepository.findById(shiftId)
-                .orElseThrow(() -> new EntityNotFoundException("Turno de caixa não encontrado: ", shiftId));
+        CashShift shift = getShiftById(shiftId);
 
         shift.closeBlind(countedCash, notes);
         CashShift saved = shiftRepository.save(shift);
@@ -237,30 +236,36 @@ public class PosService implements PosUseCase {
     @Override
     @Transactional(readOnly = true)
     public CashShift getShiftById(UUID shiftId) {
-        return shiftRepository.findById(shiftId)
+        CashShift shift = shiftRepository.findById(shiftId)
                 .orElseThrow(() -> new EntityNotFoundException("Turno de caixa não encontrado: ", shiftId));
+        BranchAccess.require(shift.getCompanyId());
+        return shift;
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<CashShift> getCurrentOpenShift(UUID companyId, UUID cashierId) {
+        BranchAccess.require(companyId);
         return shiftRepository.findCurrentOpenShift(getTenantId(), companyId, cashierId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<CashShift> listShifts(UUID companyId, int page, int size) {
+        BranchAccess.require(companyId);
         return shiftRepository.findAllByCompanyId(getTenantId(), companyId, page, size);
     }
 
     @Override
     public PosSale createSale(PosDto.CreateSaleRequest request, UUID cashierId) {
+        BranchAccess.require(request.companyId());
         UUID tenantId = getTenantId();
 
         // 1. Idempotência para vendas offline
         if (request.clientUuid() != null) {
             Optional<PosSale> existing = saleRepository.findByClientUuid(tenantId, request.clientUuid());
             if (existing.isPresent()) {
+                BranchAccess.require(existing.get().getCompanyId());
                 return existing.get();
             }
         }
@@ -268,8 +273,7 @@ public class PosService implements PosUseCase {
         // 2. Resolução do turno de caixa
         CashShift shift;
         if (request.shiftId() != null) {
-            shift = shiftRepository.findById(request.shiftId())
-                    .orElseThrow(() -> new EntityNotFoundException("Turno de caixa não encontrado: ", request.shiftId()));
+            shift = getShiftById(request.shiftId());
             if (shift.getStatus() != ShiftStatus.ABERTO) {
                 throw new BusinessException("Não é possível realizar venda em um turno de caixa FECHADO.");
             }
@@ -384,8 +388,7 @@ public class PosService implements PosUseCase {
     @Override
     public PosSale cancelSale(UUID saleId, String reason, UUID operatorId) {
         UUID tenantId = getTenantId();
-        PosSale sale = saleRepository.findById(saleId)
-                .orElseThrow(() -> new EntityNotFoundException("Venda não encontrada: ", saleId));
+        PosSale sale = getSaleById(saleId);
 
         sale.cancel();
 
@@ -420,19 +423,22 @@ public class PosService implements PosUseCase {
     @Override
     @Transactional(readOnly = true)
     public PosSale getSaleById(UUID saleId) {
-        return saleRepository.findById(saleId)
+        PosSale sale = saleRepository.findById(saleId)
                 .orElseThrow(() -> new EntityNotFoundException("Venda não encontrada: ", saleId));
+        BranchAccess.require(sale.getCompanyId());
+        return sale;
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<PosSale> listSalesByShift(UUID shiftId) {
-        return saleRepository.findAllByShiftId(shiftId);
+        return saleRepository.findAllByShiftId(getShiftById(shiftId).getId());
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<PosSale> listSalesByCompany(UUID companyId, int page, int size) {
+        BranchAccess.require(companyId);
         return saleRepository.findAllByCompanyId(getTenantId(), companyId, page, size);
     }
 
@@ -474,6 +480,7 @@ public class PosService implements PosUseCase {
     @Override
     @Transactional(readOnly = true)
     public PosDto.OfflineCatalogSyncResponse syncCatalog(UUID companyId, Instant updatedSince) {
+        BranchAccess.require(companyId);
         UUID tenantId = getTenantId();
         Map<UUID, BigDecimal> eventPriceBySku = resolveEventPrices(tenantId, companyId);
 

@@ -78,10 +78,7 @@ public class UserPersistenceAdapter implements UserRepositoryPort {
         jdbcTemplate.update("DELETE FROM user_companies WHERE user_id = ?", userId);
         if (companyIds != null && !companyIds.isEmpty()) {
             for (UUID companyId : companyIds) {
-                jdbcTemplate.update(
-                        "INSERT INTO user_companies (user_id, company_id, tenant_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                        userId, companyId, tenantId
-                );
+                addUserCompany(userId, tenantId, companyId);
             }
         }
     }
@@ -97,5 +94,18 @@ public class UserPersistenceAdapter implements UserRepositoryPort {
     public List<UUID> findCompanyIdsByUserId(UUID userId) {
         String sql = "SELECT company_id FROM user_companies WHERE user_id = ?";
         return jdbcTemplate.query(sql, (rs, rowNum) -> rs.getObject("company_id", UUID.class), userId);
+    }
+
+    @Override
+    public void addUserCompany(UUID userId, UUID tenantId, UUID companyId) {
+        jdbcTemplate.update(
+                "INSERT INTO user_companies (user_id, company_id, tenant_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                userId, companyId, tenantId
+        );
+    }
+
+    @Override
+    public void endSessions(UUID userId) {
+        jdbcTemplate.update("UPDATE users SET session_version = session_version + 1 WHERE id = ?", userId);
     }
 }

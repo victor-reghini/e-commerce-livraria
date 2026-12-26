@@ -10,6 +10,9 @@ import com.livraria.ecommerce.domain.port.in.AuthUseCase;
 import com.livraria.ecommerce.domain.port.out.TenantRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.UserRepositoryPort;
 import com.livraria.ecommerce.infrastructure.security.JwtTokenProvider;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore.SessionUser;
+import com.livraria.ecommerce.infrastructure.security.UserSessionStore.TokenSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,6 +26,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,6 +57,9 @@ class AuthServiceTest {
     @Mock
     private com.livraria.ecommerce.infrastructure.security.LoginAttemptLimiter loginAttemptLimiter;
 
+    @Mock
+    private UserSessionStore sessions;
+
     @InjectMocks
     private AuthService authService;
 
@@ -73,8 +80,8 @@ class AuthServiceTest {
     void shouldAuthenticateSuccessfully() {
         when(userRepository.findByEmailAndTenantId("admin@livraria.com", tenantId)).thenReturn(Optional.of(activeUser));
         when(passwordEncoder.matches("Senha@123", "$2a$10$hashedPass")).thenReturn(true);
-        when(jwtTokenProvider.generateAccessToken(eq(activeUser), anySet())).thenReturn("jwt-access-token");
-        when(jwtTokenProvider.generateRefreshToken(activeUser)).thenReturn("jwt-refresh-token");
+        when(jwtTokenProvider.generateAccessToken(eq(activeUser), anySet(), any())).thenReturn("jwt-access-token");
+        when(jwtTokenProvider.generateRefreshToken(eq(activeUser), any())).thenReturn("jwt-refresh-token");
         when(jwtTokenProvider.getExpirationSeconds()).thenReturn(86400L);
         when(jwtTokenProvider.getRefreshExpirationSeconds()).thenReturn(604800L);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -134,6 +141,60 @@ class AuthServiceTest {
 
         AuthUseCase.AuthCommand command = new AuthUseCase.AuthCommand(tenantId, "admin@livraria.com", "Senha@123");
         assertThrows(AuthenticationFailedException.class, () -> authService.authenticate(command));
+    }
+
+    private TokenSession refreshSession(boolean active) {
+        TokenSession session = new TokenSession(userId, tenantId, UUID.randomUUID(), 0);
+        when(jwtTokenProvider.validateToken("refresh")).thenReturn(true);
+        when(jwtTokenProvider.isRefreshToken("refresh")).thenReturn(true);
+        when(jwtTokenProvider.getSession("refresh")).thenReturn(session);
+        when(sessions.findActive(session)).thenReturn(active
+                ? Optional.of(new SessionUser("Admin", "admin@livraria.com", UserRole.TENANT_ADMIN, Set.of()))
+                : Optional.empty());
+        return session;
+    }
+
+    @Test
+    @DisplayName("Sessão encerrada (saída, bloqueio ou troca de senha) não renova o login")
+    void shouldNotRefreshEndedSession() {
+        refreshSession(false);
+
+        assertThrows(AuthenticationFailedException.class, () -> authService.refreshToken("refresh"));
+        verify(jwtTokenProvider, never()).generateAccessToken(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Renovar o login mantém a mesma sessão, para que sair derrube também o token renovado")
+    void shouldKeepSessionOnRefresh() {
+        TokenSession session = refreshSession(true);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(activeUser));
+
+        authService.refreshToken("refresh");
+
+        verify(jwtTokenProvider).generateAccessToken(eq(activeUser), anySet(), eq(session));
+        verify(jwtTokenProvider).generateRefreshToken(activeUser, session);
+    }
+
+    @Test
+    @DisplayName("O token de acesso não serve para renovar o login")
+    void shouldNotRefreshWithAccessToken() {
+        when(jwtTokenProvider.validateToken("acesso")).thenReturn(true);
+
+        assertThrows(AuthenticationFailedException.class, () -> authService.refreshToken("acesso"));
+    }
+
+    @Test
+    @DisplayName("Sair encerra a sessão do token; token inválido é ignorado")
+    void shouldEndSessionOnLogout() {
+        TokenSession session = new TokenSession(userId, tenantId, UUID.randomUUID(), 0);
+        when(jwtTokenProvider.validateToken("valido")).thenReturn(true);
+        when(jwtTokenProvider.getSession("valido")).thenReturn(session);
+
+        authService.logout("valido");
+        authService.logout("invalido");
+
+        verify(sessions, times(1)).revoke(eq(session), anyLong());
     }
 
     @Test

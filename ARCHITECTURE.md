@@ -1493,7 +1493,26 @@ flowchart TD
 - **Dados internos fora das respostas públicas:** `costPrice` e produtos inativos só para quem tem `CATALOG_WRITE`.
 - **E-book:** o download exige login e compra paga do SKU, avulso ou em kit (`EcommerceUseCase.hasPurchased`), ou `CATALOG_WRITE`. Pedido cancelado perde o acesso.
 - **`SUPER_ADMIN`** acessa todas as lojas, então só outro `SUPER_ADMIN` cria, promove ou altera um.
-- **Limitação conhecida:** as permissões ficam no token de acesso; bloquear um usuário ou mudar seu papel só vale quando o token vence.
+
+### 5.4.2. Sessões e filiais (26/12/2026)
+```mermaid
+flowchart TD
+  K[Token ACCESS com assinatura válida] --> Q[UserSessionStore.findActive: 1 consulta]
+  Q --> C{Conta ativa e no prazo?<br/>versão da sessão igual?<br/>sessão não encerrada?}
+  C -- não --> V[Segue sem login: rota pública funciona,<br/>rota protegida responde 403]
+  C -- sim --> U[Papel, permissões e filiais ATUAIS do banco]
+  U --> F{BranchAccess: a filial é permitida?}
+  F -- não --> N[403]
+  F -- sim --> O[Operação]
+```
+- **O token identifica, o banco autoriza.** Papel e permissões continuam no token por compatibilidade, mas a API não os usa. Custa uma consulta por chave primária a cada requisição autenticada; sem cache, porque ele atrasaria o bloqueio.
+- **Dois níveis de encerramento:** `sid` (uma sessão, no "Sair": tabela `revoked_sessions`) e `ver` (todas, ao bloquear ou trocar a senha: `users.session_version`). Ficam no PostgreSQL, e não no Redis, para que uma queda ou limpeza do cache não devolva o acesso.
+- **Refresh token:** um por sessão no Redis (`auth:refresh:<usuário>:<sid>`), só para impedir a reutilização de um token já trocado. Se o Redis cair, a renovação continua e o encerramento segue valendo.
+- **Tokens anteriores à V12** não têm `sid`/`ver`: valem como versão 0 e ganham `sid` na primeira renovação. "Sair" com um deles encerra todas as sessões do usuário.
+- **`BranchAccess`** é a regra única de filiais, chamada nos serviços de PDV, estoque, eventos e notas. `TENANT_ADMIN`, `SUPER_ADMIN`, usuários sem filial marcada e processos internos não têm restrição.
+  - Transferência: envia e despacha quem opera a origem; recebe quem opera o destino; consulta quem opera uma das duas.
+  - Evento: exige acesso à unidade do evento; retirar estoque exige acesso à origem. O gerente limitado que cria um evento é vinculado a ele.
+  - **Fora da regra, de propósito:** pedidos da loja virtual e orçamentos (são da loja, não de uma filial) e a lista de filiais (necessária para escolher o destino de uma transferência).
 
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid

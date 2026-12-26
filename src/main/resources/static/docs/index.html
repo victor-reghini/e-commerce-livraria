@@ -3624,6 +3624,15 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
                 <li>Frete grátis: sem configuração vale a partir de <strong>R$ 150</strong>. Ajuste em Admin → Frete; <code>0</code> desliga.</li>
             </ul>
 
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.5 Sessões e acesso por filial</h3>
+            <ul>
+                <li><strong>Bloquear um usuário, mudar o papel ou as filiais vale na hora</strong>, sem esperar o login vencer (Admin → Usuários).</li>
+                <li>Bloquear ou trocar a senha desconecta todos os aparelhos; "Sair" desconecta só aquele.</li>
+                <li>Gerentes e caixas operam só as filiais e eventos marcados no cadastro. <strong>Nenhum marcado = acesso a todos.</strong> Administradores sempre acessam tudo.</li>
+                <li>Filial ou evento novo precisa ser marcado para quem é limitado; quem cria o próprio evento já fica vinculado a ele.</li>
+                <li>Manutenção (desconectar uma pessoa ou todos): <code>deploy/docs/ADMIN.md</code> §13.</li>
+            </ul>
+
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).
             O prazo começa na primeira subida com o valor ativo e <em>não</em> é renovado por reinícios. Depois dele o login é recusado e uma rotina diária (03:30) inutiliza a conta (desativa, invalida a senha e anonimiza os dados; a auditoria é preservada). Crie os administradores definitivos antes do prazo.</p>
