@@ -94,11 +94,14 @@ public class Sku {
     }
 
     public BigDecimal getEffectivePrice() {
-        if (promotionalPrice != null && promotionalPrice.compareTo(BigDecimal.ZERO) > 0
-                && promotionalPrice.compareTo(price) < 0) {
-            return promotionalPrice;
-        }
-        return price;
+        return effectivePrice(price, promotionalPrice);
+    }
+
+    /** Preço de venda: o promocional, quando existe e é menor que o cheio. Regra única para loja, checkout e PDV. */
+    public static BigDecimal effectivePrice(BigDecimal price, BigDecimal promotionalPrice) {
+        boolean onSale = price != null && promotionalPrice != null
+                && promotionalPrice.signum() > 0 && promotionalPrice.compareTo(price) < 0;
+        return onSale ? promotionalPrice : price;
     }
 
     /**

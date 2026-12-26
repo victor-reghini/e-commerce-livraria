@@ -12,20 +12,24 @@ TOKEN="$(curl -fsS -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: applicati
 H=(-H "Authorization: Bearer $TOKEN" -H "X-Tenant-ID: $TENANT" -H 'Content-Type: application/json')
 
 SKU="$(curl -fsS -X POST "$BASE/api/v1/products" "${H[@]}" -d "{\"tenantId\":\"$TENANT\",\"title\":\"Smoke $RUN\",\"slug\":\"smoke-$RUN\",\"productType\":\"BOOK\",
-  \"initialSkus\":[{\"tenantId\":\"$TENANT\",\"skuCode\":\"SMK$RUN\",\"weightGrams\":300,\"price\":39.9,\"costPrice\":20,\"ncm\":\"49019900\",\"cfop\":\"5102\"}]}" | jq -r '.skus[0].id')"
+  \"initialSkus\":[{\"tenantId\":\"$TENANT\",\"skuCode\":\"SMK$RUN\",\"weightGrams\":300,\"price\":39.9,\"promotionalPrice\":29.9,\"costPrice\":20,\"ncm\":\"49019900\",\"cfop\":\"5102\"}]}" | jq -r '.skus[0].id')"
 psql "${SMOKE_DATABASE_URL:?defina SMOKE_DATABASE_URL}" -qc \
   "INSERT INTO stock_items (tenant_id, company_id, sku_id, quantity) VALUES ('$TENANT', '$COMPANY', '$SKU', 10)"
 
 curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}"
 new_order() { curl -fsS -X POST "$BASE/api/v1/ecommerce/checkout" "${H[@]}" -d "{\"sessionId\":\"$1\",\"customerName\":\"Smoke\",
   \"customerEmail\":\"smoke@example.com\",\"customerDocument\":\"12345678909\",\"shippingCarrier\":\"CORREIOS\",\"shippingService\":\"PAC\",
-  \"paymentMethod\":\"$2\",\"cardToken\":\"tok_visa_smoke\",
+  \"paymentMethod\":\"$2\",\"expectedTotal\":${3:-null},\"cardToken\":\"tok_visa_smoke\",
   \"shippingAddress\":{\"street\":\"Rua A\",\"number\":\"1\",\"neighborhood\":\"Centro\",\"city\":\"Santos\",\"state\":\"SP\",\"zipCode\":\"11000000\"}}" | jq -r .id; }
 ORDER="$(new_order "smoke-$RUN" CREDIT_CARD)"
 
 # Atualizar o pedido não pode apagar itens e pagamentos (antes o PIX confirmado ficava sem itens e a NF-e saía vazia)
 curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-pix-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}"
+# Total diferente do que o cliente viu é recusado, sem criar pedido (o curl -f falha com o 400)
+if new_order "smoke-pix-$RUN" PIX 1 >/dev/null 2>&1; then echo "  FALHA compra com total divergente foi aceita"; exit 1; else echo "  ok   total diferente do mostrado é recusado"; fi
 PIX="$(new_order "smoke-pix-$RUN" PIX)"
+PRICE="$(curl -fsS "$BASE/api/v1/ecommerce/orders/$PIX" "${H[@]}" | jq -r '.items[0].unitPrice')"
+if [ "$(jq -n "$PRICE == 29.9")" = true ]; then echo "  ok   checkout cobra o preço promocional"; else echo "  FALHA checkout cobrou $PRICE em vez de 29.9"; exit 1; fi
 curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/orders/$PIX/confirm-payment" "${H[@]}" -d '{}'
 KEPT="$(curl -fsS "$BASE/api/v1/ecommerce/orders/$PIX" "${H[@]}" | jq -r '"\(.status) \(.items|length) \(.payments|length)"')"
 if [ "$KEPT" = "PAGO 1 1" ]; then echo "  ok   pedido confirmado mantém itens e pagamentos"; else echo "  FALHA pedido confirmado: esperado 'PAGO 1 1', obtido '$KEPT'"; exit 1; fi

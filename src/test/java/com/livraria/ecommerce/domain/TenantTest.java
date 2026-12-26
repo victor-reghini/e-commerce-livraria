@@ -87,5 +87,17 @@ class TenantTest {
                 Tenant.create("slug", "Nome", null, null, null, null, null)
         );
     }
-}
 
+    @Test
+    @DisplayName("Frete grátis: a loja anuncia e o cálculo usa o mesmo limite, inclusive o padrão")
+    void freeShippingThresholdHasASingleSource() {
+        assertEquals(150.0, tenantWith(Map.of()).freeShippingThreshold());
+        assertEquals(200.0, tenantWith(Map.of("freeShippingThreshold", 99, "shipping", Map.of("freeShippingThreshold", "200"))).freeShippingThreshold());
+        assertEquals(99.0, tenantWith(Map.of("freeShippingThreshold", 99)).freeShippingThreshold());
+        assertEquals(0.0, tenantWith(Map.of("shipping", Map.of("freeShippingThreshold", 0))).freeShippingThreshold());
+    }
+
+    private Tenant tenantWith(Map<String, Object> settings) {
+        return Tenant.create("loja", "Loja Ltda", "Loja", "12345678000199", "c@loja.com", "11988887777", settings);
+    }
+}

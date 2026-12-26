@@ -8,6 +8,8 @@ import java.util.UUID;
 
 public class Tenant {
 
+    private static final double DEFAULT_FREE_SHIPPING_THRESHOLD = 150.0;
+
     private final UUID id;
     private final String slug;
     private String name;
@@ -117,5 +119,21 @@ public class Tenant {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
-}
 
+    /**
+     * Valor a partir do qual o frete é grátis (0 = desligado). Fonte única: a loja anuncia e o cálculo do frete aplica o
+     * mesmo número, inclusive o padrão de quem ainda não salvou as configurações de frete.
+     */
+    public double freeShippingThreshold() {
+        Map<String, Object> all = settings != null ? settings : Map.of();
+        Object value = all.get("shipping") instanceof Map<?, ?> shipping ? shipping.get("freeShippingThreshold") : null;
+        if (value == null) {
+            value = all.get("freeShippingThreshold");
+        }
+        try {
+            return value != null ? Math.max(0, Double.parseDouble(value.toString())) : DEFAULT_FREE_SHIPPING_THRESHOLD;
+        } catch (NumberFormatException e) {
+            return DEFAULT_FREE_SHIPPING_THRESHOLD;
+        }
+    }
+}

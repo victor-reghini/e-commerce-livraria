@@ -117,7 +117,10 @@ public class EcommerceDto {
 
             Integer installments,
             String cardToken,
-            String notes
+            String notes,
+
+            /** Total que o cliente viu na tela. Se o valor atual for outro, a compra é recusada em vez de cobrada. */
+            BigDecimal expectedTotal
     ) {}
 
     public record OrderItemResponse(

@@ -602,6 +602,8 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 - **Erros do cliente são 4xx:** parâmetro/cabeçalho ausente → 400, método → 405, mídia → 415, JSON inválido → 400 (antes eram 500).
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Carrinho e checkout:** o dono é sempre o usuário do login; `customerId` enviado na chamada é ignorado. Login vencido nessas rotas responde **401** (o site renova sozinho).
+- **Preço e frete do checkout:** valem o preço promocional e o frete do momento da confirmação. Se mudarem com o cliente na tela, a compra é recusada com "O valor da compra mudou" e ele confirma o novo total.
+  Frete grátis: loja sem configuração usa **R$ 150**; ajuste ou desligue (0) em **Admin → Frete**.
 - **Isolamento entre lojas:** o login só vale na própria loja; `X-Tenant-ID` de outra responde **403** (log: `Acesso entre lojas recusado`). Chamada pública sem a loja responde **400**.
 - **O que cada papel acessa:**
 

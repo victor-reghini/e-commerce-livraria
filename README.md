@@ -4,7 +4,7 @@
 [![Java 21 LTS](https://img.shields.io/badge/Java-21%20LTS-orange.svg)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2.1-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-v2-blue.svg)](https://docs.docker.com/compose/)
-[![Tests Passing](https://img.shields.io/badge/Tests-266%20passed-success.svg)](#8-executando-os-testes)
+[![Tests Passing](https://img.shields.io/badge/Tests-270%20passed-success.svg)](#8-executando-os-testes)
 [![Architecture](https://img.shields.io/badge/Architecture-Clean%20%2F%20Hexagonal-purple.svg)](ARCHITECTURE.md)
 
 Repositório central de **Backend e Infraestrutura Portátil** da nova plataforma de e-commerce, frente de caixa (PDV) e gestão para livrarias e varejo em geral, desenvolvida sob os princípios da **Clean Architecture (Hexagonal)** com **Java 21 LTS**, **Virtual Threads (Project Loom)** e isolamento de dados estrito por **PostgreSQL Row-Level Security (RLS)**.
@@ -170,7 +170,7 @@ mvn test
 ```
 
 > **Status Atual da Suíte de Testes:**
-> - **Total de testes:** 266 testes automatizados
+> - **Total de testes:** 270 testes automatizados
 > - **Erros:** 0
 > - **Falhas:** 0
 > - **Ignorados/Pulados:** 0
