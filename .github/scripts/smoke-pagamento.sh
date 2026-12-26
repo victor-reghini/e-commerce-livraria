@@ -27,6 +27,13 @@ ORDER="$(new_order "smoke-$RUN" CREDIT_CARD)"
 curl -fsS -o /dev/null -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-pix-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}"
 # Total diferente do que o cliente viu é recusado, sem criar pedido (o curl -f falha com o 400)
 if new_order "smoke-pix-$RUN" PIX 1 >/dev/null 2>&1; then echo "  FALHA compra com total divergente foi aceita"; exit 1; else echo "  ok   total diferente do mostrado é recusado"; fi
+# Produto desativado: quem já o tinha no carrinho não finaliza, e ninguém mais adiciona
+activate() { psql "$SMOKE_DATABASE_URL" -qc "UPDATE products SET active=$1 WHERE id=(SELECT product_id FROM skus WHERE id='$SKU')"; }
+activate false
+if new_order "smoke-pix-$RUN" PIX >/dev/null 2>&1; then echo "  FALHA produto desativado foi vendido"; exit 1; else echo "  ok   produto desativado não é vendido"; fi
+ADD="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/ecommerce/cart/items?sessionId=smoke-ina-$RUN" "${H[@]}" -d "{\"skuId\":\"$SKU\",\"quantity\":1}")"
+if [ "$ADD" = 400 ]; then echo "  ok   produto desativado não entra no carrinho"; else echo "  FALHA adicionar produto desativado respondeu $ADD"; exit 1; fi
+activate true
 PIX="$(new_order "smoke-pix-$RUN" PIX)"
 PRICE="$(curl -fsS "$BASE/api/v1/ecommerce/orders/$PIX" "${H[@]}" | jq -r '.items[0].unitPrice')"
 if [ "$(jq -n "$PRICE == 29.9")" = true ]; then echo "  ok   checkout cobra o preço promocional"; else echo "  FALHA checkout cobrou $PRICE em vez de 29.9"; exit 1; fi

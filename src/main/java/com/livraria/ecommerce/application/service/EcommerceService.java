@@ -156,6 +156,22 @@ public class EcommerceService implements EcommerceUseCase {
         }
     }
 
+    /** O produto pode ter sido desativado depois de entrar no carrinho. */
+    private void requireSellable(Cart cart) {
+        List<UUID> sellable = skuRepository.findSellableIds(cart.getItems().stream().map(CartItem::getSkuId).toList());
+        List<String> unavailable = cart.getItems().stream()
+                .filter(item -> !sellable.contains(item.getSkuId()))
+                .map(CartItem::getProductTitle).distinct().toList();
+        if (!unavailable.isEmpty()) {
+            throw noLongerAvailable(unavailable);
+        }
+    }
+
+    private static BusinessException noLongerAvailable(List<String> titles) {
+        return new BusinessException("Não está mais à venda: " + String.join(", ", titles)
+                + ". Remova do carrinho para continuar a compra.");
+    }
+
     private Cart loadCart(UUID tenantId, String sessionId, UUID customerId) {
         Optional<Cart> guestCart = sessionId != null && !sessionId.isBlank()
                 ? cartRepository.findGuestCartBySessionId(tenantId, sessionId)
@@ -185,6 +201,9 @@ public class EcommerceService implements EcommerceUseCase {
                 .orElseThrow(() -> new BusinessException("SKU não encontrado com ID: " + skuId));
         ProductJpaEntity product = productRepository.findById(sku.getProductId())
                 .orElseThrow(() -> new BusinessException("Produto não encontrado para o SKU: " + skuId));
+        if (!sku.isActive() || !product.isActive()) {
+            throw noLongerAvailable(List.of(product.getTitle()));
+        }
 
         cart.addItem(sku.getId(), sku.getSkuCode(), product.getTitle(), quantity,
                 Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice()));
@@ -222,6 +241,7 @@ public class EcommerceService implements EcommerceUseCase {
         if (cart.isEmpty()) {
             throw new BusinessException("Carrinho vazio. Adicione itens antes de calcular o frete.");
         }
+        requireSellable(cart);
 
         // Buscar CEP de origem da Matriz ou empresa padrão do tenant
         String originZip = companyRepository.findAllByTenantId(tenantId).stream()
@@ -267,6 +287,7 @@ public class EcommerceService implements EcommerceUseCase {
         if (cart.isEmpty()) {
             throw new BusinessException("Não é possível realizar checkout de um carrinho vazio.");
         }
+        requireSellable(cart);
 
         // Determinar Empresa de Origem (Matriz de fulfillment e-commerce)
         CompanyJpaEntity fulfillmentCompany = companyRepository.findAllByTenantId(tenantId).stream()

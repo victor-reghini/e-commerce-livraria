@@ -33,6 +33,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -92,8 +94,8 @@ class EcommerceServiceTest {
         when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
         when(cartRepository.save(any(Cart.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-1").price(new BigDecimal("99.90")).build();
-        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("Clean Architecture").build();
+        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-1").price(new BigDecimal("99.90")).active(true).build();
+        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("Clean Architecture").active(true).build();
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
         when(productRepository.findById(productId)).thenReturn(Optional.of(prod));
 
@@ -148,6 +150,7 @@ class EcommerceServiceTest {
 
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).weightGrams(500).build();
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of(skuId));
 
         List<ShippingQuote> quotes = List.of(
                 ShippingQuote.available(ShippingCarrier.CORREIOS, ShippingService.SEDEX, "SEDEX", new BigDecimal("25.00"), 2),
@@ -176,6 +179,7 @@ class EcommerceServiceTest {
 
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).skuCode("SKU-1").price(new BigDecimal("80.00")).weightGrams(400).build();
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of(skuId));
 
         when(shippingCalculator.calculate(any(), any(), any(), anyInt(), anyDouble(), anyDouble(), anyDouble(), any()))
                 .thenReturn(List.of(ShippingQuote.available(ShippingCarrier.CORREIOS, ShippingService.SEDEX, "SEDEX", new BigDecimal("20.00"), 2)));
@@ -218,6 +222,7 @@ class EcommerceServiceTest {
 
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).skuCode("SKU-1").price(new BigDecimal("100.00")).weightGrams(400).build();
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of(skuId));
 
         when(shippingCalculator.calculate(any(), any(), any(), anyInt(), anyDouble(), anyDouble(), anyDouble(), any()))
                 .thenReturn(List.of(ShippingQuote.available(ShippingCarrier.CORREIOS, ShippingService.SEDEX, "SEDEX", BigDecimal.ZERO, 1)));
@@ -255,6 +260,7 @@ class EcommerceServiceTest {
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).skuCode("SKU-1").price(new BigDecimal("50.00"))
                 .promotionalPrice(new BigDecimal("30.00")).weightGrams(400).build();
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of(skuId));
         when(skuRepository.findAllById(any())).thenReturn(List.of(sku));
         when(shippingCalculator.calculate(any(), any(), any(), anyInt(), anyDouble(), anyDouble(), anyDouble(), any()))
                 .thenReturn(List.of(
@@ -298,6 +304,40 @@ class EcommerceServiceTest {
         assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("frete");
         verifyNoInteractions(pagarmeGateway, orderRepository);
+    }
+
+    @Test
+    @DisplayName("Produto desativado depois de entrar no carrinho não é cotado nem cobrado")
+    void refusesProductDeactivatedAfterEnteringCart() {
+        Cart cart = Cart.createNew(tenantId, "sess_1", null);
+        cart.addItem(skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of());
+        EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest("sess_1", "Cliente", "cliente@email.com",
+                "123.456.789-00", null, new EcommerceDto.ShippingAddressDto("Rua A", "10", null, "Bairro", "Cidade", "SP", "01001-000"),
+                ShippingCarrier.CORREIOS, ShippingService.PAC, EcommercePaymentMethod.PIX, 1, null, null, null);
+
+        assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Não está mais à venda: Livro");
+        assertThatThrownBy(() -> ecommerceService.calculateShipping(tenantId, "01310-100", "sess_1", null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Não está mais à venda: Livro");
+        verifyNoInteractions(pagarmeGateway, orderRepository, shippingCalculator);
+    }
+
+    @ParameterizedTest(name = "variação ativa={0}, produto ativo={1}")
+    @CsvSource({"false,true", "true,false"})
+    @DisplayName("Produto ou variação desativados não entram no carrinho")
+    void refusesInactiveProductInCart(boolean skuActive, boolean productActive) {
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1"))
+                .thenReturn(Optional.of(Cart.createNew(tenantId, "sess_1", null)));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(
+                SkuJpaEntity.builder().id(skuId).productId(productId).price(BigDecimal.TEN).active(skuActive).build()));
+        when(productRepository.findById(productId)).thenReturn(Optional.of(
+                ProductJpaEntity.builder().id(productId).title("Livro").active(productActive).build()));
+
+        assertThatThrownBy(() -> ecommerceService.addItemToCart(tenantId, "sess_1", null, skuId, 1))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Livro");
+        verify(cartRepository, never()).save(any());
     }
 
     @Test

@@ -3621,6 +3621,7 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
                 <li>Carrinho e checkout usam sempre o preço atual do catálogo, com a promoção.</li>
                 <li>O site envia em <code>expectedTotal</code> o total mostrado; se o valor atual for outro, a API responde <code>400</code> sem cobrar e o cliente confirma de novo.</li>
                 <li>Frete que não está mais disponível é recusado, nunca trocado por outro.</li>
+                <li>Produto ou variação desativados não são vendidos, nem para quem já os tinha no carrinho. Pedidos já feitos seguem normalmente.</li>
                 <li>Frete grátis: sem configuração vale a partir de <strong>R$ 150</strong>. Ajuste em Admin → Frete; <code>0</code> desliga.</li>
             </ul>
 
