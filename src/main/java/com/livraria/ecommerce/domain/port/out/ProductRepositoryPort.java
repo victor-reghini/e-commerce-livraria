@@ -12,6 +12,7 @@ public interface ProductRepositoryPort {
     Optional<Product> findBySlug(UUID tenantId, String slug);
     List<Product> search(UUID tenantId, String query, UUID categoryId, UUID publisherId, Boolean active, int page, int size);
     long countSearch(UUID tenantId, String query, UUID categoryId, UUID publisherId, Boolean active);
+    void setActive(UUID id, boolean active);
     void deleteById(UUID id);
 }
 

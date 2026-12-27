@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **281 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **283 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -88,6 +88,12 @@ Cobertura: **281 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - **`expectedTotal`** (opcional no checkout): a API recusa com 400, sem cobrar, se o total atual for diferente do que o cliente viu.
 - Frontend: o frete é recalculado quando o carrinho ou o CEP muda, mantendo a opção escolhida; a simulação na página do produto não altera o carrinho.
 
+### Desativar e reativar pelo Catálogo (26/12)
+- Botão na lista do Catálogo para desativar e reativar livros, kits e variações, com a situação visível e filtro "Desativados". Antes a tela só fazia isso com kits.
+- API: `PATCH /products/{id}/status?active=` e `PATCH /products/skus/{skuId}/status?active=`. Mudam só a situação, com registro na auditoria. Num kit, a variação acompanha.
+- **Correção (site):** editar um livro na tela **reativava** o produto desativado e **apagava** o subtítulo e os autores; editar um kit apagava também a editora. O que já foi apagado não volta sozinho: é preciso preencher de novo.
+- Sem migration.
+
 ### Produto desativado não é mais vendido (26/12)
 - **Correção:** quem já tinha o produto no carrinho, ou o link dele, ainda conseguia comprar depois de o produto ou a variação ser desativado.
 - Adicionar, cotar frete e finalizar respondem 400 com "Não está mais à venda: <título>". O item continua no carrinho até o cliente remover.
@@ -110,7 +116,7 @@ Cobertura: **281 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - `smoke-pagamento.sh` no CI valida o caminho com PostgreSQL e RabbitMQ reais.
 
 ### Testes
-- 281 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
+- 283 testes unitários (+ `GlobalExceptionHandlerTest`, `EcommerceControllerOrderScopeTest`, casos novos em `AuthServiceTest`) e `smoke-api.sh` + `smoke-pagamento.sh` no CI.
 
 ---
 

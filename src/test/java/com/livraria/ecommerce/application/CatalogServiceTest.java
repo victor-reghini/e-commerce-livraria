@@ -100,6 +100,36 @@ class CatalogServiceTest {
     }
 
     @Test
+    @DisplayName("Desativar livro não mexe nas variações nem regrava os outros dados")
+    void deactivatesOnlyTheBook() {
+        Product book = Product.create(tenantId, null, null, "Livro", null, null, null, ProductType.BOOK);
+        book.addSku(mock(Sku.class));
+        when(productRepository.findById(book.getId())).thenReturn(Optional.of(book));
+
+        catalogService.setProductActive(book.getId(), false);
+
+        verify(productRepository).setActive(book.getId(), false);
+        verify(productRepository, never()).save(any());
+        verifyNoInteractions(skuRepository);
+    }
+
+    @Test
+    @DisplayName("Desativar e reativar kit leva a variação junto")
+    void kitStatusFollowsItsSku() {
+        Product kit = Product.create(tenantId, null, null, "Kit", null, null, null, ProductType.BUNDLE);
+        UUID skuId = UUID.randomUUID();
+        Sku sku = mock(Sku.class);
+        when(sku.getId()).thenReturn(skuId);
+        kit.addSku(sku);
+        when(productRepository.findById(kit.getId())).thenReturn(Optional.of(kit));
+
+        catalogService.setProductActive(kit.getId(), true);
+
+        verify(productRepository).setActive(kit.getId(), true);
+        verify(skuRepository).setActive(skuId, true);
+    }
+
+    @Test
     void shouldUpdateProductSuccessfully() {
         UUID productId = UUID.randomUUID();
         Product product = Product.create(tenantId, null, null, "Old Title", null, null, null, ProductType.BOOK);

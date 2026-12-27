@@ -132,6 +132,12 @@ public class ProductPersistenceAdapter implements ProductRepositoryPort {
 
     @Override
     @Transactional
+    public void setActive(UUID id, boolean active) {
+        productRepository.setActive(id, active);
+    }
+
+    @Override
+    @Transactional
     public void deleteById(UUID id) {
         List<Sku> skus = skuRepository.findAllByProductId(id);
         for (Sku sku : skus) {

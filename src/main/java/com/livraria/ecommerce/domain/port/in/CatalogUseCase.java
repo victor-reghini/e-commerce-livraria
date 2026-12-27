@@ -20,6 +20,9 @@ public interface CatalogUseCase {
 
     Product updateProduct(UUID productId, CatalogDto.UpdateProductRequest request);
 
+    /** Coloca ou tira o produto da loja sem alterar os demais dados. Num kit, a variação acompanha. */
+    void setProductActive(UUID productId, boolean active);
+
     Product getProductById(UUID productId);
 
     Product getProductBySlug(UUID tenantId, String slug);
@@ -33,6 +36,9 @@ public interface CatalogUseCase {
     Sku addSku(UUID productId, CatalogDto.CreateSkuRequest request);
 
     Sku updateSku(UUID skuId, CatalogDto.UpdateSkuRequest request);
+
+    /** Coloca ou tira a variação da venda sem alterar os demais dados. */
+    void setSkuActive(UUID skuId, boolean active);
 
     Sku getSkuById(UUID skuId);
 

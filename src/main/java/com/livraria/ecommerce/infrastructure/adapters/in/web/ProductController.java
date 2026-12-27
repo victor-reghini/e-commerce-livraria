@@ -25,6 +25,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -87,6 +88,14 @@ public class ProductController {
             @Valid @RequestBody CatalogDto.UpdateProductRequest request) {
         Product updated = catalogUseCase.updateProduct(id, request);
         return ResponseEntity.ok(toProductResponse(updated));
+    }
+
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyAuthority('CATALOG_WRITE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Colocar ou tirar o produto de venda na loja (num kit, a variação acompanha)")
+    public ResponseEntity<Void> setProductActive(@PathVariable UUID id, @RequestParam boolean active) {
+        catalogUseCase.setProductActive(id, active);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{id}")
@@ -174,6 +183,14 @@ public class ProductController {
             @Valid @RequestBody CatalogDto.UpdateSkuRequest request) {
         Sku updated = catalogUseCase.updateSku(skuId, request);
         return ResponseEntity.ok(toSkuResponse(updated, null));
+    }
+
+    @PatchMapping("/skus/{skuId}/status")
+    @PreAuthorize("hasAnyAuthority('CATALOG_WRITE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Colocar ou tirar a variação (SKU) de venda, na loja e no PDV")
+    public ResponseEntity<Void> setSkuActive(@PathVariable UUID skuId, @RequestParam boolean active) {
+        catalogUseCase.setSkuActive(skuId, active);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/skus/{skuId}")

@@ -2,6 +2,7 @@ package com.livraria.ecommerce.infrastructure.adapters.out.persistence.repositor
 
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -24,5 +25,8 @@ public interface SpringDataSkuRepository extends JpaRepository<SkuJpaEntity, UUI
         WHERE s.id IN :ids AND s.active = true AND p.active = true
         """)
     List<UUID> findSellableIds(@Param("ids") List<UUID> ids);
-}
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE SkuJpaEntity e SET e.active = :active, e.updatedAt = CURRENT_TIMESTAMP WHERE e.id = :id")
+    void setActive(@Param("id") UUID id, @Param("active") boolean active);
+}

@@ -16,6 +16,7 @@ import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.model.catalog.ProductAuthor;
 import com.livraria.ecommerce.domain.model.catalog.ProductImage;
 import com.livraria.ecommerce.domain.model.catalog.Publisher;
+import com.livraria.ecommerce.domain.model.catalog.ProductType;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.EbookMetadataJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductImageJpaEntity;
@@ -192,6 +193,23 @@ public class CatalogService implements CatalogUseCase {
             ));
         }
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public void setProductActive(UUID productId, boolean active) {
+        Product product = getProductById(productId);
+        productRepository.setActive(productId, active);
+        // A tela de kits trata kit e variação como uma coisa só; separados, o kit reativado não voltaria a ser vendido
+        if (product.getProductType() == ProductType.BUNDLE || product.getSkus().stream().anyMatch(Sku::isBundle)) {
+            product.getSkus().forEach(sku -> skuRepository.setActive(sku.getId(), active));
+        }
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent("PRODUCT_UPDATED", "PRODUCT", productId.toString(), Map.of(
+                    "title", product.getTitle(),
+                    "active", active
+            ));
+        }
     }
 
     @Override
@@ -427,6 +445,19 @@ public class CatalogService implements CatalogUseCase {
         }
 
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public void setSkuActive(UUID skuId, boolean active) {
+        Sku sku = getSkuById(skuId);
+        skuRepository.setActive(skuId, active);
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent("SKU_UPDATE", "SKU", skuId.toString(), Map.of(
+                    "skuCode", sku.getSkuCode(),
+                    "active", active
+            ));
+        }
     }
 
     @Override
