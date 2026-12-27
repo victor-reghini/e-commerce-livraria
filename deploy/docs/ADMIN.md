@@ -534,7 +534,7 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
   4. Cluster com 3 nós (k3s HA) para sobreviver à perda de uma máquina.
 - **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
   `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
-  exporters de PostgreSQL, Redis, RabbitMQ e MinIO e um **vigia externo** (se o VPS inteiro cair, quem avisaria? ver §12.4).
+  exporters de PostgreSQL, Redis, RabbitMQ e MinIO. Se o VPS inteiro cair, quem avisa é o **vigia externo** (§12.4).
 - **Spring Boot 4.2 / Java 21** (migrado em 26/12/2026). O `.trivyignore` está vazio. Próximo passo possível: Java 25 LTS.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.
@@ -587,9 +587,40 @@ Android/iOS só entregam push com tela bloqueada através do FCM/APNs. Caminhos 
 (4) **SMS por modem GSM USB** no servidor de casa: 100% independente de terceiros de internet (só a operadora). O Alertmanager já fala webhook,
 então qualquer um deles entra como um novo `receiver` sem mexer nas regras — por isso o Telegram é um bom começo.
 
-### 12.4 Vigia externo (pendente)
-Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer no servidor de casa que, a cada minuto, testa
-`https://api.<base>/actuator/health` e o `Watchdog` (`/api/v1/alerts` do Alertmanager via túnel) e manda mensagem direta ao Telegram por conta própria.
+### 12.4 Vigia externo
+Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Por isso um timer do systemd no **nuctuc-server** (servidor de casa, §14) testa
+a cada minuto, pela internet, a API (`/actuator/health/readiness`) e a loja no Netlify, e manda a mensagem **direto ao Telegram**, sem passar pelo VPS.
+
+| Situação | O que acontece |
+|---|---|
+| 3 falhas seguidas (cerca de 3 min) | 🔴 com o alvo e o diagnóstico: "o servidor inteiro não responde" ou "o servidor responde, mas a aplicação não" |
+| continua fora | repete a cada 1 h |
+| voltou | 🟢 com o tempo que ficou fora |
+| falta internet em casa | a rodada é ignorada (não acusa o VPS) |
+| Telegram não respondeu | tenta de novo no minuto seguinte |
+| tudo bem | ✅ uma mensagem por semana. **Se ela parar de chegar, o próprio vigia parou** |
+
+Fica no `nuctuc-server`, e não no `home-server`, porque este passa semanas desligado e tem memória defeituosa.
+
+**Instalar ou atualizar** (no nuctuc-server, com o usuário comum; fonte em `deploy/vigia/`):
+```bash
+mkdir -p ~/.config/ecommerce-vigia
+cp deploy/vigia/env.example ~/.config/ecommerce-vigia/env   # preencha com o mesmo bot e chat do §12.2; nunca no git nem no chat
+deploy/vigia/instalar.sh                                    # envia uma mensagem de teste e liga o timer
+sudo loginctl enable-linger $USER                           # uma vez: mantém o vigia rodando sem ninguém logado e após reiniciar
+```
+**Operar:**
+```bash
+~/ecommerce-vigia/vigia.sh status                           # situação de cada alvo
+~/ecommerce-vigia/vigia.sh teste                            # mensagem de teste
+journalctl --user -u ecommerce-vigia.service -n 20
+systemctl --user stop ecommerce-vigia.timer                 # pausar (manutenção); "start" religa
+```
+Alvos, número de falhas e intervalo de repetição ficam em `~/.config/ecommerce-vigia/env`. **Trocou o bot ou o token (§12.2)? Atualize também esse arquivo.**
+`deploy/vigia/testar.sh` testa o script contra um servidor falso e roda no CI.
+
+**Limites:** se a internet ou a energia de casa cair junto com o VPS, ninguém avisa. O vigia também não percebe se só o Prometheus ou o Alertmanager parar
+com a API no ar: eles não são públicos.
 
 ---
 
@@ -651,7 +682,7 @@ Alerta que mora dentro do VPS não avisa se o VPS inteiro cair. Plano: um timer 
 | | home-server (192.168.0.104) | nuctuc-server (192.168.0.103) |
 |---|---|---|
 | Hardware | i5-4250U, 9,6 GB RAM (DDR3 2 GB + 8 GB, **sem ECC**), SSD 119 GB (sistema) + HD 1 TB WD10JPVX (`/mnt/hd`, 10% usado) | i5-4250U, 15 GB RAM, SSD Kingston 480 GB (65% usado) |
-| Papel | backup offsite da livraria; Jellyfin, PhotoPrism, Portainer, CasaOS, Samba | Jenkins (Java, ~29% da RAM) |
+| Papel | backup offsite da livraria; Jellyfin, PhotoPrism, Portainer, CasaOS, Samba | Jenkins (Java, ~29% da RAM); vigia externo da livraria (§12.4) |
 | Ligado | **fica desligado por semanas** (boots: 5/11, 10/11, 18/11–1/12 e 22/12) | 4 semanas ligado |
 | SMART (22/12) | HD: PASSED, 0 setores realocados/pendentes, 18 122 h; **G-Sense 90** (já sofreu choques/vibração). SSD: PASSED, 37 580 h, desgaste 82%, 1 erro CRC histórico | SSD: PASSED, 20 136 h, 0 erros |
 | **RAM** | ❌ **`memtester` achou falhas repetidas no mesmo endereço (`0x058d0500`)** → módulo de memória defeituoso | não testada (rodar `memtester`) |

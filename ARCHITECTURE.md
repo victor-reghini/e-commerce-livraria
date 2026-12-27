@@ -1538,7 +1538,7 @@ O VPS não alcança a rede de casa (NAT), então o servidor de casa **puxa**. A 
 ### 5.6. Monitoramento e alertas
 Prometheus coleta: backend (`/actuator/prometheus`), blackbox (11 módulos), `node-exporter` (servidor) e `kube-state-metrics` (Kubernetes). As regras (`prometheus-rules`)
 alimentam o **Alertmanager**, cujo destino (Telegram) está no Secret `alertmanager-config` (fora do git; criado por `alerts-setup.sh`). O alerta `Watchdog` (sempre ativo) valida o caminho;
-um vigia externo ao VPS está planejado (ver `deploy/docs/DESIGN-SSO-E-ALERTAS.md`).
+o **vigia externo** (`deploy/vigia/`, timer do systemd num servidor de casa) testa a API e a loja pela internet a cada minuto e avisa no Telegram sem depender do VPS (ADMIN.md §12.4).
 
 ### 5.7. Decisões registradas
 | Decisão | Motivo |
@@ -1547,6 +1547,7 @@ um vigia externo ao VPS está planejado (ver `deploy/docs/DESIGN-SSO-E-ALERTAS.m
 | Admin de desenvolvimento **temporário (45 dias)**, senha documentada | necessário para a configuração inicial; expira sozinho; login limitado a 5 falhas/15 min |
 | Senha do `root` do VPS **não** rotacionada | não é exposta e o CSV de credenciais só é acessível com ela |
 | Backup offsite no **servidor de casa** (pull) | independência do VPS e do Mac; custo zero |
+| Vigia externo no `nuctuc-server`, em shell + systemd, sem serviço de terceiros | custo zero e sem dependência do VPS; o `home-server` passa semanas desligado e tem RAM defeituosa. Aviso só após 3 falhas seguidas, para não alarmar por oscilação |
 | Alertas: Telegram agora, app próprio depois | rapidez; viabilidade e opções em `DESIGN-SSO-E-ALERTAS.md` |
 | SSO | estudo pronto; aguarda escolha do IdP (Keycloak/Zitadel/Authentik) |
 

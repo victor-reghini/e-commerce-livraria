@@ -1,0 +1,9 @@
+[Unit]
+Description=Vigia externo da livraria, a cada minuto
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

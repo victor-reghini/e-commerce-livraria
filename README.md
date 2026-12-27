@@ -197,7 +197,7 @@ Produção roda em **k3s** (um servidor). O guia completo do administrador é `d
 | Painel central | `painel.<base>` lista todos os módulos com status e links; Headlamp em `k8s.<base>` | ADMIN §2.2 |
 | Credenciais | `credentials.sh list/show/export-csv/rotate` | ADMIN §2.3 |
 | Backup | cron diário 03:10 no VPS + cópia offsite diária 04:00 para o servidor de casa (verificação SHA256) | ADMIN §7 |
-| Alertas | Prometheus → Alertmanager → Telegram; `node-exporter` e `kube-state-metrics` | ADMIN §12 |
+| Alertas | Prometheus → Alertmanager → Telegram; `node-exporter` e `kube-state-metrics`; vigia externo no servidor de casa avisa se o VPS inteiro cair (`deploy/vigia`) | ADMIN §12 |
 | Segurança da API | limite de login (429), conta admin inicial **temporária de 45 dias**, erros de cliente = 4xx, escopo de "Meus Pedidos" | ADMIN §13 |
 | Estudos | SSO e app próprio de alertas | `deploy/docs/DESIGN-SSO-E-ALERTAS.md` |
 

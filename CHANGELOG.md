@@ -88,6 +88,10 @@ Cobertura: **283 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - **`expectedTotal`** (opcional no checkout): a API recusa com 400, sem cobrar, se o total atual for diferente do que o cliente viu.
 - Frontend: o frete é recalculado quando o carrinho ou o CEP muda, mantendo a opção escolhida; a simulação na página do produto não altera o carrinho.
 
+### Vigia externo (27/12)
+- `deploy/vigia/`: verificação fora do VPS, a cada minuto, da API e da loja, com aviso próprio no Telegram (queda após 3 falhas, repetição de hora em hora, volta e sinal semanal). Antes, se o VPS inteiro caísse, ninguém era avisado.
+- CI: o job de lint passa a rodar `shellcheck` e o teste do vigia contra um servidor falso.
+
 ### Desativar e reativar pelo Catálogo (26/12)
 - Botão na lista do Catálogo para desativar e reativar livros, kits e variações, com a situação visível e filtro "Desativados". Antes a tela só fazia isso com kits.
 - API: `PATCH /products/{id}/status?active=` e `PATCH /products/skus/{skuId}/status?active=`. Mudam só a situação, com registro na auditoria. Num kit, a variação acompanha.

@@ -3590,6 +3590,11 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
 # token vazou? @BotFather → /revoke, atualize o arquivo e rode o script de novo</code></pre>
             <p style="color: var(--text-muted); margin-bottom: 12px;">Ver/silenciar alertas: Prometheus → <em>Alerts</em>; Alertmanager via <code>kubectl -n monitoring port-forward svc/alertmanager 9093</code> → <em>Silences</em>.</p>
 
+            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Vigia externo:</strong> se o VPS inteiro cair, quem avisa é um timer no servidor de casa, que testa a API e a loja a cada minuto e fala direto com o Telegram. Avisa após 3 falhas seguidas, repete de hora em hora e avisa quando volta. Uma vez por semana envia ✅; <strong>se essa mensagem parar de chegar, o vigia parou</strong>. Trocou o token do bot? Atualize também o arquivo do vigia (ADMIN.md §12.4).</p>
+            <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code># no servidor de casa (nuctuc-server)
+~/ecommerce-vigia/vigia.sh status
+systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code></pre>
+
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3 Segurança de acesso à API</h3>
             <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Limite de login:</strong> 5 falhas em 15 min por e-mail e tenant → resposta <code>429</code> com <code>Retry-After</code>. Liberar antes: <code>redis-cli DEL auth:login-fail:&lt;tenant&gt;:&lt;email&gt;</code>.</li>
@@ -3646,7 +3651,7 @@ UPDATE users SET expires_at = now() + interval '15 days'
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.5 Próximos passos em estudo</h3>
             <ul style="margin: 0 0 6px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Login único (SSO)</strong> para o site e para as ferramentas de monitoramento (Keycloak/Zitadel/Authentik; Grafana, MinIO, Headlamp, RabbitMQ e oauth2-proxy).</li>
-                <li><strong>App próprio de alertas</strong> (PWA/ntfy/SMS) hospedado fora do VPS, e <strong>vigia externo</strong> para avisar se o próprio servidor cair.</li>
+                <li><strong>App próprio de alertas</strong> (PWA/ntfy/SMS) hospedado fora do VPS.</li>
                 <li>Exporters de PostgreSQL, Redis, RabbitMQ e MinIO; limite por IP na borda (Traefik).</li>
             </ul>
         </section>
