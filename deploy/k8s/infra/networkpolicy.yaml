@@ -19,6 +19,27 @@ spec:
         - podSelector: {matchLabels: {app: backend}}
         - podSelector: {matchLabels: {job-name: minio-init}}
 ---
+# Cada exporter só alcança o banco que mede.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-postgres-exporter}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: postgres-exporter}}}]
+      ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-redis-exporter}
+spec:
+  podSelector: {matchLabels: {app: redis}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: redis-exporter}}}]
+      ports: [{port: 6379}]
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: allow-ingress-controller}
@@ -46,13 +67,14 @@ spec:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kube-system}
 ---
-# Prometheus (namespace monitoring) coleta as métricas do backend.
+# Prometheus (namespace monitoring) coleta as métricas do backend, do RabbitMQ, do MinIO e dos exporters.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: allow-prometheus-scrape}
 spec:
   podSelector:
-    matchLabels: {app: backend}
+    matchExpressions:
+      - {key: app, operator: In, values: [backend, rabbitmq, minio, postgres-exporter, redis-exporter]}
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -62,6 +84,10 @@ spec:
             matchLabels: {app: prometheus}
       ports:
         - {port: 8080}
+        - {port: 15692}
+        - {port: 9000}
+        - {port: 9187}
+        - {port: 9121}
 ---
 # O blackbox-exporter (namespace monitoring) sonda os módulos para o painel de status.
 apiVersion: networking.k8s.io/v1

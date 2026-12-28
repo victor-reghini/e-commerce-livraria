@@ -77,4 +77,6 @@ spec:
     - host: "${S3_HOST}"
       http:
         paths:
-          - {path: /, pathType: Prefix, backend: {service: {name: minio, port: {number: 9000}}}}
+          # Só os buckets: /minio/* (administração e métricas) não sai do cluster.
+          - {path: /ecommerce-media, pathType: Prefix, backend: {service: {name: minio, port: {number: 9000}}}}
+          - {path: /ecommerce-ebooks, pathType: Prefix, backend: {service: {name: minio, port: {number: 9000}}}}
