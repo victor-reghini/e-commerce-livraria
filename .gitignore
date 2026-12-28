@@ -96,3 +96,6 @@ logs/
 Thumbs.db
 tmp/
 temp/dump.rdb
+
+# Cópia do Redis local
+*.rdb
