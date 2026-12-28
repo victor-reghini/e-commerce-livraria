@@ -1043,7 +1043,7 @@ sequenceDiagram
 - **Quem é pago:** só `order.paid`/`charge.paid`, localizando o pedido pelo id do gateway (nunca pelo número do pedido) e conferindo o valor. Valor divergente gera `ERROR` no log e não altera o pedido.
 - **Concorrência:** `order.paid` e `charge.paid` chegam quase juntos com ids diferentes; a leitura com `PESSIMISTIC_WRITE` garante uma única baixa de estoque.
 - **Loja:** o Pagar.me não envia `X-Tenant-ID`; vale o domínio da URL ou a loja padrão, e o controller define o `TenantContext` para o RLS.
-- **Pendências:** o `SefazGatewayAdapter` é simulado (as notas não têm valor fiscal). O `PagarmeGatewayAdapter` cobra de verdade quando a loja tem chave; sem chave, simula enquanto `APP_PAYMENTS_SIMULATED=true` (§5.4.3).
+- **Pendências:** o `SefazGatewayAdapter` é simulado (as notas não têm valor fiscal); provedores comparados e lista do que muda em `deploy/docs/NOTA-FISCAL.md`. O `PagarmeGatewayAdapter` cobra de verdade quando a loja tem chave; sem chave, simula enquanto `APP_PAYMENTS_SIMULATED=true` (§5.4.3).
 
 **Decisões da emissão automática de NF-e (26/12/2026):**
 - **Quando:** todo pedido que passa a pago gera a mensagem: cartão aprovado no checkout, webhook e confirmação manual no Admin.

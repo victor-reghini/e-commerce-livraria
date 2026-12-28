@@ -7,6 +7,13 @@ Cobertura: **448 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
+## [Não lançado] - 2026-12-28 (Estudo da nota fiscal real)
+
+**Documentação**
+- `deploy/docs/NOTA-FISCAL.md`: comparação dos provedores de NF-e e NFC-e, perguntas para o contador e o que muda no sistema. Só documentação.
+
+---
+
 ## [2026-12-28] (Java 25)
 
 > Sem migration e sem mudança na API. Não depende do frontend.
