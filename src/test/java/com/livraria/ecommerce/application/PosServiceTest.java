@@ -30,6 +30,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +41,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -67,6 +70,8 @@ class PosServiceTest {
     private SpringDataUserRepository userRepository;
     @Mock
     private FairEventDayService eventDayService;
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
     @InjectMocks
     private PosService posService;
@@ -437,5 +442,12 @@ class PosServiceTest {
         assertEquals(1, result.successfullyProcessed());
         assertEquals(1, result.alreadyProcessedDuplicates());
         assertEquals(0, result.failures());
+
+        // Uma transação por venda, com o estoque reservado antes da leitura do saldo
+        verify(transactionManager).commit(any());
+        InOrder order = inOrder(shiftRepository, stockRepository);
+        order.verify(shiftRepository).lockIfOpen(tenantId, shift.getId());
+        order.verify(stockRepository).lockStock(tenantId, List.of(companyId), Set.of(skuId));
+        order.verify(stockRepository).getAvailableStock(tenantId, companyId, skuId);
     }
 }

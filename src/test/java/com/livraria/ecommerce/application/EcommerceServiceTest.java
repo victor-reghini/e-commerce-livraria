@@ -60,6 +60,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -752,5 +753,17 @@ class EcommerceServiceTest {
         when(productRepository.findById(productId)).thenReturn(Optional.of(ProductJpaEntity.builder().title("Livro").active(true).build()));
 
         assertThatThrownBy(() -> ecommerceService.addItemToCart(tenantId, "sess_1", null, skuId, 1)).hasMessageContaining("solicite a doação");
+    }
+
+    @Test
+    @DisplayName("Outra venda levou o último livro depois da conferência: a reserva é recusada")
+    void reservationRechecksStock() {
+        StockItemJpaEntity stock = donationStock(2);
+        doAnswer(i -> { stock.setQuantity(1); return null; }).when(stockItemRepository).lockForUpdate(any(), any(), any());
+
+        assertThatThrownBy(() -> ecommerceService.createDonationOrder(donation(), new BigDecimal("18.50")))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Estoque insuficiente");
+        assertThat(stock.getReservedQuantity()).isZero();
+        verify(orderRepository, never()).save(any());
     }
 }

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -163,6 +164,9 @@ class EventStockServiceTest {
         assertEquals(TransferStatus.EM_TRANSITO, dispatched.getStatus());
         assertEquals(20, dispatched.getItems().get(0).getQuantityDispatched());
         verify(stockRepository).transferStock(tenantId, originCompanyId, destinationCompanyId, skuId, 20);
+        InOrder order = inOrder(transferRepository); // reserva antes de ler: o segundo clique já vê "em trânsito"
+        order.verify(transferRepository).lock(tenantId, transferId);
+        order.verify(transferRepository).findById(transferId);
         verify(movementRepository).save(any(StockMovement.class));
     }
 

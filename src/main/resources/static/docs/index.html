@@ -2104,6 +2104,7 @@ sequenceDiagram
     Cliente->>Caixa: Apresenta 2 Livros (EAN-13: 9788576082675, R$ 50,00 cada)
     Caixa->>Ctrl: POST /api/v1/pos/sales (Itens: [SKU-1: 2 un, R$ 100,00], Pagamentos: [PIX: R$ 60,00, Dinheiro: R$ 50,00])
     Ctrl->>Service: createSale(request, cashierId)
+    Service->>StockRepo: lockStock(Filial, [SKU-1]) reserva a linha até o fim da venda
     Service->>StockRepo: getAvailableStock(Filial, SKU-1)
     StockRepo-->>Service: Saldo disponível = 15 un (OK >= 2)
     Note over Service: Subtotal: R$ 100,00 | Total Pago: R$ 110,00 | Troco: R$ 10,00
@@ -3653,6 +3654,7 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
                 <li><strong>Promoções:</strong> Central de Promoções, com início e fim, em lote ou por planilha. No evento vale o preço do evento.</li>
                 <li><strong>Conferência diária:</strong> feche cada dia da feira no PDV ou em Feiras &amp; Stands. Dia fechado não aceita mudar vendas; reabrir pede motivo.</li>
                 <li><strong>Turno do caixa:</strong> no fechamento, conte todo o dinheiro da gaveta, com o fundo de troco. Cancele a venda com o turno aberto, para a devolução sair do caixa.</li>
+                <li><strong>Estoque:</strong> importe planilhas de saldo com a loja sem vendas, porque o valor da planilha substitui o saldo. Use a conferência cega só vinculada a uma transferência.</li>
                 <li><strong>Planilhas:</strong> 1.234,56 e R$ 49,90 são aceitos; valor ilegível recusa a linha, com o motivo.</li>
             </ul>
 

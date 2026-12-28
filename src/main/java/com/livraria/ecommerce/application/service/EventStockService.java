@@ -127,6 +127,9 @@ public class EventStockService implements EventStockUseCase {
         String transferNumber = "TRF-" + System.currentTimeMillis() % 1000000 + "-" + TRANSFER_SEQ.incrementAndGet();
         UUID transferId = UUID.randomUUID();
 
+        stockRepository.lockStock(tenantId, List.of(request.originCompanyId()),
+                request.items().stream().map(EventStockDto.TransferItemRequest::skuId).toList());
+
         List<StockTransferItem> items = new ArrayList<>();
         for (EventStockDto.TransferItemRequest itemReq : request.items()) {
             SkuJpaEntity sku = skuRepository.findById(itemReq.skuId())
@@ -183,10 +186,12 @@ public class EventStockService implements EventStockUseCase {
     @Override
     public StockTransfer dispatchTransfer(UUID transferId, UUID dispatchedBy) {
         UUID tenantId = getTenantId();
+        transferRepository.lock(tenantId, transferId);
         StockTransfer transfer = getTransferById(transferId);
         BranchAccess.require(transfer.getOriginCompanyId());
 
         transfer.dispatch(dispatchedBy);
+        lockTransferStock(tenantId, transfer);
 
         // Deduct physical and reserved stock from origin
         for (StockTransferItem item : transfer.getItems()) {
@@ -219,14 +224,21 @@ public class EventStockService implements EventStockUseCase {
         return saved;
     }
 
+    private void lockTransferStock(UUID tenantId, StockTransfer transfer) {
+        stockRepository.lockStock(tenantId, List.of(transfer.getOriginCompanyId(), transfer.getDestinationCompanyId()),
+                transfer.getItems().stream().map(StockTransferItem::getSkuId).toList());
+    }
+
     @Override
     public StockTransfer receiveTransfer(UUID transferId, EventStockDto.ReceiveTransferRequest request, UUID receivedBy) {
         UUID tenantId = getTenantId();
+        transferRepository.lock(tenantId, transferId);
         StockTransfer transfer = getTransferById(transferId);
         BranchAccess.require(transfer.getDestinationCompanyId());
 
         Map<UUID, Integer> receivedMap = request != null ? request.receivedQuantities() : null;
         transfer.receive(receivedMap, receivedBy);
+        lockTransferStock(tenantId, transfer);
 
         for (StockTransferItem item : transfer.getItems()) {
             int receivedQty = item.getQuantityReceived();
@@ -390,9 +402,12 @@ public class EventStockService implements EventStockUseCase {
     @Override
     public BlindAudit reconcileAudit(UUID auditId, UUID reconciledBy) {
         UUID tenantId = getTenantId();
+        auditRepository.lock(tenantId, auditId);
         BlindAudit audit = getBlindAuditById(auditId);
 
         audit.reconcile();
+        stockRepository.lockStock(tenantId, List.of(audit.getCompanyId()),
+                audit.getItems().stream().map(BlindAuditItem::getSkuId).toList());
 
         for (BlindAuditItem item : audit.getItems()) {
             if (item.getDivergence() != 0) {

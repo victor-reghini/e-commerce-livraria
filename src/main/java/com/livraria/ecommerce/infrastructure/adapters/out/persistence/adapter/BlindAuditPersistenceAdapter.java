@@ -87,6 +87,12 @@ public class BlindAuditPersistenceAdapter implements BlindAuditRepositoryPort {
     }
 
     @Override
+    @Transactional
+    public void lock(UUID tenantId, UUID id) {
+        auditRepository.lock(tenantId, id);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Optional<BlindAudit> findById(UUID id) {
         UUID tenantId = TenantContext.getTenantId().orElse(null);

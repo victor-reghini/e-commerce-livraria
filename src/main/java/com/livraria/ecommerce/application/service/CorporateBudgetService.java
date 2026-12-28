@@ -446,6 +446,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
             }
         }
 
+        stockItemRepository.lockForUpdate(tenantId, List.of(fulfillmentCompanyId), totalRequiredBySku.keySet());
         for (Map.Entry<UUID, Integer> entry : totalRequiredBySku.entrySet()) {
             String label = labelBySku.getOrDefault(entry.getKey(), entry.getKey().toString());
             StockItemJpaEntity stock = stockItemRepository

@@ -44,7 +44,10 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataUserRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -81,6 +84,7 @@ public class PosService implements PosUseCase {
     private final SpringDataFairEventRepository fairEventRepository;
     private final SpringDataFairEventProductRepository fairEventProductRepository;
     private final FairEventDayService eventDayService;
+    private final PlatformTransactionManager transactionManager;
 
     @Autowired(required = false)
     private SpringDataProductImageRepository productImageRepository;
@@ -101,7 +105,8 @@ public class PosService implements PosUseCase {
                       @Autowired(required = false) StockTransferRepositoryPort transferRepository,
                       @Autowired(required = false) SpringDataFairEventRepository fairEventRepository,
                       @Autowired(required = false) SpringDataFairEventProductRepository fairEventProductRepository,
-                      FairEventDayService eventDayService) {
+                      FairEventDayService eventDayService,
+                      PlatformTransactionManager transactionManager) {
         this.shiftRepository = shiftRepository;
         this.saleRepository = saleRepository;
         this.stockRepository = stockRepository;
@@ -115,6 +120,7 @@ public class PosService implements PosUseCase {
         this.fairEventRepository = fairEventRepository;
         this.fairEventProductRepository = fairEventProductRepository;
         this.eventDayService = eventDayService;
+        this.transactionManager = transactionManager;
     }
 
     private UUID getTenantId() {
@@ -288,6 +294,7 @@ public class PosService implements PosUseCase {
             ));
         }
 
+        stockRepository.lockStock(tenantId, List.of(request.companyId()), requiredBySku.keySet());
         for (Map.Entry<UUID, Integer> entry : requiredBySku.entrySet()) {
             int available = stockRepository.getAvailableStock(tenantId, request.companyId(), entry.getKey());
             if (available < entry.getValue()) {
@@ -374,6 +381,9 @@ public class PosService implements PosUseCase {
         });
 
         // Estorno no estoque físico (expandindo kits)
+        stockRepository.lockStock(tenantId, List.of(sale.getCompanyId()), sale.getItems().stream()
+                .flatMap(i -> expandBundleItems(i.getSkuId(), i.getQuantity(), i.getSkuCode()).stream())
+                .map(BundleDemand::skuId).distinct().toList());
         for (PosSaleItem item : sale.getItems()) {
             for (BundleDemand demand : expandBundleItems(item.getSkuId(), item.getQuantity(), item.getSkuCode())) {
                 int currentStock = stockRepository.getPhysicalStock(tenantId, sale.getCompanyId(), demand.skuId());
@@ -400,6 +410,11 @@ public class PosService implements PosUseCase {
             ));
         }
         return saved;
+    }
+
+    @Override
+    public void lockShiftOf(PosSale sale) {
+        shiftRepository.lockIfOpen(getTenantId(), sale.getShiftId());
     }
 
     @Override
@@ -596,6 +611,7 @@ public class PosService implements PosUseCase {
     }
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // uma transação por venda: a que falha não deixa nada pela metade
     public PosDto.OfflineBatchSyncResult syncOfflineSales(List<PosDto.CreateSaleRequest> sales, UUID cashierId) {
         UUID tenantId = getTenantId();
         int total = sales != null ? sales.size() : 0;
@@ -604,6 +620,7 @@ public class PosService implements PosUseCase {
         int failures = 0;
         List<PosDto.PosSaleResponse> processedResponses = new ArrayList<>();
         Set<String> failureReasons = new LinkedHashSet<>();
+        TransactionTemplate perSale = new TransactionTemplate(transactionManager);
 
         if (sales != null) {
             for (PosDto.CreateSaleRequest req : sales) {
@@ -611,7 +628,7 @@ public class PosService implements PosUseCase {
                     if (req.clientUuid() != null && saleRepository.findByClientUuid(tenantId, req.clientUuid()).isPresent()) {
                         duplicates++;
                     } else {
-                        PosSale created = createSale(req, cashierId);
+                        PosSale created = perSale.execute(status -> createSale(req, cashierId));
                         processed++;
                         processedResponses.add(toSaleResponse(created));
                     }
