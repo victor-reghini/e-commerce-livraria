@@ -96,7 +96,7 @@ As senhas do RabbitMQ, MinIO e Postgres estão no Secret `ecommerce-secrets` (§
 Para ver/gerar/trocar qualquer senha ou token use a **central de credenciais** (§2.3):
 `/opt/ecommerce/scripts/credentials.sh list | show | export-csv | rotate <nome>`.
 
-**Como é montado:** namespace `monitoring` com Prometheus (retenção 15 dias), Loki (7 dias), Promtail
+**Como é montado:** namespace `monitoring` com Prometheus (retenção 35 dias), Loki (7 dias), Promtail
 (DaemonSet que lê os logs dos pods) e Grafana, usando as configs de `docker/` adaptadas. O Prometheus
 descobre os pods do backend automaticamente (`app=backend`). O Traefik protege com BasicAuth o que não tem
 login próprio (Middleware `admin-auth`). O namespace `monitoring` é *privileged* só porque o Promtail lê
@@ -122,6 +122,21 @@ configurados (veja §11).
 **Painel (`https://painel.<BASE>`)** é a página central: um cartão por módulo (frontend, API, backend, PostgreSQL,
 Redis, RabbitMQ, MinIO, Grafana, Prometheus, Loki, cluster) com **status ao vivo** (verde/vermelho) e atalhos
 para a ferramenta certa de cada intervenção, mais um guia rápido ("preciso reiniciar / escalar / ver logs…").
+Mostra também:
+
+- **Disponibilidade** de cada módulo em 24 h e 30 dias, com uma barra por dia (horário de Brasília). O histórico começou em
+  19/12/2026; até completar 30 dias, o painel mostra desde quando há dados. Se o servidor inteiro cair, as sondas param junto e
+  esse tempo **não** entra na conta: quem percebe é o vigia externo (§12.4).
+- **Servidor, backup e versão:** commit publicado e quando, disco, memória, último backup, última cópia externa, último teste de
+  restauração e o certificado que vence primeiro. O cartão fica vermelho nos mesmos limites dos alertas (§12). O commit aparece a
+  partir do primeiro deploy feito com esta versão; antes disso, aparece o código da imagem.
+- **Reiniciar o backend:** botão no cartão *Backend (pods)*, com confirmação. Troca uma instância por vez, sem parar o serviço, e é
+  recusado se já houver uma troca em andamento. Os outros módulos têm uma instância só e sairiam do ar, por isso não têm botão.
+
+*Segurança do botão:* o navegador não fala com a API do Kubernetes. O nginx do painel (`portal/ops.js`) monta o pedido, com uma conta
+que só enxerga o Deployment `backend`, e a policy `portal-so-reinicia` (`portal.yaml`) recusa qualquer mudança que não seja o reinício,
+mesmo com o token dessa conta em mãos. Cada reinício fica no log do painel: `{namespace="monitoring", app="portal"} |= "reinício"`.
+
 O status vem do **blackbox-exporter** (sondas HTTP/TCP a cada 30 s, métrica `probe_success`) lida do Prometheus.
 Para incluir um módulo novo: adicione um alvo em `deploy/k8s/monitoring/prometheus.yaml` (jobs `probe-http` /
 `probe-tcp`, com os rótulos `svc` e `tier`) e um cartão em `deploy/k8s/monitoring/portal/index.html`.
@@ -574,7 +589,7 @@ ao **Alertmanager**, que agrupa e entrega ao **Telegram** (e avisa quando o prob
 | Grupo | Alerta | Dispara quando |
 |---|---|---|
 | disponibilidade | `ModuloForaDoAr` | `probe_success == 0` por 2 min (qualquer módulo do painel) |
-| | `ApiLenta`, `CertificadoTLSVencendo` (<14 dias), `PrometheusSemDadosDoBackend` | |
+| | `ApiLenta`, `CertificadoTLSVencendo` e `CertificadoNaoRenovado` (<14 dias; o segundo cobre todos os certificados), `PrometheusSemDadosDoBackend` | |
 | kubernetes | `PodReiniciandoSemParar`, `PodNaoPronto`, `DeploymentSemReplicasDisponiveis` | |
 | servidor | `DiscoDoServidorCheio` (<15% livre), `MemoriaDoServidorAlta` (>90%), `CPUDoServidorAlta` | |
 | aplicação | `BackendErros5xx` (>5%), `BackendMemoriaJVMAlta`, `PoolDeConexoesEsgotado` | |

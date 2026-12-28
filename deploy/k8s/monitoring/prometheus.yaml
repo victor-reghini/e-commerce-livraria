@@ -65,6 +65,10 @@ data:
         metrics_path: /minio/v2/metrics/bucket
         static_configs:
           - targets: [minio.ecommerce:9000]
+      # Validade de todos os certificados (as sondas só veem o da API e o da loja).
+      - job_name: cert-manager
+        static_configs:
+          - targets: [cert-manager.cert-manager:9402]
       - job_name: alertmanager
         static_configs:
           - targets: [alertmanager:9093]
@@ -132,7 +136,7 @@ spec:
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus
-            - --storage.tsdb.retention.time=15d
+            - --storage.tsdb.retention.time=35d   # o painel mostra a disponibilidade de 30 dias
             - --storage.tsdb.retention.size=4GB
           ports:
             - {name: http, containerPort: 9090}

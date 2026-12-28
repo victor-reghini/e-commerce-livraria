@@ -34,6 +34,15 @@
   table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
   td, th { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line); font-size:.88rem; vertical-align:top; } th { color:var(--mut); font-weight:600; }
   tr:last-child td { border-bottom:0; }
+  .avail { display:flex; align-items:center; gap:10px; font-size:.78rem; color:var(--mut); }
+  .avail b { color:var(--txt); font-weight:600; }
+  .bars { display:flex; gap:2px; flex:1; height:18px; }
+  .bars i { flex:1; border-radius:2px; background:var(--line); } .bars i.ok { background:var(--ok); } .bars i.part { background:var(--unk); } .bars i.bad { background:var(--bad); }
+  .stat.warn { border-color:var(--unk); } .stat.bad { border-color:var(--bad); } .stat small { display:block; color:var(--mut); font-size:.75rem; }
+  .actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:.82rem; color:var(--mut); }
+  button { font:inherit; font-size:.82rem; color:var(--txt); background:#1c2742; border:1px solid var(--line); border-radius:8px; padding:5px 10px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); } button:disabled { opacity:.5; cursor:default; } button.danger { background:#7f1d1d; border-color:#b91c1c; }
+  :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   footer { color:var(--mut); font-size:.8rem; padding:0 32px 32px; max-width:1400px; margin:0 auto; }
 </style>
 </head>
@@ -50,6 +59,16 @@
     <div class="stat"><b id="s-rps">—</b><span>requisições/s (5 min)</span></div>
     <div class="stat"><b id="s-5xx">—</b><span>erros 5xx (5 min)</span></div>
     <div class="stat"><b id="s-p95">—</b><span>latência p95 (5 min)</span></div>
+  </div>
+  <h2>Servidor, backup e versão</h2>
+  <div class="stats">
+    <div class="stat" id="c-ver"><b id="s-ver">—</b><span>versão publicada</span><small id="s-ver2"></small></div>
+    <div class="stat" id="c-disk"><b id="s-disk">—</b><span>disco usado</span><small id="s-disk2"></small></div>
+    <div class="stat" id="c-mem"><b id="s-mem">—</b><span>memória usada</span><small id="s-mem2"></small></div>
+    <div class="stat" id="c-bkp"><b id="s-bkp">—</b><span>último backup</span><small id="s-bkp2"></small></div>
+    <div class="stat" id="c-off"><b id="s-off">—</b><span>última cópia externa</span><small id="s-off2"></small></div>
+    <div class="stat" id="c-drill"><b id="s-drill">—</b><span>último teste de restauração</span><small id="s-drill2"></small></div>
+    <div class="stat" id="c-cert"><b id="s-cert">—</b><span>certificado que vence primeiro</span><small id="s-cert2"></small></div>
   </div>
   <div id="tiers"></div>
 
@@ -70,7 +89,7 @@
   <h2>Como intervir (guia rápido)</h2>
   <table>
     <tr><th>Preciso…</th><th>Faça isto</th></tr>
-    <tr><td>Reiniciar o backend sem derrubar o serviço</td><td>Cluster → Workloads → Deployments → <code>backend</code> → <b>Restart</b> (rolling update, 0 indisponibilidade).</td></tr>
+    <tr><td>Reiniciar o backend sem derrubar o serviço</td><td>Botão <b>Reiniciar</b> no cartão <b>Backend (pods)</b>, acima: troca uma instância por vez, sem indisponibilidade. Os outros módulos têm uma instância só e ficam fora do ar ao reiniciar: use Cluster → StatefulSets.</td></tr>
     <tr><td>Aumentar/diminuir réplicas</td><td>Cluster → Deployments → <code>backend</code> → <b>Scale</b>. O HPA (2–5) volta a ajustar sozinho conforme CPU.</td></tr>
     <tr><td>Ver logs de um pod ou de toda a aplicação</td><td>Cluster → Pods → ícone de logs (tempo real) ou <b>Grafana → Explore → Loki</b> <code>{namespace="ecommerce", app="backend"}</code> (histórico de 7 dias).</td></tr>
     <tr><td>Ver por que um pod não sobe</td><td>Cluster → Pods → pod → <b>Events</b>; ou Cluster → Events.</td></tr>
@@ -80,7 +99,7 @@
     <tr><td>Algo fora do alcance deste painel</td><td>SSH no servidor e <code>kubectl</code> (acesso total). Guia: <b>Guia do administrador</b> abaixo.</td></tr>
   </table>
 </main>
-<footer>Status: sondas do Blackbox Exporter a cada 30 s, lidas do Prometheus. Estado “desconhecido” = ainda sem dados ou módulo sem sonda.</footer>
+<footer>Status: sondas do Blackbox Exporter a cada 30 s, lidas do Prometheus. Estado “desconhecido” = ainda sem dados ou módulo sem sonda. Cada barra é um dia (horário de Brasília): verde = sem falha, amarelo = falhou em parte do dia, vermelho = fora do ar por mais de 5% do dia, cinza = sem dados. Se o servidor inteiro cair, as sondas também param: esse tempo não entra na conta (quem avisa é o vigia externo).</footer>
 
 <script>
 (function () {
@@ -96,8 +115,8 @@
         links: [['Abrir site', 'https://ecommerce-livraria.netlify.app', 1], ['Netlify (deploys)', 'https://app.netlify.com/']] },
       { id: 'api-publica', name: 'API pública (HTTPS)', desc: 'Caminho completo: DNS → Traefik → certificado → backend.',
         links: [['Health', url('api', '/actuator/health'), 1], ['Swagger', url('api', '/swagger-ui.html')], ['Documentação', url('api', '/documentation')]] },
-      { id: 'backend', name: 'Backend (pods)', desc: 'Spring Boot, 2–5 réplicas (HPA), deploy sem downtime.',
-        links: [['Pods / restart / scale', K('/deployments?namespace=ecommerce'), 1], ['Logs (Grafana)', url('grafana', '/explore')], ['Métricas brutas', url('api', '/actuator/prometheus')]] }
+      { id: 'backend', restart: true, name: 'Backend (pods)', desc: 'Spring Boot, 2–5 réplicas (HPA), deploy sem downtime.',
+        links: [['Pods / escalar', K('/deployments?namespace=ecommerce'), 1], ['Logs (Grafana)', url('grafana', '/explore')], ['Métricas brutas', url('api', '/actuator/prometheus')]] }
     ]},
     { title: 'Dados e mensageria', mods: [
       { id: 'postgres', name: 'PostgreSQL', desc: 'Banco principal (multi-tenant com RLS). Sem URL pública.',
@@ -114,7 +133,7 @@
     { title: 'Observabilidade', mods: [
       { id: 'grafana', name: 'Grafana', desc: 'Dashboards, logs (Loki) e métricas.',
         links: [['Dashboards', url('grafana', '/dashboards'), 1], ['Explorar logs', url('grafana', '/explore')]] },
-      { id: 'prometheus', name: 'Prometheus', desc: 'Métricas e sondas; retenção de 15 dias.',
+      { id: 'prometheus', name: 'Prometheus', desc: 'Métricas e sondas; retenção de 35 dias.',
         links: [['Consultas', url('prometheus', '/graph'), 1], ['Alvos / saúde', url('prometheus', '/targets')]] },
       { id: 'loki', name: 'Loki', desc: 'Agregação de logs (7 dias) coletados pelo Promtail.',
         links: [['Logs no Grafana', url('grafana', '/explore'), 1], ['Readiness', url('loki', '/ready')]] }
@@ -133,7 +152,7 @@
   ];
 
   var root = document.getElementById('tiers');
-  var dots = {}, states = {};
+  var dots = {}, states = {}, avail = {};
   tiers.forEach(function (t) {
     var h = document.createElement('h2'); h.textContent = t.title; root.appendChild(h);
     var g = document.createElement('div'); g.className = 'grid'; root.appendChild(g);
@@ -143,13 +162,15 @@
       var d = document.createElement('span'); d.className = 'dot';
       var n = document.createElement('span'); n.textContent = m.name;
       var s = document.createElement('span'); s.className = 'state'; s.textContent = m.id ? 'desconhecido' : '';
-      title.appendChild(d); title.appendChild(n); title.appendChild(s); c.appendChild(title);
+      if (m.id) title.appendChild(d); title.appendChild(n); title.appendChild(s); c.appendChild(title);
       var p = document.createElement('p'); p.className = 'desc'; p.textContent = m.desc; c.appendChild(p);
       var l = document.createElement('div'); l.className = 'links';
       m.links.forEach(function (x) {
         var a = document.createElement('a'); a.className = 'btn' + (x[2] ? ' primary' : '');
         a.href = x[1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = x[0]; l.appendChild(a);
       });
+      if (m.id) { avail[m.id] = document.createElement('div'); avail[m.id].className = 'avail'; c.appendChild(avail[m.id]); }
+      if (m.restart) c.appendChild(restartBox());
       c.appendChild(l);
       if (m.hint) { var dt = document.createElement('details'); var sm = document.createElement('summary'); sm.textContent = 'Como acessar / intervir';
         var hp = document.createElement('div'); hp.innerHTML = m.hint; dt.appendChild(sm); dt.appendChild(hp); c.appendChild(dt); }
@@ -198,7 +219,131 @@
       b.textContent = 'Não foi possível consultar o Prometheus (o próprio Prometheus pode estar fora do ar).';
     });
   }
+
+  // ---- disponibilidade, servidor, backup e certificados (mudam devagar: a cada 5 min) ----
+  var DAY = 86400, BRT = 3 * 3600;
+  var CERTS = { 'portal-tls': 'painel', 'headlamp-tls': 'cluster' };
+  function pct(v) { return v >= 1 ? '100%' : (Math.floor(v * 10000) / 100).toFixed(2).replace('.', ',') + '%'; }
+  function shortDate(sec) { return new Date(sec * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }); }
+  function fullDate(sec) { return new Date(sec * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+  function ago(sec) {
+    var h = (Date.now() / 1000 - sec) / 3600;
+    return h < 1 ? 'há ' + Math.max(1, Math.round(h * 60)) + ' min' : h < 48 ? 'há ' + Math.floor(h) + ' h' : 'há ' + Math.floor(h / 24) + ' dias';
+  }
+  function stat(name, big, small, level) {
+    set('s-' + name, big); set('s-' + name + '2', small || '');
+    document.getElementById('c-' + name).className = 'stat' + (level ? ' ' + level : '');
+  }
+  function bySvc(res) { var o = {}; res.forEach(function (s) { o[s.metric.svc] = s; }); return o; }
+
+  function drawAvail(id, day, month, days, today) {
+    var box = avail[id]; box.textContent = '';
+    if (!day) return;
+    var bars = document.createElement('div'); bars.className = 'bars'; bars.setAttribute('aria-hidden', 'true');
+    var byDay = {};
+    // O ponto da meia-noite UTC do dia D traz a média do dia anterior no horário de Brasília (consulta em slow()).
+    (days ? days.values : []).forEach(function (v) { byDay[Math.round(v[0] / DAY) - 1] = parseFloat(v[1]); });
+    var now = Math.floor((Date.now() / 1000 - BRT) / DAY);
+    if (today) byDay[now] = parseFloat(today.value[1]);
+    for (var d = now - 29; d <= now; d++) {
+      var b = document.createElement('i'), v = byDay[d];
+      b.className = v === undefined ? '' : v >= 1 ? 'ok' : v >= 0.95 ? 'part' : 'bad';
+      b.title = shortDate(d * DAY + DAY / 2) + ': ' + (v === undefined ? 'sem dados' : pct(v)); bars.appendChild(b);
+    }
+    var first = Math.min.apply(null, Object.keys(byDay).map(Number));
+    var txt = document.createElement('span');
+    var b1 = document.createElement('b'); b1.textContent = pct(parseFloat(day.value[1]));
+    var b2 = document.createElement('b'); b2.textContent = month ? pct(parseFloat(month.value[1])) : '—';
+    txt.append('24 h ', b1, first > now - 29 ? ' · desde ' + shortDate(first * DAY + DAY / 2) + ' ' : ' · 30 dias ', b2);
+    box.append(txt, bars);
+  }
+
+  function slow() {
+    var today = Math.max(60, Math.floor((Date.now() / 1000 - BRT) % DAY));
+    Promise.all([
+      q('avg_over_time(probe_success[24h])'),
+      q('avg_over_time(probe_success[30d])'),
+      q('avg_over_time(probe_success[1d] offset -3h)[30d:1d]'),
+      q('avg_over_time(probe_success[' + today + 's])')
+    ]).then(function (r) {
+      var m = r.map(bySvc);
+      Object.keys(avail).forEach(function (id) { drawAvail(id, m[0][id], m[1][id], m[2][id], m[3][id]); });
+    }).catch(function () { Object.keys(avail).forEach(function (id) { avail[id].textContent = 'Histórico indisponível agora.'; }); });
+
+    var root_ = '{mountpoint="/",fstype!~"tmpfs|overlay"}';
+    Promise.all([
+      q('node_filesystem_size_bytes' + root_), q('node_filesystem_avail_bytes' + root_),
+      q('node_memory_MemTotal_bytes'), q('node_memory_MemAvailable_bytes'),
+      q('ecommerce_backup_last_success_timestamp_seconds'), q('ecommerce_offsite_last_success_timestamp_seconds'),
+      q('ecommerce_restore_drill_last_success_timestamp_seconds'),
+      q('bottomk(1, certmanager_certificate_expiration_timestamp_seconds)')
+    ]).then(function (r) {
+      function usage(name, total, free, warn) {
+        if (total === undefined || free === undefined) return stat(name, '—');
+        var u = 1 - free / total;
+        stat(name, Math.round(u * 100) + '%', Math.round(free / 1073741824) + ' GB livres de ' + Math.round(total / 1073741824), u > warn ? 'bad' : '');
+      }
+      // Os mesmos limites dos alertas (alerting.yaml).
+      usage('disk', val(r[0]), val(r[1]), 0.85);
+      usage('mem', val(r[2]), val(r[3]), 0.90);
+      [['bkp', r[4], 30], ['off', r[5], 54], ['drill', r[6], 2400]].forEach(function (x) {
+        var v = val(x[1]);
+        if (v === undefined) return stat(x[0], '—', 'sem registro');
+        stat(x[0], ago(v), fullDate(v), Date.now() / 1000 - v > x[2] * 3600 ? 'bad' : '');
+      });
+      var c = val(r[7]);
+      if (c === undefined) stat('cert', '—');
+      else {
+        var left = Math.floor((c - Date.now() / 1000) / DAY), name = r[7][0].metric.name;
+        stat('cert', left + ' dias', (CERTS[name] || name.replace(/-tls$/, '')) + ' · renova sozinho', left < 14 ? 'bad' : '');
+      }
+    }).catch(function () { ['disk', 'mem', 'bkp', 'off', 'drill', 'cert'].forEach(function (n) { stat(n, '—', 'sem resposta do Prometheus'); }); });
+  }
+
+  // ---- versão publicada e reinício do backend ----
+  var rst;
+  function restartBox() {
+    var box = document.createElement('div'); box.className = 'actions';
+    var ask = document.createElement('button'), no = document.createElement('button'), msg = document.createElement('span');
+    ask.type = no.type = 'button'; ask.textContent = 'Reiniciar'; ask.disabled = true; no.textContent = 'Cancelar'; no.hidden = true;
+    msg.setAttribute('role', 'status');
+    box.append(ask, no, msg);
+    rst = { ask: ask, no: no, msg: msg, confirming: false, watching: false };
+    function idle() { rst.confirming = false; ask.textContent = 'Reiniciar'; ask.className = ''; no.hidden = true; }
+    no.onclick = function () { idle(); msg.textContent = ''; };
+    ask.onclick = function () {
+      if (!rst.confirming) {
+        rst.confirming = true; ask.textContent = 'Confirmar reinício'; ask.className = 'danger'; no.hidden = false;
+        msg.textContent = 'Troca uma instância por vez, sem parar o serviço. Leva cerca de 2 minutos.'; return;
+      }
+      idle(); ask.disabled = true; msg.textContent = 'Pedindo o reinício…';
+      fetch('/ops/backend/restart', { method: 'POST', headers: { 'X-Painel-Acao': 'reiniciar-backend' } })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); }); })
+        .then(function () { rst.watching = true; msg.textContent = 'Reiniciando…'; setTimeout(backend, 2000); })
+        .catch(function (e) { msg.textContent = 'Não reiniciou: ' + (e.message || 'sem resposta do painel.'); setTimeout(backend, 5000); });
+    };
+    return box;
+  }
+
+  var again;
+  function backend() {
+    clearTimeout(again);
+    fetch('/ops/backend', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (d) {
+      var when = d.deployedAt ? Date.parse(d.deployedAt) / 1000 : 0;
+      var id = d.commit ? d.commit.slice(0, 7) : d.digest ? d.digest.slice(7, 14) : '—';
+      stat('ver', id, (d.commit ? 'commit' : 'imagem') + (when ? ' · ' + fullDate(when) : '') + (d.restartedAt && Date.parse(d.restartedAt) / 1000 > when ? ' · reiniciado ' + fullDate(Date.parse(d.restartedAt) / 1000) : ''));
+      if (!rst.confirming) rst.ask.disabled = d.rolling;
+      if (d.rolling) { rst.watching = true; rst.msg.textContent = 'Trocando as instâncias: ' + d.ready + ' prontas de ' + d.replicas + ' desejadas.'; }
+      else if (rst.watching) { rst.watching = false; rst.msg.textContent = 'Troca concluída: ' + d.ready + ' instâncias prontas.'; }
+      again = setTimeout(backend, d.rolling ? 4000 : 30000);
+    }).catch(function () {
+      stat('ver', '—', 'sem resposta do cluster'); rst.ask.disabled = true; again = setTimeout(backend, 30000);
+    });
+  }
+
   refresh(); setInterval(refresh, 30000);
+  slow(); setInterval(slow, 300000);
+  backend();
 })();
 </script>
 </body>

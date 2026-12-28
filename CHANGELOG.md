@@ -7,7 +7,15 @@ Cobertura: **448 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
-## [Não lançado] - 2026-12-28 (Estudo da nota fiscal real)
+## [Não lançado] - 2026-12-28 (Painel de Operações e estudo da nota fiscal)
+
+> Sem migration e sem mudança na API da loja. Não depende do frontend.
+
+**Adicionado (Painel de Operações)**
+- Disponibilidade de cada módulo em 24 h e 30 dias, com uma barra por dia. O Prometheus passa a guardar 35 dias (antes, 15).
+- Versão publicada (commit e data), disco, memória, últimos backups, teste de restauração e certificado que vence primeiro.
+- Botão para reiniciar o backend sem parar o serviço. A conta do painel só pode fazer isso (ADMIN §2.2).
+- Alerta `CertificadoNaoRenovado`, que cobre todos os certificados; antes, só o da API e o da loja eram verificados.
 
 **Documentação**
 - `deploy/docs/NOTA-FISCAL.md`: comparação dos provedores de NF-e e NFC-e, perguntas para o contador e o que muda no sistema. Só documentação.

@@ -33,6 +33,13 @@ data:
             annotations:
               summary: "Certificado do módulo {{ $labels.svc }} vence em {{ $value | humanize }} dias"
               description: "O cert-manager deveria renovar sozinho; verifique 'kubectl get certificate -A' e os logs do cert-manager."
+          - alert: CertificadoNaoRenovado
+            expr: (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400 < 14
+            for: 1h
+            labels: {severity: warning}
+            annotations:
+              summary: "Certificado {{ $labels.name }} vence em {{ $value | humanize }} dias"
+              description: "O cert-manager deveria ter renovado com 30 dias de antecedência; verifique 'kubectl get certificate -A' e os logs do cert-manager."
           - alert: PrometheusSemDadosDoBackend
             expr: absent(up{job="ecommerce-backend"} == 1)
             for: 5m
@@ -108,7 +115,7 @@ data:
       - name: dados
         rules:
           - alert: ColetaDeMetricasParada
-            expr: up{job=~"postgres|redis|rabbitmq|rabbitmq-filas|minio|minio-buckets|node-exporter|kube-state-metrics"} == 0
+            expr: up{job=~"postgres|redis|rabbitmq|rabbitmq-filas|minio|minio-buckets|node-exporter|kube-state-metrics|cert-manager"} == 0
             for: 10m
             labels: {severity: warning}
             annotations:

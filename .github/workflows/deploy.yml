@@ -74,7 +74,7 @@ jobs:
         run: |
           SSH="ssh -i ~/.ssh/id_deploy -p ${{ secrets.VPS_PORT || 22 }} -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=40"
           for i in 1 2 3 4 5; do
-            $SSH ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} "/opt/ecommerce/remote-deploy.sh '${{ steps.img.outputs.ref }}'" && exit 0
+            $SSH ${{ secrets.VPS_USERNAME }}@${{ secrets.VPS_HOST }} "/opt/ecommerce/remote-deploy.sh '${{ steps.img.outputs.ref }}' '$SHA'" && exit 0
             rc=$?; [ "$rc" -ne 255 ] && exit "$rc"   # falha real do deploy: não repete (o script já faz rollback)
             echo "::warning::SSH sem conexão (tentativa $i/5); aguardando $((i*20))s"; sleep $((i*20))
           done

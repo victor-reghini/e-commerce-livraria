@@ -8,5 +8,8 @@ configMapGenerator:
   - name: portal-site
     namespace: monitoring
     files: [portal/index.html]
+  - name: portal-nginx
+    namespace: monitoring
+    files: [portal/nginx.conf, portal/ops.js]
 generatorOptions:
   disableNameSuffixHash: true
