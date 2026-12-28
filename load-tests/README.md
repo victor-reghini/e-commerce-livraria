@@ -82,6 +82,17 @@ Depois de o número de pedido virar sequência:
 
 ¹ Com a API aquecida. Logo depois de iniciar, 136 das 1.000 compras falharam por esperar demais (20 s) por uma conexão com o banco.
 
+**Muitas conexões ao mesmo tempo** (local, uma instância)
+
+| Teste | Limite 8.192 (antes) | Limite 1.000 |
+|---|---|---|
+| Configuração, 10.000 conexões | sem memória, processo encerrado | continua no ar; 45% das requisições expiram |
+| Sonda de saúde na porta 8080 durante o teste | falha | falha em 9 de 14 |
+| Sonda de saúde na porta 8081 durante o teste | não existia | 14 de 14, até 0,03 s |
+| Página do livro, 1.000 conexões (mediana, 2 rodadas) | 3,69 s e 2,43 s | 2,59 s e 1,59 s |
+
+O k6 prende uma conexão por cliente até o fim, o que piora as expirações. Em produção, o Traefik reaproveita conexões.
+
 ## Conclusões
 
 1. **O estoque resiste à disputa:** nunca vendeu mais nem menos do que havia.

@@ -174,7 +174,7 @@ mvn test
 ```
 
 > **Status Atual da Suíte de Testes:**
-> - **Total de testes:** 446 testes automatizados
+> - **Total de testes:** 448 testes automatizados
 > - **Erros:** 0
 > - **Falhas:** 0
 > - **Ignorados/Pulados:** 0

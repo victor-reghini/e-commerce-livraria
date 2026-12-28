@@ -1652,6 +1652,8 @@ de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 ### 5.6.1. Testes de carga (28/12/2026)
 - Roteiros k6 em `load-tests/`, fora do CI. Repita depois de mudar consulta de tela pública, pool de conexões ou limites do pod, e atualize a tabela de resultados.
 - As threads virtuais aceitam muitas requisições ao mesmo tempo, mas cada uma ainda espera uma das 15 conexões de banco da instância. Por isso, reduzir consultas por requisição rende mais do que aumentar threads.
+- **Limite de conexões:** `SERVER_TOMCAT_MAX_CONNECTIONS=1000` por instância (`backend.yaml`). O excesso espera na fila do sistema e pode expirar, mas o processo não fica sem memória.
+- **Sondas em porta própria:** `ProbeConnectorConfig` abre a porta de `APP_PROBE_PORT` (8081 em produção; sem a variável, nada muda). Ela atende a mesma aplicação, com conexões separadas, e fica fora do Service e do Ingress. Sem isso, com o limite atingido, a sonda também espera e o Kubernetes reinicia um pod que só está cheio.
 - O catálogo público não usa cache: com as consultas em bloco, a resposta é rápida e sempre atual (§5.4.13).
 
 ### 5.7. Decisões registradas

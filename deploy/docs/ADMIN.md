@@ -240,6 +240,7 @@ kubectl -n ecommerce scale deploy/backend --replicas=4
 ```
 
 Limites reais: o servidor tem 4 vCPU/16 GB. Cada réplica pede 0,5 vCPU/768 Mi e pode usar até 1,5 vCPU/1,5 Gi.
+Cada réplica aceita 1.000 conexões ao mesmo tempo (`SERVER_TOMCAT_MAX_CONNECTIONS`); acima disso, elas esperam.
 Passar de ~5 réplicas exige mais máquina. Cuidado com o pool de conexões: `HIKARI_MAX_POOL_SIZE=15` por
 réplica × réplicas ≤ `max_connections=100` do Postgres.
 
@@ -511,6 +512,7 @@ curl -sfL https://get.k3s.io | sh -s - server --write-kubeconfig-mode 640 --writ
 | Pod `CreateContainerConfigError` — *"image has non-numeric user (appuser)"* | `runAsNonRoot` exige UID numérico | O Dockerfile usa `USER 10001:10001` e o pod `runAsUser: 10001`. Se voltar, confira os dois |
 | `ImagePullBackOff` | Pacote do GHCR privado ou digest inexistente | Torne o pacote público em GitHub → Packages → Settings, ou crie um `imagePullSecret` |
 | Pod `0/1 Running` por muito tempo | Aplicação não ficou *ready* (banco/redis/rabbit fora, migration falhando) | `logs <pod>`; `describe pod` (eventos/probes) |
+| API lenta ou sem resposta com os pods *Ready* | Limite de conexões atingido. As sondas usam a porta 8081 e continuam respondendo, de propósito | `kubectl top pods`; `get hpa`; aumente as réplicas (§4) |
 | `502`/`503` pela API | Sem pods *Ready* ou NetworkPolicy bloqueando | `get endpoints backend`; revise `deploy/k8s/infra/networkpolicy.yaml` |
 | Frontend: "Erro ao conectar com o servidor" | URL da API errada no Netlify, CORS ou certificado | Console do navegador; `NEXT_PUBLIC_API_URL`; `CORS_ALLOWED_ORIGINS` (§6) |
 | Imagens de produto quebradas | URL de mídia no banco aponta para host errado | Conferir `product_images.image_url`; §8 (troca de domínio) |
