@@ -1,10 +1,13 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
+import com.livraria.ecommerce.application.service.BudgetMailService;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
 import com.livraria.ecommerce.domain.exception.AuthenticationFailedException;
+import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
@@ -43,9 +46,11 @@ import java.util.UUID;
 public class EcommerceController {
 
     private final EcommerceUseCase ecommerceUseCase;
+    private final BudgetMailService budgetMail;
 
-    public EcommerceController(EcommerceUseCase ecommerceUseCase) {
+    public EcommerceController(EcommerceUseCase ecommerceUseCase, BudgetMailService budgetMail) {
         this.ecommerceUseCase = ecommerceUseCase;
+        this.budgetMail = budgetMail;
     }
 
     private UUID getTenantId(String headerTenantId) {
@@ -223,7 +228,24 @@ public class EcommerceController {
             @Valid @RequestBody EcommerceDto.ShipOrderRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
         Order order = ecommerceUseCase.shipOrder(tenantId, id, request.trackingCode(), request.trackingUrl());
-        return ResponseEntity.ok(toOrderResponse(order));
+        // Venda a prazo: o boleto segue por e-mail junto com o envio, que já está gravado mesmo que o e-mail falhe
+        return ResponseEntity.ok(toOrderResponse(order, order.isTermSale() ? budgetMail.sendBoleto(tenantId, order) : null));
+    }
+
+    @PostMapping("/orders/{id}/boleto-email")
+    @Operation(summary = "Enviar de novo ao cliente o boleto de uma venda a prazo em aberto (devolve o texto quando o e-mail não sai)")
+    @PreAuthorize("!hasAuthority(\'ROLE_CUSTOMER\')")
+    public ResponseEntity<CorporateBudgetDto.EmailResponse> sendBoletoEmail(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @PathVariable UUID id) {
+        UUID tenantId = getTenantId(tenantIdHeader);
+        Order order = ecommerceUseCase.getOrder(tenantId, id);
+        BranchAccess.require(order.getOriginCompanyId());
+        CorporateBudgetDto.EmailResponse response = budgetMail.sendBoleto(tenantId, order);
+        if (response == null) {
+            throw new BusinessException("Este pedido não tem boleto a prazo em aberto.");
+        }
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/orders/{id}/deliver")
@@ -313,6 +335,10 @@ public class EcommerceController {
     }
 
     private EcommerceDto.OrderResponse toOrderResponse(Order order) {
+        return toOrderResponse(order, null);
+    }
+
+    private EcommerceDto.OrderResponse toOrderResponse(Order order, CorporateBudgetDto.EmailResponse boletoEmail) {
         List<EcommerceDto.OrderItemResponse> items = order.getItems().stream().map(i ->
                 new EcommerceDto.OrderItemResponse(
                         i.getId(),
@@ -368,7 +394,9 @@ public class EcommerceController {
                 order.getPaidAt(),
                 order.getShippedAt(),
                 order.getDeliveredAt(),
-                order.getCanceledAt()
+                order.getCanceledAt(),
+                order.getOrderType(),
+                boletoEmail
         );
     }
 }

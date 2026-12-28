@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.application.dto.ecommerce;
 
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
@@ -65,7 +66,10 @@ public class CorporateBudgetDto {
             UUID companyId,
 
             @Valid
-            EcommerceDto.ShippingAddressDto shippingAddress
+            EcommerceDto.ShippingAddressDto shippingAddress,
+
+            /** VENDA_A_PRAZO (padrão) ou CONSIGNADA. */
+            OrderType saleType
     ) {}
 
     public record BudgetItemResponse(
@@ -107,8 +111,53 @@ public class CorporateBudgetDto {
             String shippingAddressFormatted,
             Instant mirrorSentAt,
             String lockReleaseReason,
-            Instant lockReleasedAt
+            Instant lockReleasedAt,
+            OrderType saleType,
+            Instant approvalLinkExpiresAt,
+            String buyerDecisionName,
+            Instant buyerDecisionAt
     ) {}
+
+    /** O que o comprador vê pelo link: só o espelho, sem identificadores nem anotações internas. */
+    public record PublicBudgetResponse(
+            String storeName,
+            String budgetNumber,
+            String corporateName,
+            List<PublicItemResponse> items,
+            BigDecimal subtotal,
+            BigDecimal discount,
+            BigDecimal shippingAmount,
+            BigDecimal totalAmount,
+            int paymentTermsDays,
+            String shippingAddressFormatted,
+            Instant expiresAt
+    ) {}
+
+    public record PublicItemResponse(
+            String title,
+            String skuCode,
+            int quantity,
+            BigDecimal unitPrice,
+            BigDecimal discount,
+            BigDecimal total
+    ) {}
+
+    public record BuyerTokenRequest(
+            @NotBlank(message = "Link incompleto") @Size(max = 100, message = "Link inválido") String token
+    ) {}
+
+    public record BuyerDecisionRequest(
+            @NotBlank(message = "Link incompleto") @Size(max = 100, message = "Link inválido") String token,
+
+            @NotBlank(message = "Informe o seu nome")
+            @Size(max = 255, message = "O nome deve ter no máximo 255 caracteres")
+            String name,
+
+            @Size(max = 500, message = "O motivo deve ter no máximo 500 caracteres")
+            String reason
+    ) {}
+
+    public record BuyerDecisionResponse(String message) {}
 
     /** Situação do cliente na trava de inadimplência. */
     public record CreditStatusResponse(
@@ -137,7 +186,9 @@ public class CorporateBudgetDto {
             String to,
             String message,
             String subject,
-            String body
+            String body,
+            /** Link de aprovação do comprador, quando o orçamento espera a resposta dele. */
+            String link
     ) {}
 
     public record RejectBudgetRequest(

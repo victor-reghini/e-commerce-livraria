@@ -4,6 +4,7 @@ import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.application.service.CorporateBudgetService;
 import com.livraria.ecommerce.domain.exception.BusinessException;
+import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
@@ -104,7 +105,7 @@ class CorporateBudgetServiceTest {
         CorporateBudgetDto.CreateBudgetRequest request = new CorporateBudgetDto.CreateBudgetRequest(
                 UUID.randomUUID(), "Tech Corp", "Tech", "11.222.333/0001-81", null,
                 "Gerente", "gerente@tech.com", null, 30, BigDecimal.ZERO, BigDecimal.ZERO,
-                List.of(item), "Orçamento corporativo", null, ADDRESS);
+                List.of(item), "Orçamento corporativo", null, ADDRESS, null);
 
         CorporateBudget budget = budgetService.createBudget(tenantId, request);
 
@@ -229,7 +230,7 @@ class CorporateBudgetServiceTest {
     void createRejectsInvalidDocument() {
         CorporateBudgetDto.CreateBudgetRequest request = new CorporateBudgetDto.CreateBudgetRequest(
                 null, "Tech Corp", null, "11.222.333/0001-82", null, "Gerente", "gerente@tech.com", null, 30,
-                null, null, List.of(new CorporateBudgetDto.BudgetItemRequest(skuId, 1, null, null)), null, null, ADDRESS);
+                null, null, List.of(new CorporateBudgetDto.BudgetItemRequest(skuId, 1, null, null)), null, null, ADDRESS, null);
         assertThatThrownBy(() -> budgetService.createBudget(tenantId, request)).hasMessageContaining("inválido");
     }
 
@@ -241,5 +242,67 @@ class CorporateBudgetServiceTest {
         assertThat(TaxDocument.isValid("529.982.247-26")).isFalse();
         assertThat(TaxDocument.isValid("111.111.111-11")).isFalse();
         assertThat(TaxDocument.isValid(null)).isFalse();
+    }
+
+    private CorporateBudget draftSentToBuyer(String[] token) {
+        CorporateBudget budget = CorporateBudget.create(tenantId, "ORC-1", null, "Empresa", null,
+                "11.222.333/0001-81", null, "Financeiro", "fin@email.com", null, 30, BigDecimal.ZERO, BigDecimal.ZERO,
+                List.of(new CorporateBudgetItem(UUID.randomUUID(), skuId, "SKU-CORP", "Livro", 2, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("100.00"))), null);
+        when(budgetRepository.findByIdForUpdate(budgetId)).thenReturn(Optional.of(budget));
+        when(budgetRepository.save(any(CorporateBudget.class))).thenAnswer(i -> i.getArgument(0));
+        token[0] = budgetService.issueApprovalToken(tenantId, budgetId);
+        when(budgetRepository.findByApprovalTokenHashForUpdate(tenantId, budget.getApprovalLink().tokenHash()))
+                .thenReturn(Optional.of(budget));
+        return budget;
+    }
+
+    @Test
+    @DisplayName("Link do comprador: guarda só o hash, vale uma vez e registra quem aprovou")
+    void buyerApprovesOnce() {
+        String[] token = new String[1];
+        CorporateBudget budget = draftSentToBuyer(token);
+        assertThat(token[0]).hasSize(43);
+        assertThat(budget.getApprovalLink().tokenHash()).hasSize(64).doesNotContain(token[0]);
+
+        budgetService.approveByBuyer(tenantId, token[0], "Ana");
+
+        assertThat(budget.getStatus()).isEqualTo(BudgetStatus.APROVADO);
+        assertThat(budget.getBuyerDecision().name()).isEqualTo("Ana");
+        assertThat(budget.getApprovalLink()).isNull();
+        assertThatThrownBy(() -> budgetService.approveByBuyer(tenantId, token[0], "Ana"))
+                .isInstanceOf(EntityNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("Comprador com boleto em aberto não aprova, mas o link continua valendo para depois da quitação")
+    void buyerIsLockedWithoutSpendingTheLink() {
+        String[] token = new String[1];
+        CorporateBudget budget = draftSentToBuyer(token);
+        when(orderRepository.findOpenTermInvoices(tenantId, "11222333000181")).thenReturn(List.of(OPEN), List.of());
+
+        assertThatThrownBy(() -> budgetService.approveByBuyer(tenantId, token[0], "Ana"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("não quitado");
+        assertThat(budget.acceptsBuyerDecision()).isTrue();
+
+        budgetService.approveByBuyer(tenantId, token[0], "Ana");
+        assertThat(budget.getStatus()).isEqualTo(BudgetStatus.APROVADO);
+    }
+
+    @Test
+    @DisplayName("Link vencido não mostra nem aprova")
+    void expiredLinkIsRefused() {
+        String[] token = new String[1];
+        CorporateBudget budget = draftSentToBuyer(token);
+        budget.sendToBuyer(new CorporateBudget.ApprovalLink(budget.getApprovalLink().tokenHash(), java.time.Instant.now().minusSeconds(1)));
+
+        assertThatThrownBy(() -> budgetService.findByApprovalToken(tenantId, token[0])).isInstanceOf(EntityNotFoundException.class);
+        assertThatThrownBy(() -> budgetService.approveByBuyer(tenantId, token[0], "Ana")).isInstanceOf(EntityNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("Orçamento respondido não gera novo link")
+    void answeredBudgetHasNoNewLink() {
+        approvedBudget();
+        assertThatThrownBy(() -> budgetService.issueApprovalToken(tenantId, budgetId)).hasMessageContaining("já foi respondido");
     }
 }

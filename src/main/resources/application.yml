@@ -134,6 +134,9 @@ app:
   environment: ${ENVIRONMENT:development}
   mail:
     from: ${MAIL_FROM:}
+  store:
+    # Endereço do site, usado nos links enviados ao cliente; vazio usa a primeira origem de CORS_ALLOWED_ORIGINS
+    public-url: ${STORE_PUBLIC_URL:}
   security:
     jwt:
       secret: ${JWT_SECRET:super-secret-jwt-signing-key-ecommerce-platform-2026-production-ready-key}

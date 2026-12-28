@@ -140,5 +140,20 @@ public class CorporateBudgetJpaEntity {
 
     @Column(name = "lock_release_reason", columnDefinition = "TEXT")
     private String lockReleaseReason;
+
+    @Column(name = "sale_type", nullable = false, length = 20)
+    private String saleType;
+
+    @Column(name = "approval_token_hash", length = 64)
+    private String approvalTokenHash;
+
+    @Column(name = "approval_token_expires_at")
+    private Instant approvalTokenExpiresAt;
+
+    @Column(name = "buyer_decision_at")
+    private Instant buyerDecisionAt;
+
+    @Column(name = "buyer_decision_name")
+    private String buyerDecisionName;
 }
 

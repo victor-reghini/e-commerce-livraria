@@ -6,6 +6,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentGateway;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
@@ -143,6 +144,7 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                 .shippedAt(order.getShippedAt())
                 .deliveredAt(order.getDeliveredAt())
                 .canceledAt(order.getCanceledAt())
+                .orderType(order.getOrderType() != null ? order.getOrderType().name() : null)
                 .build();
 
         // Os filhos vão pela coleção do agregado (cascade + orphanRemoval): salvá-los à parte faz o merge do pai, com a
@@ -247,7 +249,7 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
         ShippingCarrier carrier = entity.getShippingCarrier() != null ? ShippingCarrier.valueOf(entity.getShippingCarrier()) : null;
         ShippingService service = entity.getShippingService() != null ? ShippingService.valueOf(entity.getShippingService()) : null;
 
-        return new Order(
+        Order order = new Order(
                 entity.getId(),
                 entity.getTenantId(),
                 entity.getOrderNumber(),
@@ -277,6 +279,8 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                 entity.getDeliveredAt(),
                 entity.getCanceledAt()
         );
+        order.classifyAs(entity.getOrderType() != null ? OrderType.valueOf(entity.getOrderType()) : null);
+        return order;
     }
 }
 

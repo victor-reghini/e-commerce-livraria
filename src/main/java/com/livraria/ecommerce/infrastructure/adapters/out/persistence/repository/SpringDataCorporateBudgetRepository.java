@@ -23,6 +23,11 @@ public interface SpringDataCorporateBudgetRepository extends JpaRepository<Corpo
     @Query("SELECT b FROM CorporateBudgetJpaEntity b WHERE b.id = :id")
     Optional<CorporateBudgetJpaEntity> findByIdForUpdate(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM CorporateBudgetJpaEntity b WHERE b.tenantId = :tenantId AND b.approvalTokenHash = :tokenHash")
+    Optional<CorporateBudgetJpaEntity> findByApprovalTokenHashForUpdate(@Param("tenantId") UUID tenantId,
+                                                                        @Param("tokenHash") String tokenHash);
+
     /** Orçamentos das filiais informadas; os antigos, sem filial, contam como da matriz (:includeUnassigned). */
     @Query("""
         SELECT b FROM CorporateBudgetJpaEntity b

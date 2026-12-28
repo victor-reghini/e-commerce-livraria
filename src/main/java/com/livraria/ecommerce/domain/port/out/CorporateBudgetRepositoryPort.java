@@ -12,6 +12,9 @@ public interface CorporateBudgetRepositoryPort {
 
     /** Como {@link #findById}, travando o orçamento até o fim da transação em curso. */
     Optional<CorporateBudget> findByIdForUpdate(UUID id);
+    /** Orçamento dono do link enviado ao comprador, travado até o fim da transação em curso. */
+    Optional<CorporateBudget> findByApprovalTokenHashForUpdate(UUID tenantId, String tokenHash);
+
     Optional<CorporateBudget> findByTenantIdAndBudgetNumber(UUID tenantId, String budgetNumber);
     List<CorporateBudget> findAllByTenantId(UUID tenantId, int page, int size);
 

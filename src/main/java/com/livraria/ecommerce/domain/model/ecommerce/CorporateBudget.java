@@ -41,6 +41,15 @@ public class CorporateBudget {
     private ShippingAddress shippingAddress;
     private Instant mirrorSentAt;
     private LockRelease lockRelease;
+    private OrderType saleType = OrderType.VENDA_A_PRAZO;
+    private ApprovalLink approvalLink;
+    private BuyerDecision buyerDecision;
+
+    /** Link enviado ao comprador: só o hash do token, com validade. Some quando ele responde. */
+    public record ApprovalLink(String tokenHash, Instant expiresAt) {}
+
+    /** Resposta do comprador pelo link, com o nome que ele informou. */
+    public record BuyerDecision(String name, Instant decidedAt) {}
 
     /** Liberação excepcional da trava de inadimplência, válida só para este orçamento. */
     public record LockRelease(String reason, UUID releasedBy, Instant releasedAt) {}
@@ -137,9 +146,42 @@ public class CorporateBudget {
     }
 
     /** Dados que só a persistência restaura. */
-    public void restore(Instant mirrorSentAt, LockRelease lockRelease) {
+    public void restore(Instant mirrorSentAt, LockRelease lockRelease, ApprovalLink approvalLink, BuyerDecision buyerDecision) {
         this.mirrorSentAt = mirrorSentAt;
         this.lockRelease = lockRelease;
+        this.approvalLink = approvalLink;
+        this.buyerDecision = buyerDecision;
+    }
+
+    public void classifyAs(OrderType saleType) {
+        if (saleType != OrderType.VENDA_A_PRAZO && saleType != OrderType.CONSIGNADA) {
+            throw new BusinessException("Orçamento só pode ser de venda a prazo ou consignada.");
+        }
+        this.saleType = saleType;
+    }
+
+    /** Novo link para o comprador responder; o anterior deixa de valer. */
+    public void sendToBuyer(ApprovalLink link) {
+        if (this.status != BudgetStatus.RASCUNHO && this.status != BudgetStatus.AGUARDANDO_APROVACAO) {
+            throw new BusinessException("Este orçamento já foi respondido.");
+        }
+        this.status = BudgetStatus.AGUARDANDO_APROVACAO;
+        this.approvalLink = link;
+        this.updatedAt = Instant.now();
+    }
+
+    public boolean acceptsBuyerDecision() {
+        return status == BudgetStatus.AGUARDANDO_APROVACAO && approvalLink != null && Instant.now().isBefore(approvalLink.expiresAt());
+    }
+
+    public void approveByBuyer(String buyerName, boolean hasOpenInvoices) {
+        approve(hasOpenInvoices);
+        this.buyerDecision = new BuyerDecision(buyerName, Instant.now());
+    }
+
+    public void rejectByBuyer(String buyerName, String reason) {
+        reject(reason);
+        this.buyerDecision = new BuyerDecision(buyerName, Instant.now());
     }
 
     /** Autoriza este orçamento a seguir mesmo com boleto anterior em aberto. */
@@ -171,6 +213,7 @@ public class CorporateBudget {
             throw new BusinessException("Orçamento não está em estado para aprovação.");
         }
         this.status = BudgetStatus.APROVADO;
+        this.approvalLink = null;
         this.approvedAt = Instant.now();
         this.dueDate = LocalDate.now().plusDays(this.paymentTermsDays);
         this.updatedAt = Instant.now();
@@ -184,6 +227,7 @@ public class CorporateBudget {
             throw new BusinessException("Este orçamento já foi encerrado.");
         }
         this.status = BudgetStatus.REJEITADO;
+        this.approvalLink = null;
         this.rejectionReason = reason;
         this.updatedAt = Instant.now();
     }
@@ -235,5 +279,8 @@ public class CorporateBudget {
     public ShippingAddress getShippingAddress() { return shippingAddress; }
     public Instant getMirrorSentAt() { return mirrorSentAt; }
     public LockRelease getLockRelease() { return lockRelease; }
+    public OrderType getSaleType() { return saleType; }
+    public ApprovalLink getApprovalLink() { return approvalLink; }
+    public BuyerDecision getBuyerDecision() { return buyerDecision; }
 }
 

@@ -3,6 +3,7 @@ package com.livraria.ecommerce.application.service;
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
+import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
@@ -44,12 +45,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +68,10 @@ import java.util.concurrent.ThreadLocalRandom;
 public class CorporateBudgetService implements CorporateBudgetUseCase {
 
     private static final Logger log = LoggerFactory.getLogger(CorporateBudgetService.class);
+
+    /** Validade do link enviado ao comprador. */
+    private static final int APPROVAL_LINK_DAYS = 15;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final CorporateBudgetRepositoryPort budgetRepository;
     private final OrderRepositoryPort orderRepository;
@@ -157,6 +168,9 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         );
         if (budget.getTotalAmount().signum() <= 0) {
             throw new BusinessException("O total do orçamento precisa ser maior que zero.");
+        }
+        if (request.saleType() != null) {
+            budget.classifyAs(request.saleType());
         }
         EcommerceDto.ShippingAddressDto address = request.shippingAddress();
         budget.deliverFrom(companyId, new ShippingAddress(address.street(), address.number(), address.complement(),
@@ -278,6 +292,61 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         CorporateBudget saved = budgetRepository.save(budget);
         audit("BUDGET_MIRROR_SENT", saved, Map.of("email", saved.getContactEmail()));
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public String issueApprovalToken(UUID tenantId, UUID budgetId) {
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
+        byte[] random = new byte[32];
+        RANDOM.nextBytes(random);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        budget.sendToBuyer(new CorporateBudget.ApprovalLink(hash(token), Instant.now().plus(APPROVAL_LINK_DAYS, ChronoUnit.DAYS)));
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_SENT_TO_BUYER", saved, Map.of("email", saved.getContactEmail(),
+                "expiresAt", saved.getApprovalLink().expiresAt().toString()));
+        return token;
+    }
+
+    @Override
+    @Transactional
+    public CorporateBudget findByApprovalToken(UUID tenantId, String token) {
+        return budgetRepository.findByApprovalTokenHashForUpdate(tenantId, hash(token))
+                .filter(CorporateBudget::acceptsBuyerDecision)
+                .orElseThrow(() -> new EntityNotFoundException("Este link venceu, já foi usado ou não existe. Peça um novo à loja."));
+    }
+
+    @Override
+    @Transactional
+    public CorporateBudget approveByBuyer(UUID tenantId, String token, String buyerName) {
+        CorporateBudget budget = findByApprovalToken(tenantId, token);
+        boolean openInvoices = hasOpenInvoices(budget);
+        if (openInvoices && budget.getLockRelease() == null) {
+            throw new BusinessException("Há um boleto anterior ainda não quitado. Depois do pagamento, abra este mesmo link "
+                    + "para aprovar, ou fale com a loja.");
+        }
+        budget.approveByBuyer(buyerName, openInvoices);
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_APPROVED", saved, Map.of("approvedBy", "COMPRADOR", "buyerName", buyerName));
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public CorporateBudget rejectByBuyer(UUID tenantId, String token, String buyerName, String reason) {
+        CorporateBudget budget = findByApprovalToken(tenantId, token);
+        budget.rejectByBuyer(buyerName, "Recusado pelo comprador" + (reason == null || reason.isBlank() ? "" : ": " + reason.trim()));
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_REJECTED", saved, Map.of("reason", saved.getRejectionReason(), "buyerName", buyerName));
+        return saved;
+    }
+
+    private static String hash(String token) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Aprova se o cliente não tem boleto a prazo em aberto (trava de inadimplência) ou se este orçamento foi liberado. */
@@ -457,6 +526,8 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 null,
                 null
         );
+
+        order.classifyAs(budget.getSaleType());
 
         String txId = "fat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         String barcode = "34191" + String.format("%010d", System.currentTimeMillis() % 10000000000L) + "9876543210";

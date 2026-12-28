@@ -92,7 +92,7 @@ public class CorporateBudgetController {
     }
 
     @PostMapping("/{id}/send-mirror")
-    @Operation(summary = "Enviar o espelho do orçamento ao comprador por e-mail (devolve o texto quando o e-mail não sai)")
+    @Operation(summary = "Enviar ao comprador, por e-mail, o espelho e o link de aprovação (devolve o texto quando o e-mail não sai)")
     public ResponseEntity<CorporateBudgetDto.EmailResponse> sendMirror(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @PathVariable UUID id) {
@@ -200,7 +200,11 @@ public class CorporateBudgetController {
                 budget.getShippingAddress() != null ? budget.getShippingAddress().formatted() : null,
                 budget.getMirrorSentAt(),
                 budget.getLockRelease() != null ? budget.getLockRelease().reason() : null,
-                budget.getLockRelease() != null ? budget.getLockRelease().releasedAt() : null
+                budget.getLockRelease() != null ? budget.getLockRelease().releasedAt() : null,
+                budget.getSaleType(),
+                budget.getApprovalLink() != null ? budget.getApprovalLink().expiresAt() : null,
+                budget.getBuyerDecision() != null ? budget.getBuyerDecision().name() : null,
+                budget.getBuyerDecision() != null ? budget.getBuyerDecision().decidedAt() : null
         );
     }
 }

@@ -3,6 +3,7 @@ package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CorporateBudgetItemJpaEntity;
@@ -43,6 +44,12 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
     }
 
     @Override
+    @Transactional
+    public Optional<CorporateBudget> findByApprovalTokenHashForUpdate(UUID tenantId, String tokenHash) {
+        return budgetRepository.findByApprovalTokenHashForUpdate(tenantId, tokenHash).map(this::toDomain);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<CorporateBudget> findAllByCompanies(UUID tenantId, Collection<UUID> companyIds, boolean includeUnassigned,
                                                     int page, int size) {
@@ -76,6 +83,8 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
     public CorporateBudget save(CorporateBudget budget) {
         ShippingAddress addr = budget.getShippingAddress();
         CorporateBudget.LockRelease release = budget.getLockRelease();
+        CorporateBudget.ApprovalLink link = budget.getApprovalLink();
+        CorporateBudget.BuyerDecision decision = budget.getBuyerDecision();
         CorporateBudgetJpaEntity entity = CorporateBudgetJpaEntity.builder()
                 .id(budget.getId())
                 .tenantId(budget.getTenantId())
@@ -113,6 +122,11 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                 .lockReleasedAt(release != null ? release.releasedAt() : null)
                 .lockReleasedBy(release != null ? release.releasedBy() : null)
                 .lockReleaseReason(release != null ? release.reason() : null)
+                .saleType(budget.getSaleType().name())
+                .approvalTokenHash(link != null ? link.tokenHash() : null)
+                .approvalTokenExpiresAt(link != null ? link.expiresAt() : null)
+                .buyerDecisionAt(decision != null ? decision.decidedAt() : null)
+                .buyerDecisionName(decision != null ? decision.name() : null)
                 .build();
 
         // Os filhos vão pela coleção do agregado (cascade + orphanRemoval): salvá-los à parte faz o merge do pai, com a
@@ -186,7 +200,12 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                 entity.getShippingAddressState(),
                 entity.getShippingAddressZipCode()));
         budget.restore(entity.getMirrorSentAt(), entity.getLockReleasedAt() == null ? null : new CorporateBudget.LockRelease(
-                entity.getLockReleaseReason(), entity.getLockReleasedBy(), entity.getLockReleasedAt()));
+                entity.getLockReleaseReason(), entity.getLockReleasedBy(), entity.getLockReleasedAt()),
+                entity.getApprovalTokenHash() == null ? null : new CorporateBudget.ApprovalLink(
+                        entity.getApprovalTokenHash(), entity.getApprovalTokenExpiresAt()),
+                entity.getBuyerDecisionAt() == null ? null : new CorporateBudget.BuyerDecision(
+                        entity.getBuyerDecisionName(), entity.getBuyerDecisionAt()));
+        budget.classifyAs(OrderType.valueOf(entity.getSaleType()));
         return budget;
     }
 }

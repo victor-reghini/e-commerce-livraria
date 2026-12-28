@@ -23,6 +23,17 @@ public interface CorporateBudgetUseCase {
     /** Liberação excepcional: este orçamento segue mesmo com boleto anterior em aberto. */
     CorporateBudget releaseLock(UUID tenantId, UUID budgetId, UUID releasedBy, String reason);
 
+    /** Deixa o orçamento aguardando o comprador e devolve o token do link (a única vez em que ele existe em claro). */
+    String issueApprovalToken(UUID tenantId, UUID budgetId);
+
+    /** Orçamento do link, se o token existe, está no prazo e ainda não foi usado. */
+    CorporateBudget findByApprovalToken(UUID tenantId, String token);
+
+    /** Aprovação pelo comprador, sujeita à trava de inadimplência. O link só se gasta quando a resposta é aceita. */
+    CorporateBudget approveByBuyer(UUID tenantId, String token, String buyerName);
+
+    CorporateBudget rejectByBuyer(UUID tenantId, String token, String buyerName, String reason);
+
     /** Registra que o espelho saiu por e-mail. */
     CorporateBudget markMirrorSent(UUID tenantId, UUID budgetId);
 
