@@ -2,6 +2,7 @@ package com.livraria.ecommerce.domain.port.out;
 
 import com.livraria.ecommerce.domain.model.pos.PosSale;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,5 +16,12 @@ public interface PosSaleRepositoryPort {
     Optional<PosSale> findBySaleNumber(UUID tenantId, String saleNumber);
     List<PosSale> findAllByShiftId(UUID shiftId);
     List<PosSale> findAllByCompanyId(UUID tenantId, UUID companyId, int page, int size);
+    /** Todas as vendas da unidade, sem limite. Para somar, prefira {@link #sumByCompanyId}. */
+    List<PosSale> findAllByCompanyId(UUID tenantId, UUID companyId);
+    SalesSum sumByCompanyId(UUID tenantId, UUID companyId);
+    boolean existsNotCancelledWithSku(UUID tenantId, UUID companyId, UUID skuId);
+
+    /** Vendas não canceladas. Item com preço zero é doação. */
+    record SalesSum(BigDecimal revenue, int soldQuantity, int donatedQuantity) {}
 }
 

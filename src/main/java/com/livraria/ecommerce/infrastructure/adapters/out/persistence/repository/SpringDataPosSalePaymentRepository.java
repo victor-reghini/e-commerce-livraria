@@ -4,11 +4,12 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.Pos
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
 @Repository
 public interface SpringDataPosSalePaymentRepository extends JpaRepository<PosSalePaymentJpaEntity, UUID> {
-    List<PosSalePaymentJpaEntity> findAllBySaleId(UUID saleId);
+    List<PosSalePaymentJpaEntity> findAllBySaleIdIn(Collection<UUID> saleIds);
 }
 

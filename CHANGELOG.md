@@ -3,11 +3,36 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **426 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **427 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Turno do caixa, estoque em vendas simultâneas e conferência cega)
+## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas, finalização e lista de produtos)
+
+> Sem migration. Publicar antes do frontend, que passa a buscar os produtos página por página.
+
+**Corrigido**
+- A lista de eventos, o detalhe e o fechamento final somavam só as 500 vendas mais recentes. Agora somam todas.
+- Um livro vendido antes dessas 500 podia ser removido do evento. Agora é recusado, como os demais.
+- O painel da feira (`/events/{companyId}/dashboard`) contava só os últimos 1.000 movimentos de estoque.
+- `GET /products`: produtos com o mesmo título podiam repetir ou faltar entre uma página e outra. O id agora desempata a ordem.
+- Registrar ou estornar extravio no instante em que o evento é finalizado não causa mais erro 500 nem devolve livros a um evento já encerrado: ou conclui antes da finalização, ou recebe o aviso de evento finalizado.
+- O mesmo vale, na gestão do evento, para mudar o status, editar os dados, repor ou remover produtos, editar ou cancelar vendas e lançar valores: nada disso reabre um evento finalizado, deixa livros nele ou altera o relatório.
+- Cancelar pelo PDV uma venda de evento já finalizado agora é recusado, como na gestão do evento. Antes, os livros voltavam para a unidade encerrada.
+
+**Alterado**
+- As vendas são carregadas em bloco. Com 3.000 vendas, em teste local, a lista de eventos caiu de 19 s para 0,3 s e o detalhe, de 3,3 s para 0,9 s.
+
+**Verificado**
+- 427 testes unitários. Eventos de 3.000 e 10.000 vendas em banco real, comparados com a soma calculada à parte; na versão anterior, o fechamento de 3.000 vendas gravava R$ 38.640 em vez de R$ 232.080. Regressão de estoque, turno, conferência diária, `smoke-api` e `smoke-pagamento`.
+
+**Conhecido**
+- O detalhe do evento devolve todas as vendas de uma vez: com 10.000, são 5 MB antes da compressão e cerca de 2 s.
+- Eventos finalizados na versão anterior com mais de 500 vendas mantêm as receitas gravadas a menos.
+
+---
+
+## [2026-12-28] (Turno do caixa, estoque em vendas simultâneas e conferência cega)
 
 > Sem migration. **Antes de publicar, feche os turnos abertos com fundo de troco:** os abertos na versão anterior continuam contando o fundo duas vezes.
 
@@ -19,9 +44,6 @@ Cobertura: **426 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Vendas simultâneas do mesmo livro, em caixas diferentes ou entre o PDV e a loja online, baixam tudo o que foi vendido e não passam do saldo. Vale também para transferências, eventos, doações e venda a prazo.
 - Clicar mais de uma vez em despachar transferência, conciliar conferência ou estornar extravio não repete o movimento.
 - Estornar o mesmo extravio em chamadas simultâneas não responde mais erro 500: a primeira conclui e as outras recebem "Registro de extravio não encontrado".
-- Registrar ou estornar extravio no instante em que o evento é finalizado não causa mais erro 500 nem devolve livros a um evento já encerrado: ou conclui antes da finalização, ou recebe o aviso de evento finalizado.
-- O mesmo vale, na gestão do evento, para mudar o status, editar os dados, repor ou remover produtos, editar ou cancelar vendas e lançar valores: nada disso reabre um evento finalizado, deixa livros nele ou altera o relatório.
-- Cancelar pelo PDV uma venda de evento já finalizado agora é recusado, como na gestão do evento. Antes, os livros voltavam para a unidade encerrada.
 - Vendas offline: cada uma é gravada sozinha. Uma recusada não deixa nada pela metade nem atrapalha as outras.
 - Conferência cega sem transferência: o esperado agora é o saldo do sistema. Antes era zero, e a conciliação somava ao estoque tudo o que foi bipado.
 - Conferência cega de uma transferência: o que já faltou no recebimento ou já foi vendido não é descontado de novo. A transferência precisa ter sido recebida pela mesma unidade.
@@ -29,7 +51,7 @@ Cobertura: **426 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Registrar extravio em um evento não apaga mais do saldo os livros reservados.
 
 **Verificado**
-- 426 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
+- 410 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
 
 **Conhecido**
 - Os saldos que já ficaram errados não são recalculados: confira o estoque físico e ajuste.

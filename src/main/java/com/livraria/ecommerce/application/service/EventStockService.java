@@ -531,18 +531,9 @@ public class EventStockService implements EventStockUseCase {
             }
         }
 
-        List<StockMovement> movements = movementRepository.findAllByCompanyId(tenantId, companyId, 0, 1000);
-        int totalSold = 0;
+        Map<UUID, Integer> salesBySku = movementRepository.soldBySku(tenantId, companyId);
+        int totalSold = salesBySku.values().stream().mapToInt(Integer::intValue).sum();
         BigDecimal totalRevenue = BigDecimal.ZERO;
-        Map<UUID, Integer> salesBySku = new HashMap<>();
-
-        for (StockMovement m : movements) {
-            if (m.getMovementType() == MovementType.VENDA_PDV || m.getMovementType() == MovementType.VENDA_ECOMMERCE) {
-                int sold = Math.abs(m.getQuantityChange());
-                totalSold += sold;
-                salesBySku.put(m.getSkuId(), salesBySku.getOrDefault(m.getSkuId(), 0) + sold);
-            }
-        }
 
         Map<UUID, SkuJpaEntity> skuCache = new HashMap<>();
         Map<UUID, BigDecimal> resolvedPriceBySku = new HashMap<>();

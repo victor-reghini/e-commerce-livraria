@@ -24,7 +24,7 @@ public interface SpringDataProductRepository extends JpaRepository<ProductJpaEnt
           AND (:categoryId IS NULL OR p.categoryId = :categoryId)
           AND (:publisherId IS NULL OR p.publisherId = :publisherId)
           AND (:active IS NULL OR p.active = :active)
-        ORDER BY p.title ASC
+        ORDER BY p.title ASC, p.id ASC
     """)
     Page<ProductJpaEntity> search(
             @Param("tenantId") UUID tenantId,

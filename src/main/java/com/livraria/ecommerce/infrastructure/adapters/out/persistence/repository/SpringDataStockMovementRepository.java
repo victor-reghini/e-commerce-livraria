@@ -18,6 +18,11 @@ public interface SpringDataStockMovementRepository extends JpaRepository<StockMo
 
     List<StockMovementJpaEntity> findAllByTenantIdAndCompanyIdOrderByCreatedAtDesc(UUID tenantId, UUID companyId, Pageable pageable);
 
+    @Query("SELECT m.skuId AS skuId, SUM(ABS(m.quantityChange)) AS quantity FROM StockMovementJpaEntity m "
+            + "WHERE m.tenantId = :tenantId AND m.companyId = :companyId AND m.movementType IN ('VENDA_PDV', 'VENDA_ECOMMERCE') "
+            + "GROUP BY m.skuId")
+    List<SkuQuantity> soldBySku(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
+
     interface SkuQuantity {
         UUID getSkuId();
         long getQuantity();

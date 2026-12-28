@@ -1579,6 +1579,12 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - A conciliação aplica a diferença sobre o saldo do momento, não o valor contado. Assim, vendas feitas entre a contagem e a conciliação continuam descontadas. Limite: um livro vendido enquanto os exemplares dele ainda estão sendo bipados pode sair como falta.
 - Bipar, finalizar e conciliar reservam a conferência (`BlindAuditRepositoryPort.lock`).
 
+### 5.4.10. Totais de eventos sem limite de vendas (28/12/2026)
+- Toda consulta paginada precisa de uma ordem única (termine com o id), senão itens empatados se repetem ou somem entre páginas.
+- Total nunca sai de uma lista paginada. Para somar, use consulta agregada (`PosSaleRepositoryPort.sumByCompanyId`, `StockMovementRepositoryPort.soldBySku`); para saber se existe, `existsNotCancelledWithSku`.
+- O detalhe do evento precisa de todas as vendas, porque o frontend pagina no navegador. `findAllByCompanyId(tenantId, companyId)` busca itens, pagamentos e títulos em blocos de 1.000 vendas, em vez de várias consultas por venda.
+- Se os eventos passarem de 10.000 vendas, o próximo passo é paginar as vendas na API e devolver só os totais no detalhe.
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR
