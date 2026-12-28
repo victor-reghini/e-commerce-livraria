@@ -2,14 +2,18 @@ package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
+import com.livraria.ecommerce.application.service.BudgetMailService;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
+import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -30,9 +35,11 @@ import java.util.UUID;
 public class CorporateBudgetController {
 
     private final CorporateBudgetUseCase budgetUseCase;
+    private final BudgetMailService budgetMail;
 
-    public CorporateBudgetController(CorporateBudgetUseCase budgetUseCase) {
+    public CorporateBudgetController(CorporateBudgetUseCase budgetUseCase, BudgetMailService budgetMail) {
         this.budgetUseCase = budgetUseCase;
+        this.budgetMail = budgetMail;
     }
 
     private UUID getTenantId(String headerTenantId) {
@@ -58,6 +65,38 @@ public class CorporateBudgetController {
         UUID tenantId = getTenantId(tenantIdHeader);
         List<CorporateBudget> budgets = budgetUseCase.listBudgets(tenantId, page, size);
         return ResponseEntity.ok(budgets.stream().map(this::toResponse).toList());
+    }
+
+    @GetMapping("/credit-status")
+    @Operation(summary = "Situação do CPF/CNPJ na trava de inadimplência (boletos a prazo em aberto)")
+    public ResponseEntity<CorporateBudgetDto.CreditStatusResponse> creditStatus(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @RequestParam String document) {
+        List<OpenInvoice> open = budgetUseCase.findOpenInvoices(getTenantId(tenantIdHeader), document);
+        return ResponseEntity.ok(new CorporateBudgetDto.CreditStatusResponse(
+                !open.isEmpty(),
+                open.stream().map(OpenInvoice::amount).reduce(BigDecimal.ZERO, BigDecimal::add),
+                open.stream().map(i -> new CorporateBudgetDto.OpenInvoiceResponse(
+                        i.orderId(), i.orderNumber(), i.amount(), i.dueDate(), i.overdue())).toList()));
+    }
+
+    @PostMapping("/{id}/release-lock")
+    @Operation(summary = "Liberação excepcional da trava de inadimplência para este orçamento, com motivo")
+    public ResponseEntity<CorporateBudgetDto.BudgetResponse> releaseLock(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID id,
+            @Valid @RequestBody CorporateBudgetDto.ReleaseLockRequest request) {
+        return ResponseEntity.ok(toResponse(
+                budgetUseCase.releaseLock(getTenantId(tenantIdHeader), id, principal.getId(), request.reason())));
+    }
+
+    @PostMapping("/{id}/send-mirror")
+    @Operation(summary = "Enviar o espelho do orçamento ao comprador por e-mail (devolve o texto quando o e-mail não sai)")
+    public ResponseEntity<CorporateBudgetDto.EmailResponse> sendMirror(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @PathVariable UUID id) {
+        return ResponseEntity.ok(budgetMail.sendMirror(getTenantId(tenantIdHeader), id));
     }
 
     @GetMapping("/{id}")
@@ -156,7 +195,12 @@ public class CorporateBudgetController {
                 budget.getInvoicedOrderId(),
                 items,
                 budget.getCreatedAt(),
-                budget.getApprovedAt()
+                budget.getApprovedAt(),
+                budget.getCompanyId(),
+                budget.getShippingAddress() != null ? budget.getShippingAddress().formatted() : null,
+                budget.getMirrorSentAt(),
+                budget.getLockRelease() != null ? budget.getLockRelease().reason() : null,
+                budget.getLockRelease() != null ? budget.getLockRelease().releasedAt() : null
         );
     }
 }

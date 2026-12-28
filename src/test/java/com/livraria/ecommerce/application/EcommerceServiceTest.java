@@ -293,7 +293,8 @@ class EcommerceServiceTest {
 
         assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("R$ 75,00");
-        verifyNoInteractions(pagarmeGateway, orderRepository);
+        verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(pagarmeGateway);
     }
 
     @Test
@@ -303,7 +304,8 @@ class EcommerceServiceTest {
 
         assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("frete");
-        verifyNoInteractions(pagarmeGateway, orderRepository);
+        verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(pagarmeGateway);
     }
 
     @Test
@@ -416,12 +418,57 @@ class EcommerceServiceTest {
     void shouldPublishWhenPaymentIsConfirmedManually() {
         Order order = pendingPixOrder();
         reservedStock();
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
         when(orderRepository.save(order)).thenReturn(order);
 
         ecommerceService.confirmOrderPayment(tenantId, order.getId(), null);
 
         verify(paymentEventPublisher).publishPaymentApproved(tenantId, order.getId());
+
+        // Segundo clique não gera outra baixa nem outra nota
+        assertThatThrownBy(() -> ecommerceService.confirmOrderPayment(tenantId, order.getId(), null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("já foi confirmado");
+        verify(paymentEventPublisher, times(1)).publishPaymentApproved(tenantId, order.getId());
+    }
+
+    @Test
+    @DisplayName("Webhook quita a venda a prazo já enviada, sem baixar o estoque de novo")
+    void webhookSettlesTermSaleAfterShipping() {
+        Order order = Order.create(tenantId, "PED-FAT-1", null, "Escola", "e@email.com", "11222333000181", null, companyId,
+                BigDecimal.ZERO, BigDecimal.ZERO, null, null, null,
+                List.of(new com.livraria.ecommerce.domain.model.ecommerce.OrderItem(UUID.randomUUID(), skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("50.00"), "49019900", "5102")), null);
+        order.addPayment(new OrderPayment(null, EcommercePaymentMethod.FATURAMENTO_A_PRAZO, null, "or_term", PaymentStatus.PENDENTE,
+                new BigDecimal("50.00"), 1, null, null, null, null, java.time.LocalDate.now().plusDays(30), null, null, null, null, null));
+        order.markAsInvoiced(null);
+        order.ship("BR123", null);
+        when(orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, Set.of("or_term"))).thenReturn(Optional.of(order));
+
+        ecommerceService.processPagarmeWebhook(tenantId, "ev_1", "order.paid", "{\"data\":{\"id\":\"or_term\",\"amount\":5000}}");
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.ENVIADO);
+        assertThat(order.hasOpenTermInvoice()).isFalse();
+        verify(orderRepository).save(order);
+        verifyNoInteractions(stockItemRepository, stockMovementRepository);
+    }
+
+    @Test
+    @DisplayName("Trava de inadimplência: CPF/CNPJ com boleto a prazo em aberto não compra na loja, e a mensagem não revela o motivo")
+    void checkoutBlockedByOpenTermInvoice() {
+        Cart cart = Cart.createNew(tenantId, "sess_1", null);
+        cart.addItem(skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of(skuId));
+        when(orderRepository.findOpenTermInvoices(tenantId, "11.222.333/0001-81")).thenReturn(List.of(
+                new com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice(UUID.randomUUID(), "PED-FAT-1", BigDecimal.TEN, null)));
+        EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest("sess_1", "Escola", "e@email.com",
+                "11.222.333/0001-81", null, null, ShippingCarrier.CORREIOS, ShippingService.PAC, EcommercePaymentMethod.PIX,
+                null, null, null, null);
+
+        assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Entre em contato com a loja")
+                .hasMessageNotContaining("boleto");
+        verifyNoInteractions(pagarmeGateway);
     }
 
     private Order pendingPixOrder() {

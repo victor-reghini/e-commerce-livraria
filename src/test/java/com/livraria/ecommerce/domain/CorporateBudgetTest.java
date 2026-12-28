@@ -39,7 +39,7 @@ class CorporateBudgetTest {
     }
 
     @Test
-    @DisplayName("Trava de Inadimplência: Deve bloquear aprovação se cliente possuir faturas vencidas em aberto")
+    @DisplayName("Trava de Inadimplência: Deve bloquear aprovação se cliente possuir boleto a prazo em aberto")
     void shouldBlockApprovalWhenCustomerHasOverdueInvoices() {
         CorporateBudgetItem item = new CorporateBudgetItem(UUID.randomUUID(), UUID.randomUUID(), "SKU-01", "Livro", 5, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("250.00"));
         CorporateBudget budget = CorporateBudget.create(
@@ -51,7 +51,7 @@ class CorporateBudgetTest {
         budget.submitForApproval();
         assertThat(budget.getStatus()).isEqualTo(BudgetStatus.AGUARDANDO_APROVACAO);
 
-        // Tentativa de aprovação com pendência financeira (hasOverdueInvoices = true)
+        // Tentativa de aprovação com pendência financeira (hasOpenInvoices = true)
         assertThatThrownBy(() -> budget.approve(true))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Trava de Inadimplência ativada");

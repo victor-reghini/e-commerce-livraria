@@ -8,6 +8,7 @@ import com.livraria.ecommerce.domain.exception.AuthenticationFailedException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
 import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,6 +18,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -84,6 +86,18 @@ public class EcommerceController {
         if (customerId != null && !customerId.equals(order.getCustomerId())) {
             throw new EntityNotFoundException("Pedido não encontrado com ID: " + order.getId());
         }
+    }
+
+    /** Baixa, novo vencimento e cancelamento de venda a prazo mexem na trava de inadimplência: só o financeiro, na filial dele. */
+    private void requireFinancialForTermSale(Order order) {
+        if (!order.isTermSale()) {
+            return;
+        }
+        UserPrincipal principal = currentPrincipal();
+        if (principal != null && principal.getAuthorities().stream().noneMatch(a -> "FINANCIAL_VIEW".equals(a.getAuthority()))) {
+            throw new AccessDeniedException("Somente o financeiro pode alterar, dar baixa ou cancelar uma venda a prazo.");
+        }
+        BranchAccess.require(order.getOriginCompanyId());
     }
 
     @GetMapping("/cart")
@@ -230,7 +244,9 @@ public class EcommerceController {
             @PathVariable UUID id,
             @Valid @RequestBody EcommerceDto.CancelOrderRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        assertCanAccess(ecommerceUseCase.getOrder(tenantId, id));
+        Order current = ecommerceUseCase.getOrder(tenantId, id);
+        assertCanAccess(current);
+        requireFinancialForTermSale(current);
         Order order = ecommerceUseCase.cancelOrder(tenantId, id, request.reason());
         return ResponseEntity.ok(toOrderResponse(order));
     }
@@ -243,6 +259,7 @@ public class EcommerceController {
             @PathVariable UUID id,
             @RequestBody(required = false) GenerateBoletoRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
+        requireFinancialForTermSale(ecommerceUseCase.getOrder(tenantId, id));
         Order order = ecommerceUseCase.generateOrderBoleto(
                 tenantId,
                 id,
@@ -260,6 +277,7 @@ public class EcommerceController {
             @PathVariable UUID id,
             @RequestBody(required = false) ConfirmPaymentRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
+        requireFinancialForTermSale(ecommerceUseCase.getOrder(tenantId, id));
         Order order = ecommerceUseCase.confirmOrderPayment(
                 tenantId,
                 id,

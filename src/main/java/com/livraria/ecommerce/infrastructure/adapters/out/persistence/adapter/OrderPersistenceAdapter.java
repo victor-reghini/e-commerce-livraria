@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
@@ -10,6 +11,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
+import com.livraria.ecommerce.domain.model.ecommerce.TaxDocument;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.OrderItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.OrderJpaEntity;
@@ -21,7 +23,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -95,12 +96,14 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
 
     @Override
     @Transactional(readOnly = true)
-    public boolean hasOverdueInvoices(UUID tenantId, String customerDocument) {
-        if (customerDocument == null || customerDocument.isBlank()) {
-            return false;
-        }
-        String cleanDoc = customerDocument.replaceAll("\\D", "");
-        return orderRepository.hasOverdueInvoices(tenantId, cleanDoc, LocalDate.now());
+    public List<OpenInvoice> findOpenTermInvoices(UUID tenantId, String customerDocument) {
+        return orderRepository.findOpenTermInvoices(tenantId, TaxDocument.normalize(customerDocument));
+    }
+
+    @Override
+    @Transactional
+    public void lockCustomerCredit(UUID tenantId, String customerDocument) {
+        orderRepository.lockByKey("credito:" + tenantId + ":" + TaxDocument.normalize(customerDocument));
     }
 
     @Override

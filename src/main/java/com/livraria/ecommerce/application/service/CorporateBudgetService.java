@@ -1,10 +1,13 @@
 package com.livraria.ecommerce.application.service;
 
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
+import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
+import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
@@ -13,9 +16,9 @@ import com.livraria.ecommerce.domain.model.ecommerce.PaymentGateway;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentTransactionResult;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
-import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
-import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
+import com.livraria.ecommerce.domain.model.ecommerce.TaxDocument;
 import com.livraria.ecommerce.domain.model.stock.MovementType;
+import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
@@ -32,6 +35,8 @@ import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataSkuRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockItemRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataStockMovementRepository;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
+import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +53,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -70,6 +76,9 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
     @Autowired(required = false)
     private SpringDataBundleItemRepository bundleItemRepository;
 
+    @Autowired(required = false)
+    private AuditUseCase auditUseCase;
+
     @Autowired
     public CorporateBudgetService(CorporateBudgetRepositoryPort budgetRepository,
                                   OrderRepositoryPort orderRepository,
@@ -90,6 +99,16 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
     @Override
     @Transactional
     public CorporateBudget createBudget(UUID tenantId, CorporateBudgetDto.CreateBudgetRequest request) {
+        if (!TaxDocument.isValid(request.cnpj())) {
+            throw new BusinessException("CNPJ ou CPF inválido. Confira os números digitados.");
+        }
+        if (request.shippingAddress() == null) {
+            throw new BusinessException("Informe o endereço de entrega do orçamento.");
+        }
+        requireNotNegative(request.discount(), "O desconto não pode ser negativo.");
+        requireNotNegative(request.shippingAmount(), "O frete não pode ser negativo.");
+        UUID companyId = resolveCompany(tenantId, request.companyId());
+
         String budgetNumber = "ORC-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
                 + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
 
@@ -102,7 +121,10 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
 
             BigDecimal unitPrice = itemReq.customUnitPrice() != null ? itemReq.customUnitPrice() : sku.getPrice();
             BigDecimal discount = itemReq.discount() != null ? itemReq.discount() : BigDecimal.ZERO;
+            requireNotNegative(unitPrice, "O preço de um item não pode ser negativo.");
+            requireNotNegative(discount, "O desconto de um item não pode ser negativo.");
             BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(itemReq.quantity())).subtract(discount);
+            requireNotNegative(total, "O desconto de \"" + product.getTitle() + "\" é maior que o valor do item.");
 
             items.add(new CorporateBudgetItem(
                     UUID.randomUUID(),
@@ -133,58 +155,154 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 items,
                 request.notes()
         );
+        if (budget.getTotalAmount().signum() <= 0) {
+            throw new BusinessException("O total do orçamento precisa ser maior que zero.");
+        }
+        EcommerceDto.ShippingAddressDto address = request.shippingAddress();
+        budget.deliverFrom(companyId, new ShippingAddress(address.street(), address.number(), address.complement(),
+                address.neighborhood(), address.city(), address.state(), address.zipCode()));
 
-        return budgetRepository.save(budget);
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_CREATED", saved, Map.of("totalAmount", saved.getTotalAmount(), "paymentTermsDays", saved.getPaymentTermsDays()));
+        return saved;
+    }
+
+    private static void requireNotNegative(BigDecimal value, String message) {
+        if (value != null && value.signum() < 0) {
+            throw new BusinessException(message);
+        }
+    }
+
+    /** Filial que expede: a escolhida (da loja e permitida ao usuário) ou a matriz. */
+    private UUID resolveCompany(UUID tenantId, UUID requestedId) {
+        UUID companyId = requestedId == null ? headquartersId(tenantId)
+                : companyRepository.findAllByTenantId(tenantId).stream()
+                        .map(CompanyJpaEntity::getId)
+                        .filter(requestedId::equals)
+                        .findFirst()
+                        .orElseThrow(() -> new BusinessException("Filial não encontrada."));
+        BranchAccess.require(companyId);
+        return companyId;
+    }
+
+    private UUID headquartersId(UUID tenantId) {
+        List<CompanyJpaEntity> companies = companyRepository.findAllByTenantId(tenantId);
+        return companies.stream().filter(CompanyJpaEntity::isHeadquarters).findFirst()
+                .or(() -> companies.stream().findFirst())
+                .map(CompanyJpaEntity::getId)
+                .orElseThrow(() -> new BusinessException("Nenhuma empresa configurada para expedição."));
+    }
+
+    /** Orçamento da loja, travado para alteração, se o usuário pode operar a filial dele. */
+    private CorporateBudget loadForUpdate(UUID tenantId, UUID budgetId) {
+        return requireAccess(tenantId, budgetRepository.findByIdForUpdate(budgetId), budgetId);
+    }
+
+    private CorporateBudget requireAccess(UUID tenantId, Optional<CorporateBudget> found, UUID budgetId) {
+        CorporateBudget budget = found
+                .filter(b -> b.getTenantId().equals(tenantId))
+                .orElseThrow(() -> new BusinessException("Orçamento corporativo não encontrado com ID: " + budgetId));
+        if (BranchAccess.restrictedUser() != null) {
+            BranchAccess.require(companyOf(budget));
+        }
+        return budget;
+    }
+
+    /** Orçamentos anteriores à escolha de filial são da matriz. */
+    private UUID companyOf(CorporateBudget budget) {
+        return budget.getCompanyId() != null ? budget.getCompanyId() : headquartersId(budget.getTenantId());
+    }
+
+    private void audit(String action, CorporateBudget budget, Map<String, Object> details) {
+        if (auditUseCase != null) {
+            Map<String, Object> all = new HashMap<>(details);
+            all.put("budgetNumber", budget.getBudgetNumber());
+            auditUseCase.recordEvent(action, "BUDGET", budget.getId().toString(), all);
+        }
     }
 
     @Override
     @Transactional(readOnly = true)
     public CorporateBudget getBudget(UUID tenantId, UUID budgetId) {
-        return budgetRepository.findById(budgetId)
-                .filter(b -> b.getTenantId().equals(tenantId))
-                .orElseThrow(() -> new BusinessException("Orçamento corporativo não encontrado com ID: " + budgetId));
+        return requireAccess(tenantId, budgetRepository.findById(budgetId), budgetId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<CorporateBudget> listBudgets(UUID tenantId, int page, int size) {
+        UserPrincipal restricted = BranchAccess.restrictedUser();
+        if (restricted != null) {
+            return budgetRepository.findAllByCompanies(tenantId, restricted.getCompanyIds(),
+                    restricted.getCompanyIds().contains(headquartersId(tenantId)), page, size);
+        }
         return budgetRepository.findAllByTenantId(tenantId, page, size);
     }
 
     @Override
     @Transactional
     public CorporateBudget submitForApproval(UUID tenantId, UUID budgetId) {
-        CorporateBudget budget = getBudget(tenantId, budgetId);
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
         budget.submitForApproval();
-        return budgetRepository.save(budget);
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_SUBMITTED", saved, Map.of());
+        return saved;
     }
 
-    /**
-     * Aprovação com Trava de Inadimplência Obrigatória:
-     * O cliente é terminantemente bloqueado de aprovar novos orçamentos se possuir
-     * qualquer pedido faturado pendente e vencido até que ocorra a quitação integral.
-     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<OpenInvoice> findOpenInvoices(UUID tenantId, String document) {
+        return orderRepository.findOpenTermInvoices(tenantId, document);
+    }
+
+    @Override
+    @Transactional
+    public CorporateBudget releaseLock(UUID tenantId, UUID budgetId, UUID releasedBy, String reason) {
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
+        List<OpenInvoice> openInvoices = orderRepository.findOpenTermInvoices(tenantId, budget.getCnpj());
+        if (openInvoices.isEmpty()) {
+            throw new BusinessException("O cliente não tem boleto a prazo em aberto; não é preciso liberar.");
+        }
+        budget.releaseLock(releasedBy, reason);
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_LOCK_RELEASED", saved, Map.of(
+                "reason", budget.getLockRelease().reason(),
+                "openOrders", openInvoices.stream().map(OpenInvoice::orderNumber).toList()));
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public CorporateBudget markMirrorSent(UUID tenantId, UUID budgetId) {
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
+        budget.markMirrorSent();
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_MIRROR_SENT", saved, Map.of("email", saved.getContactEmail()));
+        return saved;
+    }
+
+    /** Aprova se o cliente não tem boleto a prazo em aberto (trava de inadimplência) ou se este orçamento foi liberado. */
     @Override
     @Transactional
     public CorporateBudget approveBudget(UUID tenantId, UUID budgetId) {
-        CorporateBudget budget = getBudget(tenantId, budgetId);
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
+        budget.approve(hasOpenInvoices(budget));
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_APPROVED", saved, Map.of("approvedBy", "EQUIPE"));
+        return saved;
+    }
 
-        // Verificar se há faturas em aberto vencidas para este CNPJ
-        boolean hasOverdueInvoices = orderRepository.hasOverdueInvoices(tenantId, budget.getCnpj());
-        log.info("Verificação de Inadimplência para CNPJ {}: pendências={}", budget.getCnpj(), hasOverdueInvoices);
-
-        // O domínio dispara BusinessException se hasOverdueInvoices for true
-        budget.approve(hasOverdueInvoices);
-
-        return budgetRepository.save(budget);
+    private boolean hasOpenInvoices(CorporateBudget budget) {
+        return !orderRepository.findOpenTermInvoices(budget.getTenantId(), budget.getCnpj()).isEmpty();
     }
 
     @Override
     @Transactional
     public CorporateBudget rejectBudget(UUID tenantId, UUID budgetId, String reason) {
-        CorporateBudget budget = getBudget(tenantId, budgetId);
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
         budget.reject(reason);
-        return budgetRepository.save(budget);
+        CorporateBudget saved = budgetRepository.save(budget);
+        audit("BUDGET_REJECTED", saved, Map.of("reason", reason));
+        return saved;
     }
 
     @Override
@@ -200,10 +318,16 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
     @Override
     @Transactional
     public Order invoiceBudget(UUID tenantId, UUID budgetId, Integer dueDays, LocalDate dueDate) {
-        CorporateBudget budget = getBudget(tenantId, budgetId);
-        if (budget.getStatus() != com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus.APROVADO) {
+        CorporateBudget budget = loadForUpdate(tenantId, budgetId);
+        if (budget.getStatus() != BudgetStatus.APROVADO) {
             throw new BusinessException("Apenas orçamentos aprovados podem ser faturados.");
         }
+        if (budget.getShippingAddress() == null) {
+            throw new BusinessException("Este orçamento é antigo e não tem endereço de entrega. Crie um novo com o endereço do cliente.");
+        }
+        // Dois orçamentos do mesmo cliente podem estar aprovados: só o primeiro faturado passa pela trava
+        orderRepository.lockCustomerCredit(tenantId, budget.getCnpj());
+        budget.requireCredit(hasOpenInvoices(budget));
 
         LocalDate today = LocalDate.now();
         LocalDate effectiveDueDate;
@@ -211,18 +335,17 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
             effectiveDueDate = dueDate;
         } else if (dueDays != null && dueDays > 0) {
             effectiveDueDate = today.plusDays(dueDays);
-        } else if (budget.getDueDate() != null) {
+        } else if (budget.getDueDate() != null && budget.getDueDate().isAfter(today)) {
             effectiveDueDate = budget.getDueDate();
         } else {
             effectiveDueDate = today.plusDays(Math.max(1, budget.getPaymentTermsDays()));
         }
+        if (effectiveDueDate.isBefore(today) || effectiveDueDate.isAfter(today.plusYears(1))) {
+            throw new BusinessException("O vencimento do boleto deve ficar entre hoje e um ano à frente.");
+        }
         int effectiveDueDays = Math.max(1, (int) ChronoUnit.DAYS.between(today, effectiveDueDate));
 
-        CompanyJpaEntity fulfillmentCompany = companyRepository.findAllByTenantId(tenantId).stream()
-                .filter(CompanyJpaEntity::isHeadquarters)
-                .findFirst()
-                .orElseGet(() -> companyRepository.findAllByTenantId(tenantId).stream().findFirst()
-                        .orElseThrow(() -> new BusinessException("Nenhuma empresa configurada para expedição.")));
+        UUID fulfillmentCompanyId = companyOf(budget);
 
         // Verificar e debitar estoque para os itens do orçamento (expandindo kits)
         record BudgetStockDemand(UUID skuId, int quantity, String reasonSuffix, String label) {}
@@ -235,11 +358,17 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                     ? bundleItemRepository.findAllByBundleSkuId(item.getSkuId())
                     : List.of();
             if (bundleItems.isEmpty()) {
+                if (isDigital(item.getSkuId())) {
+                    continue;
+                }
                 expandedDemands.add(new BudgetStockDemand(item.getSkuId(), item.getQuantity(), "", item.getProductTitle()));
                 totalRequiredBySku.merge(item.getSkuId(), item.getQuantity(), Integer::sum);
                 labelBySku.putIfAbsent(item.getSkuId(), item.getProductTitle());
             } else {
                 for (BundleItemJpaEntity bi : bundleItems) {
+                    if (isDigital(bi.getItemSkuId())) {
+                        continue;
+                    }
                     int qty = item.getQuantity() * Math.max(1, bi.getQuantity());
                     expandedDemands.add(new BudgetStockDemand(bi.getItemSkuId(), qty, " (Kit " + item.getSkuCode() + ")", item.getProductTitle()));
                     totalRequiredBySku.merge(bi.getItemSkuId(), qty, Integer::sum);
@@ -251,7 +380,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         for (Map.Entry<UUID, Integer> entry : totalRequiredBySku.entrySet()) {
             String label = labelBySku.getOrDefault(entry.getKey(), entry.getKey().toString());
             StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), entry.getKey())
+                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompanyId, entry.getKey())
                     .orElseThrow(() -> new BusinessException("Estoque não localizado para: " + label));
             if (stock.getQuantity() - stock.getReservedQuantity() < entry.getValue()) {
                 throw new BusinessException("Estoque insuficiente para faturar item: " + label);
@@ -260,7 +389,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
 
         for (BudgetStockDemand demand : expandedDemands) {
             StockItemJpaEntity stock = stockItemRepository
-                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompany.getId(), demand.skuId())
+                    .findByTenantIdAndCompanyIdAndSkuId(tenantId, fulfillmentCompanyId, demand.skuId())
                     .orElseThrow(() -> new BusinessException("Estoque não localizado para: " + demand.label()));
             stock.setQuantity(stock.getQuantity() - demand.quantity());
             stock.setUpdatedAt(Instant.now());
@@ -269,7 +398,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
             StockMovementJpaEntity movement = StockMovementJpaEntity.builder()
                     .id(UUID.randomUUID())
                     .tenantId(tenantId)
-                    .companyId(fulfillmentCompany.getId())
+                    .companyId(fulfillmentCompanyId)
                     .skuId(demand.skuId())
                     .movementType(MovementType.VENDA_ECOMMERCE.name())
                     .quantityChange(-demand.quantity())
@@ -298,8 +427,6 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 "5102"
         )).toList();
 
-        ShippingAddress dummyAddress = new ShippingAddress("Endereço Corporativo", "S/N", null, "Centro", "São Paulo", "SP", "01001000");
-
         Order order = new Order(
                 UUID.randomUUID(),
                 tenantId,
@@ -309,17 +436,17 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 budget.getContactEmail(),
                 budget.getCnpj(),
                 budget.getContactPhone(),
-                fulfillmentCompany.getId(),
+                fulfillmentCompanyId,
                 OrderStatus.FATURADO_A_PRAZO,
                 budget.getSubtotal(),
                 budget.getDiscount(),
                 budget.getShippingAmount(),
                 budget.getTotalAmount(),
-                ShippingCarrier.CORREIOS,
-                ShippingService.SEDEX,
+                null, // a transportadora é definida no despacho
                 null,
                 null,
-                dummyAddress,
+                null,
+                budget.getShippingAddress(),
                 orderItems,
                 new ArrayList<>(),
                 "Faturado a prazo conforme orçamento " + budget.getBudgetNumber() + " - Prazo " + effectiveDueDays + " dias",
@@ -379,9 +506,19 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         // Atualizar orçamento para FATURADO
         budget.markAsInvoiced(order.getId());
         budgetRepository.save(budget);
+        audit("BUDGET_INVOICED", budget, Map.of(
+                "orderNumber", order.getOrderNumber(),
+                "totalAmount", order.getTotalAmount(),
+                "dueDate", effectiveDueDate.toString(),
+                "lockReleased", budget.getLockRelease() != null));
 
         log.info("Orçamento {} faturado com sucesso em pedido {}. Vencimento: {}",
                 budget.getBudgetNumber(), order.getOrderNumber(), effectiveDueDate);
         return order;
+    }
+
+    /** Livro digital não tem estoque. */
+    private boolean isDigital(UUID skuId) {
+        return skuRepository.findById(skuId).map(s -> "DIGITAL_EBOOK".equalsIgnoreCase(s.getBindingType())).orElse(false);
     }
 }

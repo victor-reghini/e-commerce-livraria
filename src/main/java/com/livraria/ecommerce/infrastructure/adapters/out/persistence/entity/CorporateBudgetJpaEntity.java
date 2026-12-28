@@ -104,5 +104,41 @@ public class CorporateBudgetJpaEntity {
 
     @Column(name = "approved_at")
     private Instant approvedAt;
+
+    @Column(name = "company_id")
+    private UUID companyId;
+
+    @Column(name = "shipping_address_street")
+    private String shippingAddressStreet;
+
+    @Column(name = "shipping_address_number", length = 50)
+    private String shippingAddressNumber;
+
+    @Column(name = "shipping_address_complement")
+    private String shippingAddressComplement;
+
+    @Column(name = "shipping_address_neighborhood", length = 100)
+    private String shippingAddressNeighborhood;
+
+    @Column(name = "shipping_address_city", length = 100)
+    private String shippingAddressCity;
+
+    @Column(name = "shipping_address_state", length = 2)
+    private String shippingAddressState;
+
+    @Column(name = "shipping_address_zip_code", length = 20)
+    private String shippingAddressZipCode;
+
+    @Column(name = "mirror_sent_at")
+    private Instant mirrorSentAt;
+
+    @Column(name = "lock_released_at")
+    private Instant lockReleasedAt;
+
+    @Column(name = "lock_released_by")
+    private UUID lockReleasedBy;
+
+    @Column(name = "lock_release_reason", columnDefinition = "TEXT")
+    private String lockReleaseReason;
 }
 

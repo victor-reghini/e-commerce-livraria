@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.domain.port.out;
 
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 
@@ -23,14 +24,16 @@ public interface OrderRepositoryPort {
     List<Order> findAllByTenantId(UUID tenantId, int page, int size);
     List<Order> findAllByTenantIdAndStatus(UUID tenantId, OrderStatus status);
     
-    /**
-     * Trava de Inadimplência:
-     * Verifica se o cliente (por CPF/CNPJ) possui pedidos faturados a prazo ou pendentes
-     * com boletos ou pagamentos em aberto já vencidos.
-     */
     boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId);
 
-    boolean hasOverdueInvoices(UUID tenantId, String customerDocument);
+    /**
+     * Trava de inadimplência: boletos de venda a prazo do CPF/CNPJ ainda não quitados (a vencer ou vencidos), do
+     * vencimento mais antigo para o mais novo. Pedido cancelado e boleto comum da loja online não contam.
+     */
+    List<OpenInvoice> findOpenTermInvoices(UUID tenantId, String customerDocument);
+
+    /** Impede, até o fim da transação, que outra venda a prazo do mesmo CPF/CNPJ passe pela trava ao mesmo tempo. */
+    void lockCustomerCredit(UUID tenantId, String customerDocument);
 
     Order save(Order order);
 }

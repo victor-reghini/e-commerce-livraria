@@ -68,6 +68,23 @@ spring:
           max-retries: 2 # 3 tentativas no total (Boot 4 conta só as repetições)
           multiplier: 2.0
 
+  # E-mail (opcional): sem MAIL_HOST nada é enviado e a tela mostra o texto para copiar
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${MAIL_SMTP_STARTTLS:true}
+            required: ${MAIL_SMTP_STARTTLS:true}
+          connectiontimeout: 5000
+          timeout: 10000
+          writetimeout: 10000
+
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
@@ -79,6 +96,9 @@ server:
 # Observabilidade, Métricas e Actuator
 # ==============================================================================
 management:
+  health:
+    mail:
+      enabled: false # e-mail fora do ar não pode derrubar a API
   endpoints:
     web:
       exposure:
@@ -112,6 +132,8 @@ springdoc:
 # ==============================================================================
 app:
   environment: ${ENVIRONMENT:development}
+  mail:
+    from: ${MAIL_FROM:}
   security:
     jwt:
       secret: ${JWT_SECRET:super-secret-jwt-signing-key-ecommerce-platform-2026-production-ready-key}

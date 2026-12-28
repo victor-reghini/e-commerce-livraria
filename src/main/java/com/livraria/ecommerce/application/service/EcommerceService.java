@@ -288,6 +288,10 @@ public class EcommerceService implements EcommerceUseCase {
             throw new BusinessException("Não é possível realizar checkout de um carrinho vazio.");
         }
         requireSellable(cart);
+        // Trava de inadimplência. A mensagem não diz o motivo: qualquer visitante pode digitar o documento de outra pessoa.
+        if (!orderRepository.findOpenTermInvoices(tenantId, request.customerDocument()).isEmpty()) {
+            throw new BusinessException("Não foi possível concluir a compra para este CPF/CNPJ. Entre em contato com a loja.");
+        }
 
         // Determinar Empresa de Origem (Matriz de fulfillment e-commerce)
         CompanyJpaEntity fulfillmentCompany = companyRepository.findAllByTenantId(tenantId).stream()
@@ -476,7 +480,9 @@ public class EcommerceService implements EcommerceUseCase {
             log.warn("Webhook {} ({}) não corresponde a nenhum pedido da loja {}", eventId, eventType, tenantId);
             return;
         }
-        if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
+        // Venda a prazo é quitada depois do faturamento (ou do envio), e o estoque dela já foi baixado
+        boolean termSale = order.hasOpenTermInvoice();
+        if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO && !termSale) {
             log.info("Webhook {} ({}) ignorado: pedido {} está {}", eventId, eventType, order.getOrderNumber(), order.getStatus());
             return;
         }
@@ -492,8 +498,10 @@ public class EcommerceService implements EcommerceUseCase {
         }
 
         order.markAsPaid(payment.getGatewayTransactionId());
-        // Liberar reserva e debitar do saldo real
-        releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
+        if (!termSale) {
+            // Liberar reserva e debitar do saldo real
+            releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
+        }
         orderRepository.save(order);
         log.info("Pedido {} marcado como PAGO via webhook Pagar.me", order.getOrderNumber());
 
@@ -622,6 +630,9 @@ public class EcommerceService implements EcommerceUseCase {
         if (order.getStatus() == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível gerar boleto para pedido cancelado.");
         }
+        if (order.getPaidAt() != null && order.getPayments().stream().noneMatch(p -> p.getStatus() == PaymentStatus.PENDENTE)) {
+            throw new BusinessException("Este pedido já está pago.");
+        }
 
         LocalDate today = LocalDate.now();
         LocalDate effectiveDueDate;
@@ -630,6 +641,9 @@ public class EcommerceService implements EcommerceUseCase {
         } else {
             int days = (dueDays != null && dueDays > 0) ? dueDays : 30;
             effectiveDueDate = today.plusDays(days);
+        }
+        if (effectiveDueDate.isBefore(today)) {
+            throw new BusinessException("O vencimento do boleto não pode ser uma data passada.");
         }
         int effectiveDueDays = Math.max(1, (int) ChronoUnit.DAYS.between(today, effectiveDueDate));
 
@@ -692,9 +706,14 @@ public class EcommerceService implements EcommerceUseCase {
     @Override
     @Transactional
     public Order confirmOrderPayment(UUID tenantId, UUID orderId, String transactionId) {
-        Order order = getOrder(tenantId, orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .filter(o -> o.getTenantId().equals(tenantId))
+                .orElseThrow(() -> new BusinessException("Pedido não encontrado com ID: " + orderId));
         if (order.getStatus() == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível confirmar pagamento de pedido cancelado.");
+        }
+        if (order.getPaidAt() != null && order.getPayments().stream().noneMatch(p -> p.getStatus() == PaymentStatus.PENDENTE)) {
+            throw new BusinessException("O pagamento deste pedido já foi confirmado.");
         }
         if (order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO && order.getOriginCompanyId() != null) {
             releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);

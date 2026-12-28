@@ -2,10 +2,12 @@ package com.livraria.ecommerce.application.dto.ecommerce;
 
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -43,6 +45,7 @@ public class CorporateBudgetDto {
             String contactName,
 
             @NotBlank(message = "E-mail de contato é obrigatório")
+            @Email(message = "E-mail de contato inválido")
             String contactEmail,
 
             String contactPhone,
@@ -56,7 +59,13 @@ public class CorporateBudgetDto {
             @NotEmpty(message = "O orçamento deve conter itens")
             List<@Valid BudgetItemRequest> items,
 
-            String notes
+            String notes,
+
+            /** Filial que expede; sem ela, a matriz. */
+            UUID companyId,
+
+            @Valid
+            EcommerceDto.ShippingAddressDto shippingAddress
     ) {}
 
     public record BudgetItemResponse(
@@ -93,7 +102,42 @@ public class CorporateBudgetDto {
             UUID invoicedOrderId,
             List<BudgetItemResponse> items,
             Instant createdAt,
-            Instant approvedAt
+            Instant approvedAt,
+            UUID companyId,
+            String shippingAddressFormatted,
+            Instant mirrorSentAt,
+            String lockReleaseReason,
+            Instant lockReleasedAt
+    ) {}
+
+    /** Situação do cliente na trava de inadimplência. */
+    public record CreditStatusResponse(
+            boolean blocked,
+            BigDecimal openAmount,
+            List<OpenInvoiceResponse> openInvoices
+    ) {}
+
+    public record OpenInvoiceResponse(
+            UUID orderId,
+            String orderNumber,
+            BigDecimal amount,
+            LocalDate dueDate,
+            boolean overdue
+    ) {}
+
+    public record ReleaseLockRequest(
+            @NotBlank(message = "Informe o motivo da liberação")
+            @Size(max = 500, message = "O motivo deve ter no máximo 500 caracteres")
+            String reason
+    ) {}
+
+    /** Resultado de um envio por e-mail. Quando não saiu, a tela mostra o texto para copiar e enviar à mão. */
+    public record EmailResponse(
+            boolean sent,
+            String to,
+            String message,
+            String subject,
+            String body
     ) {}
 
     public record RejectBudgetRequest(

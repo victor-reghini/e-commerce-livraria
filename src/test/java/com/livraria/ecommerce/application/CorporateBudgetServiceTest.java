@@ -1,13 +1,17 @@
 package com.livraria.ecommerce.application;
 
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
+import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.application.service.CorporateBudgetService;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
+import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
+import com.livraria.ecommerce.domain.model.ecommerce.TaxDocument;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
@@ -35,7 +39,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -57,6 +63,25 @@ class CorporateBudgetServiceTest {
     private final UUID productId = UUID.randomUUID();
     private final UUID companyId = UUID.randomUUID();
 
+    private static final OpenInvoice OPEN = new OpenInvoice(UUID.randomUUID(), "PED-FAT-1", BigDecimal.TEN, LocalDate.now().plusDays(5));
+    private static final EcommerceDto.ShippingAddressDto ADDRESS =
+            new EcommerceDto.ShippingAddressDto("Rua A", "1", null, "Centro", "Recife", "PE", "50000-000");
+
+    private CompanyJpaEntity matriz() {
+        return CompanyJpaEntity.builder().id(companyId).name("Matriz").headquarters(true).build();
+    }
+
+    private CorporateBudget approvedBudget() {
+        CorporateBudgetItem item = new CorporateBudgetItem(UUID.randomUUID(), skuId, "SKU-CORP", "Livro", 2, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("100.00"));
+        CorporateBudget budget = CorporateBudget.create(tenantId, "ORC-1", null, "Empresa", null,
+                "11.222.333/0001-81", null, "Financeiro", "fin@email.com", null, 30, BigDecimal.ZERO, BigDecimal.ZERO,
+                List.of(item), null);
+        budget.deliverFrom(companyId, new ShippingAddress("Rua A", "1", null, "Centro", "Recife", "PE", "50000-000"));
+        budget.approve(false);
+        when(budgetRepository.findByIdForUpdate(budgetId)).thenReturn(Optional.of(budget));
+        return budget;
+    }
+
     @BeforeEach
     void setUp() {
         budgetService = new CorporateBudgetService(
@@ -68,6 +93,7 @@ class CorporateBudgetServiceTest {
     @Test
     @DisplayName("Deve criar orçamento corporativo com itens")
     void shouldCreateCorporateBudget() {
+        when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(matriz()));
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-CORP").price(new BigDecimal("70.00")).build();
         ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("Livro Técnico").build();
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
@@ -76,21 +102,21 @@ class CorporateBudgetServiceTest {
 
         CorporateBudgetDto.BudgetItemRequest item = new CorporateBudgetDto.BudgetItemRequest(skuId, 5, null, null);
         CorporateBudgetDto.CreateBudgetRequest request = new CorporateBudgetDto.CreateBudgetRequest(
-                UUID.randomUUID(), "Tech Corp", "Tech", "12.345.678/0001-90", null,
+                UUID.randomUUID(), "Tech Corp", "Tech", "11.222.333/0001-81", null,
                 "Gerente", "gerente@tech.com", null, 30, BigDecimal.ZERO, BigDecimal.ZERO,
-                List.of(item), "Orçamento corporativo");
+                List.of(item), "Orçamento corporativo", null, ADDRESS);
 
         CorporateBudget budget = budgetService.createBudget(tenantId, request);
 
         assertThat(budget.getCorporateName()).isEqualTo("Tech Corp");
-        assertThat(budget.getCnpj()).isEqualTo("12345678000190");
+        assertThat(budget.getCnpj()).isEqualTo("11222333000181");
         assertThat(budget.getTotalAmount()).isEqualByComparingTo(new BigDecimal("350.00"));
         assertThat(budget.getStatus()).isEqualTo(BudgetStatus.RASCUNHO);
         verify(budgetRepository).save(any(CorporateBudget.class));
     }
 
     @Test
-    @DisplayName("Trava de Inadimplência: Deve lançar BusinessException e bloquear aprovação de orçamento se houver faturas vencidas")
+    @DisplayName("Trava de Inadimplência: Deve lançar BusinessException e bloquear aprovação de orçamento se houver boleto a prazo em aberto")
     void shouldBlockApprovalDueToDefaultLock() {
         CorporateBudgetItem item = new CorporateBudgetItem(UUID.randomUUID(), skuId, "SKU-CORP", "Livro", 5, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("250.00"));
         CorporateBudget budget = CorporateBudget.create(tenantId, "ORC-1", null, "Universidade ABC", null,
@@ -98,9 +124,9 @@ class CorporateBudgetServiceTest {
                 List.of(item), null);
         budget.submitForApproval();
 
-        when(budgetRepository.findById(budgetId)).thenReturn(Optional.of(budget));
+        when(budgetRepository.findByIdForUpdate(budgetId)).thenReturn(Optional.of(budget));
         // Trava de inadimplência ativada pelo repositório
-        when(orderRepository.hasOverdueInvoices(tenantId, "99888777000166")).thenReturn(true);
+        when(orderRepository.findOpenTermInvoices(tenantId, "99888777000166")).thenReturn(List.of(OPEN));
 
         assertThatThrownBy(() -> budgetService.approveBudget(tenantId, budgetId))
                 .isInstanceOf(BusinessException.class)
@@ -118,8 +144,8 @@ class CorporateBudgetServiceTest {
                 List.of(item), null);
         budget.submitForApproval();
 
-        when(budgetRepository.findById(budgetId)).thenReturn(Optional.of(budget));
-        when(orderRepository.hasOverdueInvoices(tenantId, "11222333000144")).thenReturn(false);
+        when(budgetRepository.findByIdForUpdate(budgetId)).thenReturn(Optional.of(budget));
+        when(orderRepository.findOpenTermInvoices(tenantId, "11222333000144")).thenReturn(List.of());
         when(budgetRepository.save(any(CorporateBudget.class))).thenAnswer(i -> i.getArgument(0));
 
         CorporateBudget approved = budgetService.approveBudget(tenantId, budgetId);
@@ -139,10 +165,9 @@ class CorporateBudgetServiceTest {
         budget.submitForApproval();
         budget.approve(false);
 
-        when(budgetRepository.findById(budgetId)).thenReturn(Optional.of(budget));
+        when(budgetRepository.findByIdForUpdate(budgetId)).thenReturn(Optional.of(budget));
 
-        CompanyJpaEntity matriz = CompanyJpaEntity.builder().id(companyId).name("Matriz").headquarters(true).build();
-        when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(matriz));
+        budget.deliverFrom(companyId, new ShippingAddress("Rua A", "1", null, "Centro", "Recife", "PE", "50000-000"));
 
         StockItemJpaEntity stock = StockItemJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId)
                 .companyId(companyId).skuId(skuId).quantity(10).reservedQuantity(0).build();
@@ -160,5 +185,61 @@ class CorporateBudgetServiceTest {
         verify(stockItemRepository).save(stock);
         verify(orderRepository).save(any(Order.class));
     }
-}
 
+    @Test
+    @DisplayName("Trava: boleto aberto depois da aprovação impede o faturamento, e o estoque não é tocado")
+    void invoiceIsBlockedByOpenInvoice() {
+        approvedBudget();
+        when(orderRepository.findOpenTermInvoices(tenantId, "11222333000181")).thenReturn(List.of(OPEN));
+
+        assertThatThrownBy(() -> budgetService.invoiceBudget(tenantId, budgetId))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Trava de Inadimplência ativada");
+        verifyNoInteractions(stockItemRepository);
+        verify(orderRepository, never()).save(any(Order.class));
+    }
+
+    @Test
+    @DisplayName("Liberação excepcional: guarda quem e por quê, e só então o orçamento segue")
+    void releasedBudgetPassesTheLock() {
+        CorporateBudget budget = approvedBudget();
+        UUID manager = UUID.randomUUID();
+        when(orderRepository.findOpenTermInvoices(tenantId, "11222333000181")).thenReturn(List.of(OPEN));
+        when(budgetRepository.save(any(CorporateBudget.class))).thenAnswer(i -> i.getArgument(0));
+        when(stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, skuId)).thenReturn(Optional.of(
+                StockItemJpaEntity.builder().quantity(10).build()));
+
+        assertThatThrownBy(() -> budgetService.releaseLock(tenantId, budgetId, manager, " "))
+                .hasMessageContaining("motivo");
+        budgetService.releaseLock(tenantId, budgetId, manager, "Acordo com a escola");
+
+        assertThat(budget.getLockRelease().releasedBy()).isEqualTo(manager);
+        assertThat(budgetService.invoiceBudget(tenantId, budgetId).getStatus()).isEqualTo(OrderStatus.FATURADO_A_PRAZO);
+    }
+
+    @Test
+    @DisplayName("Vencimento do boleto não pode ser passado")
+    void invoiceRejectsPastDueDate() {
+        approvedBudget();
+        assertThatThrownBy(() -> budgetService.invoiceBudget(tenantId, budgetId, null, LocalDate.now().minusDays(1)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("vencimento");
+    }
+
+    @Test
+    @DisplayName("Orçamento com CNPJ de dígito errado é recusado (a trava compara o documento)")
+    void createRejectsInvalidDocument() {
+        CorporateBudgetDto.CreateBudgetRequest request = new CorporateBudgetDto.CreateBudgetRequest(
+                null, "Tech Corp", null, "11.222.333/0001-82", null, "Gerente", "gerente@tech.com", null, 30,
+                null, null, List.of(new CorporateBudgetDto.BudgetItemRequest(skuId, 1, null, null)), null, null, ADDRESS);
+        assertThatThrownBy(() -> budgetService.createBudget(tenantId, request)).hasMessageContaining("inválido");
+    }
+
+    @Test
+    @DisplayName("CPF e CNPJ: dígitos verificadores")
+    void taxDocumentCheckDigits() {
+        assertThat(TaxDocument.isValid("529.982.247-25")).isTrue();
+        assertThat(TaxDocument.isValid("11.444.777/0001-61")).isTrue();
+        assertThat(TaxDocument.isValid("529.982.247-26")).isFalse();
+        assertThat(TaxDocument.isValid("111.111.111-11")).isFalse();
+        assertThat(TaxDocument.isValid(null)).isFalse();
+    }
+}

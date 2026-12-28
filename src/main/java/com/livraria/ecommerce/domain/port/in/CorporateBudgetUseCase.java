@@ -2,6 +2,7 @@ package com.livraria.ecommerce.domain.port.in;
 
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 
 import java.time.LocalDate;
@@ -15,6 +16,15 @@ public interface CorporateBudgetUseCase {
     CorporateBudget getBudget(UUID tenantId, UUID budgetId);
 
     List<CorporateBudget> listBudgets(UUID tenantId, int page, int size);
+
+    /** Boletos a prazo em aberto do CPF/CNPJ (trava de inadimplência). */
+    List<OpenInvoice> findOpenInvoices(UUID tenantId, String document);
+
+    /** Liberação excepcional: este orçamento segue mesmo com boleto anterior em aberto. */
+    CorporateBudget releaseLock(UUID tenantId, UUID budgetId, UUID releasedBy, String reason);
+
+    /** Registra que o espelho saiu por e-mail. */
+    CorporateBudget markMirrorSent(UUID tenantId, UUID budgetId);
 
     CorporateBudget submitForApproval(UUID tenantId, UUID budgetId);
 

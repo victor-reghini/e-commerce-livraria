@@ -3,6 +3,7 @@ package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
+import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CorporateBudgetItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CorporateBudgetJpaEntity;
@@ -12,6 +13,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,6 +34,20 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
     @Transactional(readOnly = true)
     public Optional<CorporateBudget> findById(UUID id) {
         return budgetRepository.findById(id).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional
+    public Optional<CorporateBudget> findByIdForUpdate(UUID id) {
+        return budgetRepository.findByIdForUpdate(id).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CorporateBudget> findAllByCompanies(UUID tenantId, Collection<UUID> companyIds, boolean includeUnassigned,
+                                                    int page, int size) {
+        return budgetRepository.findAllByCompanies(tenantId, companyIds, includeUnassigned, PageRequest.of(page, size))
+                .stream().map(this::toDomain).toList();
     }
 
     @Override
@@ -58,6 +74,8 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
     @Override
     @Transactional
     public CorporateBudget save(CorporateBudget budget) {
+        ShippingAddress addr = budget.getShippingAddress();
+        CorporateBudget.LockRelease release = budget.getLockRelease();
         CorporateBudgetJpaEntity entity = CorporateBudgetJpaEntity.builder()
                 .id(budget.getId())
                 .tenantId(budget.getTenantId())
@@ -83,6 +101,18 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                 .createdAt(budget.getCreatedAt())
                 .updatedAt(budget.getUpdatedAt())
                 .approvedAt(budget.getApprovedAt())
+                .companyId(budget.getCompanyId())
+                .shippingAddressStreet(addr != null ? addr.street() : null)
+                .shippingAddressNumber(addr != null ? addr.number() : null)
+                .shippingAddressComplement(addr != null ? addr.complement() : null)
+                .shippingAddressNeighborhood(addr != null ? addr.neighborhood() : null)
+                .shippingAddressCity(addr != null ? addr.city() : null)
+                .shippingAddressState(addr != null ? addr.state() : null)
+                .shippingAddressZipCode(addr != null ? addr.zipCode() : null)
+                .mirrorSentAt(budget.getMirrorSentAt())
+                .lockReleasedAt(release != null ? release.releasedAt() : null)
+                .lockReleasedBy(release != null ? release.releasedBy() : null)
+                .lockReleaseReason(release != null ? release.reason() : null)
                 .build();
 
         // Os filhos vão pela coleção do agregado (cascade + orphanRemoval): salvá-los à parte faz o merge do pai, com a
@@ -120,7 +150,7 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                 i.getTotal()
         )).toList();
 
-        return new CorporateBudget(
+        CorporateBudget budget = new CorporateBudget(
                 entity.getId(),
                 entity.getTenantId(),
                 entity.getBudgetNumber(),
@@ -147,6 +177,17 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
                 entity.getUpdatedAt(),
                 entity.getApprovedAt()
         );
+        budget.deliverFrom(entity.getCompanyId(), entity.getShippingAddressStreet() == null ? null : new ShippingAddress(
+                entity.getShippingAddressStreet(),
+                entity.getShippingAddressNumber(),
+                entity.getShippingAddressComplement(),
+                entity.getShippingAddressNeighborhood(),
+                entity.getShippingAddressCity(),
+                entity.getShippingAddressState(),
+                entity.getShippingAddressZipCode()));
+        budget.restore(entity.getMirrorSentAt(), entity.getLockReleasedAt() == null ? null : new CorporateBudget.LockRelease(
+                entity.getLockReleaseReason(), entity.getLockReleasedBy(), entity.getLockReleasedAt()));
+        return budget;
     }
 }
 

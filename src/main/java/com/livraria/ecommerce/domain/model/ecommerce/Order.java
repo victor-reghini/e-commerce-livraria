@@ -138,6 +138,16 @@ public class Order {
         }
     }
 
+    /** Venda a prazo com boleto ainda não quitado. */
+    public boolean hasOpenTermInvoice() {
+        return status != OrderStatus.CANCELADO && payments.stream().anyMatch(p ->
+                p.getPaymentMethod() == EcommercePaymentMethod.FATURAMENTO_A_PRAZO && p.getStatus() == PaymentStatus.PENDENTE);
+    }
+
+    public boolean isTermSale() {
+        return payments.stream().anyMatch(p -> p.getPaymentMethod() == EcommercePaymentMethod.FATURAMENTO_A_PRAZO);
+    }
+
     public void markAsInvoiced(LocalDate dueDate) {
         if (this.status == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível faturar um pedido cancelado.");
