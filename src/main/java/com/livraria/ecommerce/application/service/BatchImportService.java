@@ -135,7 +135,7 @@ public class BatchImportService implements BatchImportUseCase {
         String authorName = getOptionalField(data, "autor", "autores", "author");
         String publisherName = getOptionalField(data, "editora", "publisher");
         String categoryName = getOptionalField(data, "categoria", "category", "assunto");
-        String priceStr = getOptionalField(data, "preco", "price", "valor");
+        String priceStr = getOptionalField(data, "preco_de_capa", "preco_capa", "preco", "price", "valor");
         String costPriceStr = getOptionalField(data, "custo", "cost", "preco_custo");
         String yearStr = getOptionalField(data, "ano", "ano_edicao", "year");
         String pagesStr = getOptionalField(data, "paginas", "pages");

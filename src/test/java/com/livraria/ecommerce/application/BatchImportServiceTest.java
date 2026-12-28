@@ -20,6 +20,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -30,6 +33,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.UUID;
@@ -108,6 +112,20 @@ class BatchImportServiceTest {
         verify(productRepository, times(2)).save(any(Product.class));
         verify(skuRepository, times(2)).save(any(Sku.class));
         verify(stockRepository, times(2)).setStockQuantity(eq(tenantId), eq(companyId), any(UUID.class), anyInt());
+    }
+
+    @ParameterizedTest(name = "cabeçalho \"{0}\"")
+    @ValueSource(strings = {"Preço de Capa", "PREÇO DE CAPA", "preco_capa", "preco", "Preço", "valor"})
+    void shouldReadCoverPriceFromNewAndOldHeaders(String priceHeader) {
+        String csvContent = "sku,titulo,autor,editora,categoria," + priceHeader + "\n"
+                + "LIV-01,Clean Code,Robert C. Martin,Alta Books,Tecnologia,89.90\n";
+
+        InputStream stream = new ByteArrayInputStream(csvContent.getBytes(StandardCharsets.UTF_8));
+        batchImportService.importSpreadsheet(tenantId, companyId, stream, "livros.csv");
+
+        ArgumentCaptor<Sku> saved = ArgumentCaptor.forClass(Sku.class);
+        verify(skuRepository).save(saved.capture());
+        assertEquals(new BigDecimal("89.90"), saved.getValue().getPrice());
     }
 
     @Test
