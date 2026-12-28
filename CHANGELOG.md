@@ -3,11 +3,11 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **411 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **427 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas e lista de produtos)
+## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas, finalização e lista de produtos)
 
 > Sem migration. Publicar antes do frontend, que passa a buscar os produtos página por página.
 
@@ -16,12 +16,15 @@ Cobertura: **411 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Um livro vendido antes dessas 500 podia ser removido do evento. Agora é recusado, como os demais.
 - O painel da feira (`/events/{companyId}/dashboard`) contava só os últimos 1.000 movimentos de estoque.
 - `GET /products`: produtos com o mesmo título podiam repetir ou faltar entre uma página e outra. O id agora desempata a ordem.
+- Registrar ou estornar extravio no instante em que o evento é finalizado não causa mais erro 500 nem devolve livros a um evento já encerrado: ou conclui antes da finalização, ou recebe o aviso de evento finalizado.
+- O mesmo vale, na gestão do evento, para mudar o status, editar os dados, repor ou remover produtos, editar ou cancelar vendas e lançar valores: nada disso reabre um evento finalizado, deixa livros nele ou altera o relatório.
+- Cancelar pelo PDV uma venda de evento já finalizado agora é recusado, como na gestão do evento. Antes, os livros voltavam para a unidade encerrada.
 
 **Alterado**
 - As vendas são carregadas em bloco. Com 3.000 vendas, em teste local, a lista de eventos caiu de 19 s para 0,3 s e o detalhe, de 3,3 s para 0,9 s.
 
 **Verificado**
-- 411 testes unitários. Eventos de 3.000 e 10.000 vendas em banco real, comparados com a soma calculada à parte; na versão anterior, o fechamento de 3.000 vendas gravava R$ 38.640 em vez de R$ 232.080. Regressão de estoque, turno, conferência diária, `smoke-api` e `smoke-pagamento`.
+- 427 testes unitários. Eventos de 3.000 e 10.000 vendas em banco real, comparados com a soma calculada à parte; na versão anterior, o fechamento de 3.000 vendas gravava R$ 38.640 em vez de R$ 232.080. Regressão de estoque, turno, conferência diária, `smoke-api` e `smoke-pagamento`.
 
 **Conhecido**
 - O detalhe do evento devolve todas as vendas de uma vez: com 10.000, são 5 MB antes da compressão e cerca de 2 s.

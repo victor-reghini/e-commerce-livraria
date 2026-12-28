@@ -3,6 +3,7 @@ package com.livraria.ecommerce.application;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.application.service.FairEventDayService;
 import com.livraria.ecommerce.application.service.PosService;
+import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.PaymentMethod;
@@ -333,6 +334,21 @@ class PosServiceTest {
         assertEquals(SaleStatus.CANCELADA, posService.cancelSale(saleId, null, cashierId).getStatus());
 
         verify(shiftRepository, never()).save(any());
+    }
+
+    @Test
+    void refusedCancelTouchesNeitherStockNorDrawer() {
+        UUID saleId = UUID.randomUUID();
+        PosSale sale = cashSale(saleId, UUID.randomUUID(), "40.00", "40.00");
+        when(saleRepository.findById(saleId)).thenReturn(Optional.of(sale));
+        when(eventDayService.requireDayOpen(tenantId, companyId, sale.getCreatedAt()))
+                .thenThrow(new BusinessException("Este evento já foi finalizado"));
+
+        assertThrows(BusinessException.class, () -> posService.cancelSale(saleId, "Desistiu", cashierId));
+
+        assertEquals(SaleStatus.CONCLUIDA, sale.getStatus());
+        verify(saleRepository, never()).save(any());
+        verifyNoInteractions(stockRepository, movementRepository, shiftRepository);
     }
 
     @Test

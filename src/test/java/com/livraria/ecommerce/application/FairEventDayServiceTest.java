@@ -228,6 +228,20 @@ class FairEventDayServiceTest {
     }
 
     @Test
+    void vendaDeEventoFinalizadoNaoMudaEOStatusEhLidoDepoisDaTrava() {
+        when(eventRepository.lockForSale(tenantId, companyId)).thenAnswer(i -> {
+            // a finalização terminou enquanto o cancelamento esperava a trava
+            when(eventRepository.existsByIdAndStatus(eventId, "FINALIZADO")).thenReturn(true);
+            return Optional.of(eventId);
+        });
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.requireDayOpen(tenantId, companyId, dayStart));
+
+        assertTrue(ex.getMessage().contains("já foi finalizado"));
+        assertNotNull(service.requireDayOpen(tenantId, companyId, null)); // venda nova: quem barra é a falta de saldo
+    }
+
+    @Test
     void balcaoDaLojaNaoTemTrava() {
         when(eventRepository.lockForSale(tenantId, companyId)).thenReturn(Optional.empty());
         service.requireDayOpen(tenantId, companyId, dayStart);

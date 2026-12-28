@@ -73,6 +73,7 @@ import java.util.UUID;
 public class FairEventService {
 
     private static final UUID DEFAULT_TENANT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    static final String EVENT_FINISHED = "Este evento já foi finalizado e está bloqueado apenas para leitura e relatório.";
     private static final Collator PT_BR_COLLATOR = Collator.getInstance(new Locale("pt", "BR"));
 
     static {
@@ -284,7 +285,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse updateEvent(UUID eventId, FairEventDto.UpdateFairEventRequest request) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEventForUpdate(tenantId, eventId);
 
         ev.setName(request.name().trim());
         ev.setLocation(request.location() != null ? request.location().trim() : null);
@@ -309,7 +310,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse updateStatus(UUID eventId, FairEventStatus targetStatus) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEventForUpdate(tenantId, eventId);
 
         if (targetStatus == FairEventStatus.FINALIZADO) {
             throw new BusinessException("Para finalizar o evento em definitivo, utilize a ação de Finalização / Devolução de Estoque.");
@@ -328,7 +329,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse addProducts(UUID eventId, FairEventDto.AddEventProductsRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
         if (FairEventStatus.FECHAMENTO.name().equals(ev.getStatus())) {
             throw new BusinessException("Eventos em fechamento não permitem adicionar novos produtos; retorne para Ativo ou Preparação caso precise repor estoque.");
         }
@@ -410,7 +411,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse updateProduct(UUID eventId, UUID skuId, FairEventDto.UpdateEventProductRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         FairEventProductJpaEntity fp = eventProductRepository.findByEventIdAndSkuId(ev.getId(), skuId)
                 .orElseThrow(() -> new EntityNotFoundException("Produto não alocado neste evento", skuId));
@@ -472,7 +473,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse removeProduct(UUID eventId, UUID skuId, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         FairEventProductJpaEntity fp = eventProductRepository.findByEventIdAndSkuId(ev.getId(), skuId)
                 .orElseThrow(() -> new EntityNotFoundException("Produto não alocado neste evento", skuId));
@@ -506,7 +507,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse addDeviation(UUID eventId, FairEventDto.CreateDeviationRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         SkuJpaEntity sku = skuRepository.findById(request.skuId())
                 .orElseThrow(() -> new EntityNotFoundException("SKU não encontrado", request.skuId()));
@@ -541,7 +542,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse deleteDeviation(UUID eventId, UUID deviationId, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         deviationRepository.lock(tenantId, deviationId); // o segundo clique espera aqui e não encontra mais o extravio
         FairEventDeviationJpaEntity dev = deviationRepository.findByIdAndEventId(deviationId, ev.getId())
@@ -563,7 +564,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse createSale(UUID eventId, FairEventDto.CreateEventSaleRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         if (FairEventStatus.PREPARACAO.name().equals(ev.getStatus())) {
             throw new BusinessException("Inicie o evento (status Ativo) antes de registrar vendas.");
@@ -614,13 +615,13 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse updateSale(UUID eventId, UUID saleId, FairEventDto.UpdateEventSaleRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        saleRepository.lock(tenantId, saleId); // a venda vem antes do evento na ordem das travas
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         if (FairEventStatus.PREPARACAO.name().equals(ev.getStatus())) {
             throw new BusinessException("Não é possível editar vendas enquanto o evento está em Preparação.");
         }
 
-        saleRepository.lock(tenantId, saleId);
         PosSale existing = saleRepository.findById(saleId)
                 .orElseThrow(() -> new EntityNotFoundException("Venda não encontrada", saleId));
         if (!existing.getCompanyId().equals(ev.getCompanyId())) {
@@ -763,9 +764,9 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse cancelSale(UUID eventId, UUID saleId, String reason, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        saleRepository.lock(tenantId, saleId); // a venda vem antes do evento na ordem das travas
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
-        saleRepository.lock(tenantId, saleId);
         PosSale existing = saleRepository.findById(saleId)
                 .orElseThrow(() -> new EntityNotFoundException("Venda não encontrada", saleId));
         if (!existing.getCompanyId().equals(ev.getCompanyId())) {
@@ -783,7 +784,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse createFinancialEntry(UUID eventId, FairEventDto.UpsertFinancialEntryRequest request) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         String entryType = normalizeEntryType(request.entryType());
         Instant now = Instant.now();
@@ -805,7 +806,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse updateFinancialEntry(UUID eventId, UUID entryId, FairEventDto.UpsertFinancialEntryRequest request) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         FairEventFinancialEntryJpaEntity entry = financialRepository.findByIdAndEventId(entryId, ev.getId())
                 .orElseThrow(() -> new EntityNotFoundException("Lançamento financeiro não encontrado", entryId));
@@ -825,7 +826,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse deleteFinancialEntry(UUID eventId, UUID entryId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEvent(tenantId, eventId);
 
         FairEventFinancialEntryJpaEntity entry = financialRepository.findByIdAndEventId(entryId, ev.getId())
                 .orElseThrow(() -> new EntityNotFoundException("Lançamento financeiro não encontrado", entryId));
@@ -835,8 +836,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse finalizeEvent(UUID eventId, FairEventDto.FinalizeFairEventRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        eventRepository.lockForClosing(tenantId, eventId); // nenhuma venda nem fechamento de dia no meio da finalização
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEditableEventForUpdate(tenantId, eventId); // nenhuma venda nem fechamento de dia no meio da finalização
 
         UUID destCompanyId = resolveOriginCompanyId(
                 tenantId,
@@ -975,9 +975,21 @@ public class FairEventService {
     private FairEventJpaEntity requireEditableEvent(UUID tenantId, UUID eventId) {
         FairEventJpaEntity ev = requireEvent(tenantId, eventId);
         if (FairEventStatus.FINALIZADO.name().equals(ev.getStatus())) {
-            throw new BusinessException("Este evento já foi finalizado e está bloqueado apenas para leitura e relatório.");
+            throw new BusinessException(EVENT_FINISHED);
         }
         return ev;
+    }
+
+    /** Trava antes de carregar: se a finalização terminou durante a espera, o status lido em seguida já é o novo. */
+    private FairEventJpaEntity lockEditableEvent(UUID tenantId, UUID eventId) {
+        eventRepository.lockForChange(tenantId, eventId);
+        return requireEditableEvent(tenantId, eventId);
+    }
+
+    /** O mesmo, para quem grava a linha do evento: exclusiva desde o início, sem subir de compartilhada. */
+    private FairEventJpaEntity lockEditableEventForUpdate(UUID tenantId, UUID eventId) {
+        eventRepository.lockForClosing(tenantId, eventId);
+        return requireEditableEvent(tenantId, eventId);
     }
 
     private UUID resolveOriginCompanyId(UUID tenantId, UUID requestedOriginId) {
