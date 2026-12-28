@@ -3627,7 +3627,7 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
                 <li>Carrinho e checkout usam sempre o preço atual do catálogo, com a promoção.</li>
                 <li>O site envia em <code>expectedTotal</code> o total mostrado; se o valor atual for outro, a API responde <code>400</code> sem cobrar e o cliente confirma de novo.</li>
                 <li>Frete que não está mais disponível é recusado, nunca trocado por outro.</li>
-                <li>Produto ou variação desativados não são vendidos, nem para quem já os tinha no carrinho. Pedidos já feitos seguem normalmente.</li>
+                <li>Produto ou variação desativados não são vendidos, nem para quem já os tinha no carrinho. Pedidos já feitos seguem normalmente. No PDV, aparecem na busca só para consulta.</li>
                 <li>Para desativar ou reativar: botão de ligar/desligar em <strong>Admin → Catálogo</strong>. Desativar o livro o tira da loja; para tirá-lo também do PDV, desative as variações. Kits saem dos dois.</li>
                 <li>Frete grátis: sem configuração vale a partir de <strong>R$ 150</strong>. Ajuste em Admin → Frete; <code>0</code> desliga.</li>
             </ul>
