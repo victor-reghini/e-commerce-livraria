@@ -1,7 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
-import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.catalog.Author;
 import com.livraria.ecommerce.domain.model.catalog.AuthorRole;
 import com.livraria.ecommerce.domain.model.catalog.BindingType;
@@ -19,16 +18,6 @@ import com.livraria.ecommerce.domain.port.out.ProductRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PublisherRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.SkuRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVRecord;
-import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellType;
-import org.apache.poi.ss.usermodel.DateUtil;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -36,14 +25,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -82,7 +67,7 @@ public class BatchImportService implements BatchImportUseCase {
     @Override
     public CatalogDto.BatchImportResult importSpreadsheet(UUID tenantId, UUID companyId, InputStream inputStream, String fileName) {
         long startTime = System.currentTimeMillis();
-        List<Map<String, String>> rows = parseSpreadsheet(inputStream, fileName);
+        List<SpreadsheetReader.SheetRow> rows = SpreadsheetReader.read(inputStream, fileName).rows();
 
         int totalProcessed = rows.size();
         int successCount = 0;
@@ -94,11 +79,11 @@ public class BatchImportService implements BatchImportUseCase {
         // Process in chunks of 500
         for (int i = 0; i < rows.size(); i += CHUNK_SIZE) {
             int toIndex = Math.min(i + CHUNK_SIZE, rows.size());
-            List<Map<String, String>> chunk = rows.subList(i, toIndex);
+            List<SpreadsheetReader.SheetRow> chunk = rows.subList(i, toIndex);
 
-            for (int j = 0; j < chunk.size(); j++) {
-                int rowNumber = i + j + 2; // +1 for 0-index, +1 for header row
-                Map<String, String> rowData = chunk.get(j);
+            for (SpreadsheetReader.SheetRow row : chunk) {
+                int rowNumber = row.line();
+                Map<String, String> rowData = row.values();
                 String skuCode = rowData.getOrDefault("sku", "N/A");
                 String title = rowData.getOrDefault("titulo", "N/A");
 
@@ -237,7 +222,7 @@ public class BatchImportService implements BatchImportUseCase {
                     weightGrams > 0 ? weightGrams : sku.getWeightGrams(),
                     sku.getDimensions(),
                     price.compareTo(BigDecimal.ZERO) > 0 ? price : sku.getPrice(),
-                    sku.getPromotionalPrice(),
+                    sku.getPromotion().price(),
                     costPrice.compareTo(BigDecimal.ZERO) > 0 ? costPrice : sku.getCostPrice(),
                     ncm != null ? ncm : sku.getNcm(),
                     cfop != null ? cfop : sku.getCfop(),
@@ -281,105 +266,9 @@ public class BatchImportService implements BatchImportUseCase {
         }
     }
 
-    private List<Map<String, String>> parseSpreadsheet(InputStream inputStream, String fileName) {
-        String lowerName = fileName != null ? fileName.toLowerCase() : "";
-        if (lowerName.endsWith(".csv")) {
-            return parseCsv(inputStream);
-        } else {
-            return parseExcel(inputStream);
-        }
-    }
-
-    private List<Map<String, String>> parseCsv(InputStream inputStream) {
-        List<Map<String, String>> result = new ArrayList<>();
-        try (InputStreamReader reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
-             CSVParser parser = new CSVParser(reader, CSVFormat.DEFAULT.withFirstRecordAsHeader().withIgnoreHeaderCase().withTrim())) {
-
-            for (CSVRecord record : parser) {
-                Map<String, String> row = new HashMap<>();
-                for (String header : record.getParser().getHeaderNames()) {
-                    row.put(normalizeKey(header), record.get(header));
-                }
-                result.add(row);
-            }
-        } catch (Exception e) {
-            throw new BusinessException("Erro ao processar arquivo CSV: " + e.getMessage(), e);
-        }
-        return result;
-    }
-
-    private List<Map<String, String>> parseExcel(InputStream inputStream) {
-        List<Map<String, String>> result = new ArrayList<>();
-        try (Workbook workbook = WorkbookFactory.create(inputStream)) {
-            Sheet sheet = workbook.getSheetAt(0);
-            Iterator<Row> rowIterator = sheet.rowIterator();
-
-            if (!rowIterator.hasNext()) {
-                return result;
-            }
-
-            // Header row
-            Row headerRow = rowIterator.next();
-            Map<Integer, String> headerMap = new HashMap<>();
-            for (Cell cell : headerRow) {
-                String header = getCellValueAsString(cell);
-                if (header != null && !header.isBlank()) {
-                    headerMap.put(cell.getColumnIndex(), normalizeKey(header));
-                }
-            }
-
-            // Data rows
-            while (rowIterator.hasNext()) {
-                Row row = rowIterator.next();
-                Map<String, String> rowData = new HashMap<>();
-                boolean hasContent = false;
-
-                for (Map.Entry<Integer, String> entry : headerMap.entrySet()) {
-                    Cell cell = row.getCell(entry.getKey(), Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
-                    String val = getCellValueAsString(cell);
-                    if (val != null && !val.isBlank()) {
-                        hasContent = true;
-                        rowData.put(entry.getValue(), val.trim());
-                    }
-                }
-
-                if (hasContent) {
-                    result.add(rowData);
-                }
-            }
-        } catch (Exception e) {
-            throw new BusinessException("Erro ao processar planilha Excel: " + e.getMessage(), e);
-        }
-        return result;
-    }
-
-    private String getCellValueAsString(Cell cell) {
-        if (cell == null) return null;
-        if (cell.getCellType() == CellType.STRING) {
-            return cell.getStringCellValue();
-        } else if (cell.getCellType() == CellType.NUMERIC) {
-            if (DateUtil.isCellDateFormatted(cell)) {
-                return cell.getDateCellValue().toString();
-            }
-            double val = cell.getNumericCellValue();
-            if (val == (long) val) {
-                return String.valueOf((long) val);
-            }
-            return String.valueOf(val);
-        } else if (cell.getCellType() == CellType.BOOLEAN) {
-            return String.valueOf(cell.getBooleanCellValue());
-        }
-        return null;
-    }
-
-    private String normalizeKey(String key) {
-        if (key == null) return "";
-        return Product.generateSlug(key).replace("-", "_").toLowerCase();
-    }
-
     private String getRequiredField(Map<String, String> data, String... aliases) {
         for (String alias : aliases) {
-            String val = data.get(normalizeKey(alias));
+            String val = data.get(SpreadsheetReader.normalizeKey(alias));
             if (val != null && !val.isBlank()) {
                 return val.trim();
             }
@@ -389,7 +278,7 @@ public class BatchImportService implements BatchImportUseCase {
 
     private String getOptionalField(Map<String, String> data, String... aliases) {
         for (String alias : aliases) {
-            String val = data.get(normalizeKey(alias));
+            String val = data.get(SpreadsheetReader.normalizeKey(alias));
             if (val != null && !val.isBlank()) {
                 return val.trim();
             }

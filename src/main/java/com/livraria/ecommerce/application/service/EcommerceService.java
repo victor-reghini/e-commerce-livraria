@@ -1,7 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
 import java.math.RoundingMode;
-import com.livraria.ecommerce.domain.model.catalog.Sku;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -151,7 +150,7 @@ public class EcommerceService implements EcommerceUseCase {
         for (CartItem item : cart.getItems()) {
             SkuJpaEntity sku = skus.get(item.getSkuId());
             if (sku != null) {
-                item.updateUnitPrice(Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice()));
+                item.updateUnitPrice(sku.getCurrentPrice());
             }
         }
     }
@@ -206,7 +205,7 @@ public class EcommerceService implements EcommerceUseCase {
         }
 
         cart.addItem(sku.getId(), sku.getSkuCode(), product.getTitle(), quantity,
-                Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice()));
+                sku.getCurrentPrice());
         return cartRepository.save(cart);
     }
 

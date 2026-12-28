@@ -189,7 +189,9 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                 .weightGrams(sku.getWeightGrams())
                 .dimensionsJson(dimensionsJson)
                 .price(sku.getPrice())
-                .promotionalPrice(sku.getPromotionalPrice())
+                .promotionalPrice(sku.getPromotion().price())
+                .promotionStartsOn(sku.getPromotion().startsOn())
+                .promotionEndsOn(sku.getPromotion().endsOn())
                 .costPrice(sku.getCostPrice())
                 .ncm(sku.getNcm())
                 .cfop(sku.getCfop())
@@ -275,7 +277,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                         itemSku != null ? itemSku.getProductId() : null,
                         itemSlug,
                         itemCoverUrl,
-                        itemSku != null ? itemSku.getPromotionalPrice() : null
+                        itemSku != null ? itemSku.getPromotion().activePrice(itemSku.getPrice()) : null
                 ));
             }
         }
@@ -309,7 +311,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                         img.getDisplayOrder()
                 )).toList();
 
-        return new Sku(
+        Sku sku = new Sku(
                 entity.getId(),
                 entity.getTenantId(),
                 entity.getProductId(),
@@ -324,7 +326,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                 entity.getWeightGrams(),
                 dimensions,
                 entity.getPrice(),
-                entity.getPromotionalPrice(),
+                null,
                 entity.getCostPrice(),
                 entity.getNcm(),
                 entity.getCfop(),
@@ -335,6 +337,8 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
+        sku.setPromotion(entity.getPromotion());
+        return sku;
     }
 }
 

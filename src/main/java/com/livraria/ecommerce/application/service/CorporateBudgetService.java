@@ -100,7 +100,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
             ProductJpaEntity product = productRepository.findById(sku.getProductId())
                     .orElseThrow(() -> new BusinessException("Produto não encontrado para o SKU"));
 
-            BigDecimal unitPrice = itemReq.customUnitPrice() != null ? itemReq.customUnitPrice() : sku.getPrice();
+            BigDecimal unitPrice = itemReq.customUnitPrice() != null ? itemReq.customUnitPrice() : sku.getCurrentPrice();
             BigDecimal discount = itemReq.discount() != null ? itemReq.discount() : BigDecimal.ZERO;
             BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(itemReq.quantity())).subtract(discount);
 

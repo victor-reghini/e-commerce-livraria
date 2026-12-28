@@ -27,7 +27,7 @@ public class Sku {
     private int weightGrams;
     private Dimensions dimensions;
     private BigDecimal price;
-    private BigDecimal promotionalPrice;
+    private Promotion promotion;
     private BigDecimal costPrice;
     private String ncm;
     private String cfop;
@@ -59,7 +59,7 @@ public class Sku {
         this.weightGrams = Math.max(0, weightGrams);
         this.dimensions = dimensions != null ? dimensions : Dimensions.zero();
         this.price = price != null ? price : BigDecimal.ZERO;
-        this.promotionalPrice = promotionalPrice;
+        this.promotion = Promotion.withoutDeadline(promotionalPrice);
         this.costPrice = costPrice != null ? costPrice : BigDecimal.ZERO;
         this.ncm = ncm != null ? ncm : "4901.99.00";
         this.cfop = cfop != null ? cfop : "5102";
@@ -94,14 +94,7 @@ public class Sku {
     }
 
     public BigDecimal getEffectivePrice() {
-        return effectivePrice(price, promotionalPrice);
-    }
-
-    /** Preço de venda: o promocional, quando existe e é menor que o cheio. Regra única para loja, checkout e PDV. */
-    public static BigDecimal effectivePrice(BigDecimal price, BigDecimal promotionalPrice) {
-        boolean onSale = price != null && promotionalPrice != null
-                && promotionalPrice.signum() > 0 && promotionalPrice.compareTo(price) < 0;
-        return onSale ? promotionalPrice : price;
+        return promotion.effectivePrice(price, Promotion.today());
     }
 
     /**
@@ -283,7 +276,9 @@ public class Sku {
     public int getWeightGrams() { return weightGrams; }
     public Dimensions getDimensions() { return dimensions; }
     public BigDecimal getPrice() { return price; }
-    public BigDecimal getPromotionalPrice() { return promotionalPrice; }
+    /** Promoção cadastrada, mesmo agendada ou encerrada. Para o preço que vale hoje, use getActivePromotionalPrice. */
+    public Promotion getPromotion() { return promotion; }
+    public BigDecimal getActivePromotionalPrice() { return promotion.activePrice(price); }
     public BigDecimal getCostPrice() { return costPrice; }
     public String getNcm() { return ncm; }
     public String getCfop() { return cfop; }
@@ -294,6 +289,10 @@ public class Sku {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 
+    /**
+     * promotionalPrice: nulo mantém a promoção cadastrada (quem edita outros dados não a apaga sem querer);
+     * igual ao cadastrado mantém também o período; outro valor vira promoção sem prazo, e zero encerra a promoção.
+     */
     public void updateDetails(String barcode, String isbn, BindingType bindingType, Integer editionYear,
                               String volume, Integer pages, String catalogingSheetText, int weightGrams,
                               Dimensions dimensions, BigDecimal price, BigDecimal promotionalPrice,
@@ -308,13 +307,19 @@ public class Sku {
         this.weightGrams = Math.max(0, weightGrams);
         this.dimensions = dimensions != null ? dimensions : this.dimensions;
         this.price = price != null ? price : this.price;
-        this.promotionalPrice = promotionalPrice;
+        if (promotionalPrice != null && !promotion.samePriceAs(promotionalPrice)) {
+            this.promotion = promotionalPrice.signum() > 0 ? Promotion.withoutDeadline(promotionalPrice) : Promotion.NONE;
+        }
         this.costPrice = costPrice != null ? costPrice : this.costPrice;
         this.ncm = ncm != null ? ncm : this.ncm;
         this.cfop = cfop != null ? cfop : this.cfop;
         this.active = active;
         this.updatedAt = Instant.now();
         validate();
+    }
+
+    public void setPromotion(Promotion promotion) {
+        this.promotion = promotion != null ? promotion : Promotion.NONE;
     }
 
     public void setBundleItems(List<BundleItem> items) {

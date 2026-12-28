@@ -115,7 +115,7 @@ public final class CatalogResponseMapper {
                 sku.getWeightGrams(),
                 sku.getDimensions(),
                 sku.getPrice(),
-                sku.getPromotionalPrice(),
+                sku.getActivePromotionalPrice(),
                 sku.getCostPrice(),
                 sku.getNcm(),
                 sku.getCfop(),
