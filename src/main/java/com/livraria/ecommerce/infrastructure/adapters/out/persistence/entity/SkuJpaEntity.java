@@ -1,7 +1,10 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity;
 
 import jakarta.persistence.Column;
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
@@ -76,6 +79,10 @@ public class SkuJpaEntity {
 
     @Column(nullable = false)
     private boolean active;
+
+    /** Nulo: à venda. */
+    @Enumerated(EnumType.STRING)
+    private SkuDistribution distribution;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

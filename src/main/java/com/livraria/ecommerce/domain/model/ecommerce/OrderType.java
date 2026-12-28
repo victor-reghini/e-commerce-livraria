@@ -7,5 +7,7 @@ public enum OrderType {
     /** Orçamento faturado pela equipe, que escolhe o vencimento do boleto. */
     VENDA_A_PRAZO,
     /** O comprador aprova o orçamento e o pedido segue direto para envio; o boleto vai por e-mail no despacho. */
-    CONSIGNADA
+    CONSIGNADA,
+    /** Solicitação de doação aprovada pela equipe: o livro sai de graça e o cliente normalmente paga só o frete. */
+    DOACAO
 }

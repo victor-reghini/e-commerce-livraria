@@ -1,5 +1,9 @@
 package com.livraria.ecommerce.application;
 
+import java.time.LocalDate;
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
+import com.livraria.ecommerce.domain.model.ecommerce.DonationRequest;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
@@ -502,5 +506,62 @@ class EcommerceServiceTest {
         Order shipped = ecommerceService.shipOrder(tenantId, orderId, "SEDEX123", "http://rastreio");
         assertThat(shipped.getStatus()).isEqualTo(OrderStatus.ENVIADO);
         assertThat(shipped.getTrackingCode()).isEqualTo("SEDEX123");
+    }
+
+    private DonationRequest donation() {
+        return new DonationRequest(UUID.randomUUID(), tenantId, companyId, UUID.randomUUID(), "Ana", "ana@email.com", "52998224725",
+                null, skuId, "SKU-1", "Livro", 2, false, null, ShippingCarrier.CORREIOS, ShippingService.PAC, new BigDecimal("18.50"),
+                null, null, null, null, null, null, null);
+    }
+
+    private StockItemJpaEntity donationStock(int quantity) {
+        StockItemJpaEntity stock = StockItemJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId)
+                .companyId(companyId).skuId(skuId).quantity(quantity).reservedQuantity(0).build();
+        when(stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, skuId)).thenReturn(Optional.of(stock));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(SkuJpaEntity.builder().id(skuId).build()));
+        return stock;
+    }
+
+    @Test
+    @DisplayName("Doação com frete do cliente: cobra só o frete e reserva o estoque; com frete da loja, já segue para envio")
+    void donationOrderChargesOnlyFreight() {
+        StockItemJpaEntity stock = donationStock(10);
+        Order[] saved = new Order[1];
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> saved[0] = i.getArgument(0));
+        when(orderRepository.findById(any())).thenAnswer(i -> Optional.ofNullable(saved[0]));
+        when(pagarmeGateway.processBoleto(any(), any(), any(), anyInt(), any(), any(), any()))
+                .thenReturn(PaymentTransactionResult.boleto("tx_1", new BigDecimal("18.50"), "3419", "url", LocalDate.now().plusDays(7)));
+
+        Order charged = ecommerceService.createDonationOrder(donation(), new BigDecimal("18.50"));
+        assertThat(charged.getOrderType()).isEqualTo(OrderType.DOACAO);
+        assertThat(charged.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
+        assertThat(charged.getTotalAmount()).isEqualByComparingTo("18.50");
+        assertThat(charged.getPayments()).hasSize(1);
+        assertThat(stock.getReservedQuantity()).isEqualTo(2);
+
+        Order free = ecommerceService.createDonationOrder(donation(), BigDecimal.ZERO);
+        assertThat(free.getStatus()).isEqualTo(OrderStatus.PAGO);
+        assertThat(free.getPayments()).isEmpty();
+        assertThat(stock.getQuantity()).isEqualTo(8);
+    }
+
+    @Test
+    @DisplayName("Doação sem estoque não vira pedido")
+    void donationNeedsStock() {
+        donationStock(1);
+        assertThatThrownBy(() -> ecommerceService.createDonationOrder(donation(), BigDecimal.ZERO))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Estoque insuficiente");
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Livro para doação ou download gratuito não entra no carrinho")
+    void donationIsNotSold() {
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(Cart.createNew(tenantId, "sess_1", null)));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(SkuJpaEntity.builder().id(skuId).productId(productId).active(true)
+                .price(BigDecimal.TEN).distribution(SkuDistribution.DOACAO).build()));
+        when(productRepository.findById(productId)).thenReturn(Optional.of(ProductJpaEntity.builder().title("Livro").active(true).build()));
+
+        assertThatThrownBy(() -> ecommerceService.addItemToCart(tenantId, "sess_1", null, skuId, 1)).hasMessageContaining("solicite a doação");
     }
 }

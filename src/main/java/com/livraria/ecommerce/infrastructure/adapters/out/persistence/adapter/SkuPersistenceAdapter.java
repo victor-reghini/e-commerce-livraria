@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.domain.model.catalog.BindingType;
@@ -158,6 +159,12 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
 
     @Override
     @Transactional
+    public void setDistribution(UUID id, SkuDistribution distribution) {
+        skuRepository.setDistribution(id, distribution);
+    }
+
+    @Override
+    @Transactional
     public void deleteById(UUID id) {
         bundleItemRepository.deleteAllByBundleSkuId(id);
         ebookMetadataRepository.deleteBySkuId(id);
@@ -194,6 +201,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                 .ncm(sku.getNcm())
                 .cfop(sku.getCfop())
                 .active(sku.isActive())
+                .distribution(sku.getDistribution())
                 .createdAt(sku.getCreatedAt())
                 .updatedAt(sku.getUpdatedAt())
                 .build();
@@ -309,7 +317,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                         img.getDisplayOrder()
                 )).toList();
 
-        return new Sku(
+        Sku sku = new Sku(
                 entity.getId(),
                 entity.getTenantId(),
                 entity.getProductId(),
@@ -335,6 +343,8 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
+        sku.setDistribution(entity.getDistribution());
+        return sku;
     }
 }
 

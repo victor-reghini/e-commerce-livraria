@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.ecommerce.DonationRequest;
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
@@ -24,7 +25,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * E-mails da venda a prazo. Fica fora das transações de negócio: um servidor de e-mail lento ou fora do ar não segura
+ * E-mails da venda a prazo e das doações. Fica fora das transações de negócio: um servidor de e-mail lento ou fora do ar não segura
  * nem desfaz a venda. O texto sempre volta para a tela, para ser copiado quando o e-mail não sai.
  */
 @Service
@@ -88,8 +89,45 @@ public class BudgetMailService {
             }
             body.append("\n\n");
         }
-        body.append("BOLETO DO PEDIDO ").append(order.getOrderNumber()).append('\n')
-                .append("Valor: ").append(money(boleto.getAmount())).append('\n');
+        body.append("BOLETO DO PEDIDO ").append(order.getOrderNumber()).append('\n');
+        appendBoleto(body, boleto);
+        body.append("\nNovos pedidos dependem da quitação deste boleto.\n\nAtenciosamente,\n").append(store).append('\n');
+
+        CorporateBudgetDto.EmailResponse response = send(store, order.getCustomerEmail(),
+                "Boleto do pedido " + order.getOrderNumber() + " - " + store, body.toString(), null);
+        auditUseCase.recordEvent("ORDER_BOLETO_EMAIL", "ORDER", order.getId().toString(),
+                Map.of("orderNumber", order.getOrderNumber(), "email", order.getCustomerEmail(), "sent", response.sent()));
+        return response;
+    }
+
+    /** Conta ao cliente o que a loja decidiu sobre a doação. O pedido é nulo quando ela foi recusada. */
+    public CorporateBudgetDto.EmailResponse sendDonationAnswer(UUID tenantId, DonationRequest donation, Order order) {
+        String store = storeName(tenantId);
+        StringBuilder body = new StringBuilder("Olá, " + donation.customerName() + ".\n\n");
+        String book = donation.quantity() + " x " + donation.productTitle();
+        if (order == null) {
+            body.append("Não foi possível atender a sua solicitação de doação (").append(book).append(").\nMotivo: ")
+                    .append(donation.rejectionReason()).append('\n');
+        } else {
+            body.append("A sua solicitação de doação foi aprovada: ").append(book).append(".\nPedido: ")
+                    .append(order.getOrderNumber()).append("\n\n");
+            OrderPayment freight = order.getPayments().stream()
+                    .filter(p -> p.getStatus() == PaymentStatus.PENDENTE).findFirst().orElse(null);
+            if (donation.digital()) {
+                body.append("O arquivo já está liberado em Minha Conta: ").append(publicUrl).append("/store/account\n");
+            } else if (freight == null) {
+                body.append("Não há frete a pagar. A loja já vai preparar o seu livro.\n");
+            } else {
+                body.append("O livro é gratuito. O envio depende do pagamento do frete:\n");
+                appendBoleto(body, freight);
+            }
+        }
+        body.append("\nAtenciosamente,\n").append(store).append('\n');
+        return send(store, donation.customerEmail(), "Solicitação de doação - " + store, body.toString(), null);
+    }
+
+    private static void appendBoleto(StringBuilder body, OrderPayment boleto) {
+        body.append("Valor: ").append(money(boleto.getAmount())).append('\n');
         if (boleto.getBoletoDueDate() != null) {
             body.append("Vencimento: ").append(boleto.getBoletoDueDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))).append('\n');
         }
@@ -99,13 +137,6 @@ public class BudgetMailService {
         if (boleto.getBoletoUrl() != null) {
             body.append("Boleto: ").append(boleto.getBoletoUrl()).append('\n');
         }
-        body.append("\nNovos pedidos dependem da quitação deste boleto.\n\nAtenciosamente,\n").append(store).append('\n');
-
-        CorporateBudgetDto.EmailResponse response = send(store, order.getCustomerEmail(),
-                "Boleto do pedido " + order.getOrderNumber() + " - " + store, body.toString(), null);
-        auditUseCase.recordEvent("ORDER_BOLETO_EMAIL", "ORDER", order.getId().toString(),
-                Map.of("orderNumber", order.getOrderNumber(), "email", order.getCustomerEmail(), "sent", response.sent()));
-        return response;
     }
 
     private CorporateBudgetDto.EmailResponse send(String store, String to, String subject, String body, String link) {

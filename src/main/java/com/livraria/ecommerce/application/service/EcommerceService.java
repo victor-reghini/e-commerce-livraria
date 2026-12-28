@@ -1,5 +1,8 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
+import com.livraria.ecommerce.domain.model.ecommerce.DonationRequest;
 import java.math.RoundingMode;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
 import tools.jackson.core.JacksonException;
@@ -68,6 +71,8 @@ import java.util.concurrent.ThreadLocalRandom;
 public class EcommerceService implements EcommerceUseCase {
 
     private static final Set<String> PAYMENT_CONFIRMED_EVENTS = Set.of("order.paid", "charge.paid");
+
+    private static final int DONATION_SHIPPING_DUE_DAYS = 7;
 
     private static final Logger log = LoggerFactory.getLogger(EcommerceService.class);
 
@@ -203,6 +208,10 @@ public class EcommerceService implements EcommerceUseCase {
                 .orElseThrow(() -> new BusinessException("Produto não encontrado para o SKU: " + skuId));
         if (!sku.isActive() || !product.isActive()) {
             throw noLongerAvailable(List.of(product.getTitle()));
+        }
+        if (sku.getDistribution() != null && sku.getDistribution() != SkuDistribution.VENDA) {
+            throw new BusinessException("\"" + product.getTitle() + "\" não é vendido: "
+                    + (sku.getDistribution() == SkuDistribution.DOACAO ? "solicite a doação" : "baixe de graça") + " na página do livro.");
         }
 
         cart.addItem(sku.getId(), sku.getSkuCode(), product.getTitle(), quantity,
@@ -733,6 +742,39 @@ public class EcommerceService implements EcommerceUseCase {
             ));
         }
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public Order createDonationOrder(DonationRequest donation, BigDecimal shippingAmount) {
+        UUID tenantId = donation.tenantId();
+        for (StockDemand demand : expandStockDemands(donation.skuId(), donation.quantity(), donation.skuCode(), donation.productTitle())) {
+            int available = stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, donation.companyId(), demand.skuId())
+                    .map(s -> s.getQuantity() - s.getReservedQuantity()).orElse(0);
+            if (available < demand.quantity()) {
+                throw new BusinessException("Estoque insuficiente para doar: " + demand.label());
+            }
+        }
+        String ncm = skuRepository.findById(donation.skuId()).map(SkuJpaEntity::getNcm).orElse("4901.99.00");
+        OrderItem item = new OrderItem(UUID.randomUUID(), donation.skuId(), donation.skuCode(), donation.productTitle(),
+                donation.quantity(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, ncm, "5910");
+        String orderNumber = "PED-DOA-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
+        Order order = Order.create(tenantId, orderNumber, donation.customerId(), donation.customerName(),
+                donation.customerEmail(), donation.customerDocument(), donation.customerPhone(), donation.companyId(),
+                BigDecimal.ZERO, shippingAmount, donation.shippingCarrier(), donation.shippingService(),
+                donation.shippingAddress(), List.of(item), donation.message());
+        order.classifyAs(OrderType.DOACAO);
+
+        boolean paid = order.getTotalAmount().signum() == 0;
+        if (paid) {
+            order.markAsPaid(null);
+            decrementStockForOrder(tenantId, donation.companyId(), order);
+        } else {
+            reserveStockForOrder(tenantId, donation.companyId(), order);
+        }
+        Order saved = orderRepository.save(order);
+        return paid ? saved : generateOrderBoleto(tenantId, saved.getId(), DONATION_SHIPPING_DUE_DAYS, null);
     }
 
     // --- Auxiliares de Estoque ---

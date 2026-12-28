@@ -127,7 +127,8 @@ public final class CatalogResponseMapper {
                 coverUrl,
                 images,
                 ebookResponse,
-                attachments
+                attachments,
+                sku.getDistribution()
         );
     }
 

@@ -37,6 +37,7 @@ public class Sku {
     private List<ProductImage> images;
     private Instant createdAt;
     private Instant updatedAt;
+    private SkuDistribution distribution = SkuDistribution.VENDA;
 
     public Sku(UUID id, UUID tenantId, UUID productId, String skuCode, String barcode, String isbn,
                BindingType bindingType, Integer editionYear, String volume, Integer pages,
@@ -315,6 +316,12 @@ public class Sku {
         this.active = active;
         this.updatedAt = Instant.now();
         validate();
+    }
+
+    public SkuDistribution getDistribution() { return distribution; }
+
+    public void setDistribution(SkuDistribution distribution) {
+        this.distribution = distribution != null ? distribution : SkuDistribution.VENDA;
     }
 
     public void setBundleItems(List<BundleItem> items) {
