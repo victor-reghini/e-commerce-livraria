@@ -153,7 +153,8 @@ public class PosDto {
             int successfullyProcessed,
             int alreadyProcessedDuplicates,
             int failures,
-            List<PosSaleResponse> processedSales
+            List<PosSaleResponse> processedSales,
+            List<String> failureReasons
     ) {}
 
     public record ThermalReceiptResponse(

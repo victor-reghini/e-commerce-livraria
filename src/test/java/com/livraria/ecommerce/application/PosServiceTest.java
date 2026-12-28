@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.application;
 
 import com.livraria.ecommerce.application.dto.pos.PosDto;
+import com.livraria.ecommerce.application.service.FairEventDayService;
 import com.livraria.ecommerce.application.service.PosService;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.PaymentMethod;
@@ -63,6 +64,8 @@ class PosServiceTest {
     private SpringDataProductRepository productRepository;
     @Mock
     private SpringDataUserRepository userRepository;
+    @Mock
+    private FairEventDayService eventDayService;
 
     @InjectMocks
     private PosService posService;

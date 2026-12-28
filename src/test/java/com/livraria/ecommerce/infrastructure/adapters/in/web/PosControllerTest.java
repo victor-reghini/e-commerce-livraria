@@ -247,7 +247,7 @@ class PosControllerTest {
     @Test
     void shouldSyncOfflineSalesEndpoint() throws Exception {
         PosDto.OfflineBatchSyncResult result = new PosDto.OfflineBatchSyncResult(
-                3, 2, 1, 0, Collections.emptyList()
+                3, 2, 1, 0, Collections.emptyList(), Collections.emptyList()
         );
 
         when(posUseCase.syncOfflineSales(any(), any())).thenReturn(result);
