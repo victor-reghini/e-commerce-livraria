@@ -57,6 +57,10 @@ spring:
     username: ${SPRING_RABBITMQ_USERNAME:rabbit_user}
     password: ${SPRING_RABBITMQ_PASSWORD:rabbit_secret_password}
     virtual-host: /
+    connection-timeout: 5s
+    # O broker confirma cada mensagem recebida e devolve a que não caiu em nenhuma fila (ver NfeOutboxRelay)
+    publisher-confirm-type: correlated
+    publisher-returns: true
     listener:
       simple:
         concurrency: 2
