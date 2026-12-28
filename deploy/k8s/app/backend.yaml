@@ -56,6 +56,8 @@ spec:
             - {name: SPRING_DATASOURCE_USERNAME, value: ecommerce_user}
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: DATABASE_PASSWORD}}
+            - name: MAIL_PASSWORD # opcional (ADMIN.md §6): sem ela nenhum e-mail sai
+              valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: MAIL_PASSWORD, optional: true}}
             - {name: HIKARI_MAX_POOL_SIZE, value: "15"}
             - {name: HIKARI_MIN_IDLE, value: "4"}
             - {name: SPRING_DATA_REDIS_HOST, value: redis}

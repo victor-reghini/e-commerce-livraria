@@ -1043,7 +1043,7 @@ sequenceDiagram
 - **Quem é pago:** só `order.paid`/`charge.paid`, localizando o pedido pelo id do gateway (nunca pelo número do pedido) e conferindo o valor. Valor divergente gera `ERROR` no log e não altera o pedido.
 - **Concorrência:** `order.paid` e `charge.paid` chegam quase juntos com ids diferentes; a leitura com `PESSIMISTIC_WRITE` garante uma única baixa de estoque.
 - **Loja:** o Pagar.me não envia `X-Tenant-ID`; vale o domínio da URL ou a loja padrão, e o controller define o `TenantContext` para o RLS.
-- **Pendências:** o `PagarmeGatewayAdapter` ainda **simula** o gateway (não chama a API do Pagar.me); o `SefazGatewayAdapter` também é simulado (as notas não têm valor fiscal).
+- **Pendências:** o `SefazGatewayAdapter` é simulado (as notas não têm valor fiscal). O `PagarmeGatewayAdapter` cobra de verdade quando a loja tem chave; sem chave, simula enquanto `APP_PAYMENTS_SIMULATED=true` (§5.4.3).
 
 **Decisões da emissão automática de NF-e (26/12/2026):**
 - **Quando:** todo pedido que passa a pago gera a mensagem: cartão aprovado no checkout, webhook e confirmação manual no Admin.
@@ -1517,6 +1517,46 @@ flowchart TD
   - Evento: exige acesso à unidade do evento; retirar estoque exige acesso à origem. O gerente limitado que cria um evento é vinculado a ele.
   - **Fora da regra, de propósito:** pedidos da loja virtual e orçamentos (são da loja, não de uma filial) e a lista de filiais (necessária para escolher o destino de uma transferência).
 
+### 5.4.3. Pagamento e aviso de NF-e (28/12/2026)
+**Aviso de NF-e (tabela `nfe_outbox`, V15).** O aviso é gravado na mesma transação que marca o pedido como pago. O `NfeOutboxRelay` roda a cada 2 s, reserva as linhas com `FOR UPDATE SKIP LOCKED` (várias réplicas podem rodar juntas), publica fora da transação e só marca como publicado depois que o RabbitMQ confirma que uma fila recebeu. Falhou, tenta de novo em 15 s, 30 s, 1 min, 2 min e depois a cada 5 min, sem desistir. Os publicados são apagados após 7 dias (`app.nfe-outbox.retention-days`). O mesmo aviso pode chegar duas vezes: o consumidor trava o pedido e não emite se já houver nota.
+
+**Pagamento.** O checkout tem três passos:
+1. Uma transação grava o pedido, reserva o estoque e esvazia o carrinho.
+2. A cobrança no Pagar.me acontece sem transação aberta.
+3. Outra transação grava o resultado: pago, recusado (pedido cancelado, estoque liberado, carrinho devolvido) ou pendente.
+
+- Chave de idempotência: o id do pagamento. Código no Pagar.me: número do pedido mais 8 caracteres do id do pagamento.
+- `gateway_transaction_id` guarda o pedido do Pagar.me (`or_...`); a coluna nova `gateway_charge_id` (V16) guarda a cobrança (`ch_...`), usada no estorno.
+- Sem resposta: a API procura o pedido pelo código antes de repetir. Se não der para saber, o pedido fica aguardando e o `PaymentReconciliationJob` confere a cada minuto. Se em 5 minutos a cobrança não existir, o pedido é cancelado. O cartão nunca é cobrado de novo por essa rotina.
+- Cartão: token do navegador, depois cartão do cliente no Pagar.me, depois pedido com `card_id`. Segundo a documentação, é o caminho que serve para contas PSP e Gateway.
+- **Transação durante a chamada HTTP:** resolvido no checkout, no cancelamento e no boleto da equipe. No faturamento de orçamento a chamada ainda ocorre dentro da transação, no último passo e com prazo de 15 s por chamada. É ação da equipe, de baixo volume; separar exigiria reescrever o fluxo.
+
+### 5.4.4. Venda a prazo, tipos de pedido e doações (28/12/2026)
+- Migrations: `V17` (filial, endereço e liberação da trava no orçamento), `V18` (`orders.order_type`, tipo da venda e link do comprador), `V19` (`skus.distribution` e `donation_requests`, com RLS e FORCE). Só acrescentam colunas anuláveis ou com valor padrão e uma tabela nova, para a versão anterior continuar funcionando durante a troca.
+- Trava: `OrderRepositoryPort.findOpenTermInvoices` compara o documento só com números. O faturamento trava o cliente (`pg_advisory_xact_lock`), então dois faturamentos ao mesmo tempo não passam juntos.
+- Pedido sem `order_type` é classificado pela forma de pagamento (`Order.getOrderType`).
+- Link do comprador: `/orcamento?loja=<id>#<token>`. São 32 bytes aleatórios e o banco guarda só o SHA-256. O token fica depois do `#` e é enviado no corpo, então não aparece em logs de endereço. Rotas públicas: `POST /api/v1/store/budgets/{view,approve,reject}`.
+- E-mail: `EmailSenderPort` (`SmtpEmailSender`) e `BudgetMailService`, fora das transações. Falha de e-mail não desfaz a venda.
+- Doações: `DonationService` e `/api/v1/donations`. O pedido é criado por `EcommerceUseCase.createDonationOrder`. O frete é calculado no servidor na solicitação e esse valor é o cobrado.
+- `skus.distribution`: `VENDA` (ou nulo), `DOACAO`, `DOWNLOAD_GRATUITO`. Os dois últimos não entram no carrinho nem no checkout.
+- `ApiPermissionsTest`: as três rotas públicas do comprador foram acrescentadas à lista de exceções.
+
+### 5.4.5. Promoções com período (28/12/2026)
+A regra "qual preço vale agora" fica só em `domain/model/catalog/Promotion.java` (preço, início, fim; dias inteiros no horário de Brasília, último dia incluído). `Sku` e `SkuJpaEntity` perguntam a ela a cada leitura. Não há rotina agendada nem cache de catálogo no Redis (ele guarda frete, limites de login e sessões), então não há o que invalidar quando uma promoção começa ou termina.
+
+Nas respostas da API, `promotionalPrice` é sempre o preço em vigor hoje; promoções agendadas só aparecem em `/promotions` e na sincronização do PDV. No navegador, a regra equivalente para o caixa sem internet está em `src/lib/utils/promotion.ts`: se mudar uma, mude a outra.
+
+Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálogo, que passou a usá-lo).
+
+### 5.4.6. Conferência diária dos eventos (28/12/2026)
+- Tabela `fair_event_day_closings` (V14, RLS com FORCE): uma linha por fechamento, com os valores e itens em JSONB. Um gatilho só permite preencher os campos de reabertura, uma única vez. O índice único parcial garante um fechamento ativo por evento e dia; os reabertos ficam como histórico.
+- "Dia" é o dia de `pos_sales.created_at` em `America/Sao_Paulo`.
+- Concorrência: a venda trava a linha de `fair_events` com `FOR SHARE`; fechar, reabrir e finalizar usam `FOR UPDATE`. O fechamento espera as vendas em andamento e as seguintes já encontram o dia fechado. A tela envia uma `revision` dos valores que mostrou; se algo mudou, o fechamento é recusado e a tela recarrega sem apagar o que foi contado.
+- Saldo esperado = saldo atual menos os movimentos posteriores ao dia. Edição ou cancelamento posterior conta no dia da venda. Kit não tem saldo próprio: contam-se os livros dele.
+- O troco sai do dinheiro (`NetPayments`, usado também no fechamento final).
+- API: `GET /api/v1/fair-events/{id}/days`, `GET .../days/{data}`, `POST .../days/{data}/close`, `POST .../days/{data}/reopen`.
+- Auditoria: `EVENT_DAY_CLOSED` e `EVENT_DAY_REOPENED`.
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR
@@ -1534,11 +1574,19 @@ flowchart LR
 ```
 O VPS não alcança a rede de casa (NAT), então o servidor de casa **puxa**. A chave SSH só executa `latest`/`get` (sem shell, sem escrita). Cada cópia é validada
 (SHA256 + `PGDMP`) e repetida se corrompida; só entra no destino com o marcador `.verified`.
+Quando dá certo, o servidor de casa responde com `ack` (e o teste de restauração, com `drill`): o VPS grava só a hora em `/var/lib/ecommerce-metrics`, que o `node-exporter`
+publica e os alertas `CopiaExternaAtrasada` e `TesteDeRestoreAtrasado` vigiam. `backup-serve.sh` continua sem escrita nos backups.
+
+`kubectl exec -i ... 'cat > arquivo'` pode cortar a entrada e ainda sair com sucesso (reproduzido em 28/12). Por isso backup e restauração transferem o dump inteiro,
+conferem o SHA256 nos dois lados e só então seguem; a restauração não apaga nada antes disso.
 
 ### 5.6. Monitoramento e alertas
-Prometheus coleta: backend (`/actuator/prometheus`), blackbox (11 módulos), `node-exporter` (servidor) e `kube-state-metrics` (Kubernetes). As regras (`prometheus-rules`)
+Prometheus coleta: backend (`/actuator/prometheus`), blackbox (11 módulos), `node-exporter` (servidor), `kube-state-metrics` (Kubernetes), `postgres-exporter`, `redis-exporter`, RabbitMQ (`:15692`) e MinIO. As regras (`prometheus-rules`)
 alimentam o **Alertmanager**, cujo destino (Telegram) está no Secret `alertmanager-config` (fora do git; criado por `alerts-setup.sh`). O alerta `Watchdog` (sempre ativo) valida o caminho;
 o **vigia externo** (`deploy/vigia/`, timer do systemd num servidor de casa) testa a API e a loja pela internet a cada minuto e avisa no Telegram sem depender do VPS (ADMIN.md §12.4).
+
+O `postgres-exporter` entra com o papel `metrics` (só `pg_monitor`), criado por um initContainer com senha aleatória. As métricas do MinIO não pedem senha, mas só são alcançáveis
+de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 
 ### 5.7. Decisões registradas
 | Decisão | Motivo |
@@ -1549,5 +1597,10 @@ o **vigia externo** (`deploy/vigia/`, timer do systemd num servidor de casa) tes
 | Backup offsite no **servidor de casa** (pull) | independência do VPS e do Mac; custo zero |
 | Vigia externo no `nuctuc-server`, em shell + systemd, sem serviço de terceiros | custo zero e sem dependência do VPS; o `home-server` passa semanas desligado e tem RAM defeituosa. Aviso só após 3 falhas seguidas, para não alarmar por oscilação |
 | Alertas: Telegram agora, app próprio depois | rapidez; viabilidade e opções em `DESIGN-SSO-E-ALERTAS.md` |
+| Pagamento simulado **ligado por padrão** para loja sem chave | a loja de hoje é de testes; `APP_PAYMENTS_SIMULATED=false` desliga antes de vender de verdade |
+| Trava de inadimplência vale também para boleto a prazo **ainda não vencido** | regra pedida: novo pedido só depois da quitação; o financeiro libera caso a caso, com motivo |
+| Promoção em dias inteiros, horário de Brasília; no evento vale o preço do evento | simples de explicar no balcão; regra única em `Promotion.java` |
+| Na planilha, "1.234" é mil duzentos e trinta e quatro; valor ilegível recusa a linha | padrão brasileiro; nunca gravar 0,00 em silêncio |
+| Teste de restauração no `home-server`, trimestral, com contêineres descartáveis | prova a cópia externa de ponta a ponta sem tocar na produção |
 | SSO | estudo pronto; aguarda escolha do IdP (Keycloak/Zitadel/Authentik) |
 

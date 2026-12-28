@@ -31,9 +31,13 @@ A plataforma foi projetada para unificar as operações digitais e presenciais d
 - **Importação em Lote via Streaming**: Ingestão de planilhas XLSX e CSV em blocos com rollback isolado por linha inválida e relatório de auditoria detalhado.
 - **Operações de Feiras & Eventos**: Remessas de estoque com romaneio de transporte, auditoria cega pós-feira com bipagem rápida e conciliação atômica no ledger de movimentações.
 - **Frente de Caixa (PDV) & Turnos**: Abertura de turno com fundo de troco, suprimentos, sangrias com trava de saldo em gaveta, fechamento cego de caixa e emissão de cupom térmico ESC/POS.
-- **Checkout Transparente Pagar.me V5**: Pagamentos via PIX instantâneo com QR Code dinâmico, Cartão de Crédito e Boleto Bancário com webhooks autenticados pelo segredo da loja e idempotência estrita. (A chamada ao gateway ainda é simulada; ver `ARCHITECTURE.md` §J.)
-- **Venda a Prazo B2B com Trava de Inadimplência**: Emissão de orçamentos corporativos com bloqueio automático caso o cliente possua títulos ou pedidos faturados vencidos.
-- **Módulo Fiscal SEFAZ Homologado**: Emissão de NF-e (Modelo 55) e NFC-e (Modelo 65), chave de 44 dígitos com algoritmo Módulo 11, contingência offline automática, cancelamento perante SEFAZ e espelho de DANFE em HTML responsivo.
+- **Checkout Transparente Pagar.me V5**: Pagamentos via PIX instantâneo com QR Code dinâmico, Cartão de Crédito e Boleto Bancário com webhooks autenticados pelo segredo da loja e idempotência estrita. Sem chave cadastrada, a loja funciona em modo simulado, com aviso na tela.
+- **Venda a Prazo B2B com Trava de Inadimplência**: Emissão de orçamentos corporativos com bloqueio automático enquanto o cliente tiver boleto a prazo não quitado; o financeiro pode liberar um orçamento, com motivo auditado.
+- **Tipos de Pedido**: loja online, venda a prazo, venda consignada (aprovada pelo comprador por link) e doação, com boleto por e-mail no envio.
+- **Doações e Download Gratuito**: livro marcado para doação é solicitado pelo cliente e aprovado pela equipe; livro digital gratuito é baixado por quem tem conta.
+- **Central de Promoções**: Preço Promocional com início e fim, edição em lote e por planilha, valendo na loja, no PDV (mesmo sem internet) e nos orçamentos.
+- **Conferência Diária dos Eventos**: fechamento por dia, com valor contado por forma de pagamento, justificativa e reabertura auditada.
+- **Módulo Fiscal SEFAZ (simulado)**: Emissão de NF-e (Modelo 55) e NFC-e (Modelo 65), chave de 44 dígitos com algoritmo Módulo 11, contingência offline automática, cancelamento perante SEFAZ e espelho de DANFE em HTML responsivo.
 - **Observabilidade & Compliance**: Trilha imutável de auditoria com mascaramento em tempo real (LGPD/PCI-DSS), logs JSON estruturados com MDC e métricas Prometheus integradas ao Micrometer.
 
 ---
@@ -196,8 +200,10 @@ Produção roda em **k3s** (um servidor). O guia completo do administrador é `d
 | Deploy | CI/CD com portões de segurança (testes, Trivy, cosign); rolling update com rollback automático; SSH com retentativas | ADMIN §5 |
 | Painel central | `painel.<base>` lista todos os módulos com status e links; Headlamp em `k8s.<base>` | ADMIN §2.2 |
 | Credenciais | `credentials.sh list/show/export-csv/rotate` | ADMIN §2.3 |
-| Backup | cron diário 03:10 no VPS + cópia offsite diária 04:00 para o servidor de casa (verificação SHA256) | ADMIN §7 |
+| Backup | cron diário 03:10 no VPS + cópia offsite diária 04:00 para o servidor de casa (verificação SHA256); teste de restauração trimestral | ADMIN §7 |
 | Alertas | Prometheus → Alertmanager → Telegram; `node-exporter` e `kube-state-metrics`; vigia externo no servidor de casa avisa se o VPS inteiro cair (`deploy/vigia`) | ADMIN §12 |
+| Métricas de dados | painéis de PostgreSQL, Redis, RabbitMQ e MinIO; alertas de fila de falhas e backup | ADMIN §12.5 |
+| Pagamentos, promoções, venda a prazo, doações, conferência diária | guias de uso para a equipe | ADMIN §16 |
 | Segurança da API | limite de login (429), conta admin inicial **temporária de 45 dias**, erros de cliente = 4xx, escopo de "Meus Pedidos" | ADMIN §13 |
 | Estudos | SSO e app próprio de alertas | `deploy/docs/DESIGN-SSO-E-ALERTAS.md` |
 

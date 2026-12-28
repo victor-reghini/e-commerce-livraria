@@ -3573,10 +3573,10 @@ systemctl --user start ecommerce-offsite.service     # copiar agora
 
 # backup manual no VPS
 /opt/ecommerce/scripts/backup-cluster.sh</code></pre>
-            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Restaurar:</strong> ver ADMIN.md §7 (Restore). <strong>Teste o restore periodicamente</strong> — backup que nunca foi restaurado não é backup.</p>
+            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Restaurar:</strong> <code>FORCE=1 /opt/ecommerce/scripts/restore-backup.sh /var/backups/ecommerce/&lt;data&gt;</code> (ADMIN.md §7). <strong>Teste de restauração:</strong> o servidor de casa restaura o último backup num ambiente descartável a cada 3 meses; o resultado fica em <code>RESTORE.txt</code>, e um alerta avisa se o teste ou a cópia atrasar.</p>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.2 Alertas no Telegram</h3>
-            <p style="color: var(--text-muted); margin-bottom: 12px;">O Prometheus avalia 14 regras (módulo fora do ar, pod em loop, disco/memória/CPU do servidor, certificado vencendo, erros 5xx, JVM...). O Alertmanager envia as mensagens ao Telegram (🔴 problema, 🟢 resolvido).</p>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">O Prometheus avalia as regras (módulo fora do ar, pod em loop, disco/memória/CPU do servidor, certificado vencendo, erros 5xx, JVM, banco, filas, backup atrasado...). O Alertmanager envia as mensagens ao Telegram (🔴 problema, 🟢 resolvido).</p>
             <ol style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li>No Telegram, fale com <strong>@BotFather</strong> → <code>/newbot</code> → copie o <strong>token</strong>.</li>
                 <li>Abra o seu bot e envie <code>/start</code> (para grupo: adicione o bot ao grupo e mande uma mensagem).</li>
@@ -3640,6 +3640,21 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
                 <li>Manutenção (desconectar uma pessoa ou todos): <code>deploy/docs/ADMIN.md</code> §13.</li>
             </ul>
 
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.6 Métricas de banco, filas e armazenamento</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">No Grafana: <strong>Livraria - Servidor e Kubernetes</strong> e <strong>Livraria - Bancos, Cache e Filas</strong>. O que fazer em cada alerta está em ADMIN.md §12.5.</p>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.7 Guias da equipe da loja</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">Texto completo em ADMIN.md §16.</p>
+            <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
+                <li><strong>Pagamentos:</strong> Admin → Pagamentos mostra o modo da loja (simulado, teste ou cobrança real). Antes de vender de verdade, cadastre as chaves e o webhook e desligue a simulação.</li>
+                <li><strong>Venda a prazo:</strong> cliente com boleto a prazo em aberto não tem novo pedido até quitar; o financeiro pode liberar um orçamento, com motivo.</li>
+                <li><strong>Venda consignada:</strong> o comprador aprova por um link; o boleto segue por e-mail no envio.</li>
+                <li><strong>Doações:</strong> marque a variação como "Para doação" no Catálogo e responda em Admin → Doações.</li>
+                <li><strong>Promoções:</strong> Central de Promoções, com início e fim, em lote ou por planilha. No evento vale o preço do evento.</li>
+                <li><strong>Conferência diária:</strong> feche cada dia da feira no PDV ou em Feiras &amp; Stands. Dia fechado não aceita mudar vendas; reabrir pede motivo.</li>
+                <li><strong>Planilhas:</strong> 1.234,56 e R$ 49,90 são aceitos; valor ilegível recusa a linha, com o motivo.</li>
+            </ul>
+
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).
             O prazo começa na primeira subida com o valor ativo e <em>não</em> é renovado por reinícios. Depois dele o login é recusado e uma rotina diária (03:30) inutiliza a conta (desativa, invalida a senha e anonimiza os dados; a auditoria é preservada). Crie os administradores definitivos antes do prazo.</p>
@@ -3652,7 +3667,6 @@ UPDATE users SET expires_at = now() + interval '15 days'
             <ul style="margin: 0 0 6px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Login único (SSO)</strong> para o site e para as ferramentas de monitoramento (Keycloak/Zitadel/Authentik; Grafana, MinIO, Headlamp, RabbitMQ e oauth2-proxy).</li>
                 <li><strong>App próprio de alertas</strong> (PWA/ntfy/SMS) hospedado fora do VPS.</li>
-                <li>Exporters de PostgreSQL, Redis, RabbitMQ e MinIO; limite por IP na borda (Traefik).</li>
             </ul>
         </section>
 

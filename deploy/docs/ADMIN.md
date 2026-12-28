@@ -314,6 +314,8 @@ Chaves do Secret: `POSTGRES_ADMIN_PASSWORD`, `DATABASE_PASSWORD`, `REDIS_PASSWOR
 
 **Trocar CORS / URL pública (ex.: nova URL do frontend):**
 
+> O comando abaixo **substitui o ConfigMap inteiro**. Para mudar ou acrescentar um só valor, use `patch`: `kubectl -n ecommerce patch configmap ecommerce-env --type merge -p '{"data":{"CHAVE":"valor"}}'`.
+
 ```bash
 kubectl -n ecommerce create configmap ecommerce-env \
   --from-literal=CORS_ALLOWED_ORIGINS=https://novo-site.netlify.app \
@@ -336,6 +338,13 @@ logs a cada subida. **Crie os administradores definitivos antes do prazo.** Enqu
 conhecida: o login tem limite de 5 falhas/15 min por e-mail (429) e toda a atividade fica na trilha de auditoria.
 Para estender o prazo: `UPDATE users SET expires_at = now() + interval '15 days' WHERE id = '00000000-0000-0000-0000-000000000100'`
 (como superusuário do Postgres, com `SET app.bypass_rls='true'`).
+
+**E-mail (SMTP) e endereço da loja.** Sem isto, nenhum e-mail sai e as telas mostram o texto para copiar. Rode no servidor, com os seus dados:
+```bash
+kubectl -n ecommerce patch configmap ecommerce-env --type merge -p '{"data":{"MAIL_HOST":"smtp.exemplo.com","MAIL_PORT":"587","MAIL_USERNAME":"loja@exemplo.com","MAIL_FROM":"loja@exemplo.com","STORE_PUBLIC_URL":"https://ecommerce-livraria.netlify.app"}}'
+read -rsp 'Senha do e-mail: ' P; kubectl -n ecommerce patch secret ecommerce-secrets -p "{\"stringData\":{\"MAIL_PASSWORD\":\"$P\"}}"; unset P
+kubectl -n ecommerce rollout restart deploy/backend
+```
 
 **Rotacionar segredos:** use `credentials.sh rotate <nome>` (§2.3) — ele já faz cada passo na ordem certa
 (banco/serviço, Secret e reinício do backend). Os blocos abaixo mostram o que ele executa, para casos manuais.
@@ -388,8 +397,8 @@ Cada backup só é considerado válido quando recebe o marcador `.complete` (gra
 | Quando | timer systemd de usuário `ecommerce-offsite.timer`, todos os dias às 04:00 (`Persistent=true`: se o servidor estava desligado, roda ao ligar) |
 | Script | `~/ecommerce-offsite/offsite-pull.sh` (fonte: `deploy/offsite/`) |
 | Destino | `/mnt/hd/Backups/ecommerce-livraria/<AAAAMMDD_HHMMSS>/` (retenção 30 dias), com `STATUS.txt` e `offsite.log` |
-| Segurança | chave SSH exclusiva (`~/.ssh/vps_backup`). No VPS ela está em `/root/.ssh/authorized_keys` com `restrict,command="/opt/ecommerce/scripts/backup-serve.sh"`: só consegue `latest` e `get <backup>`, em **somente leitura**, sem shell |
-| Verificação | confere o `SHA256SUMS.txt` e o cabeçalho do `pg_dump`; repete até 5× se a verificação falhar; confere de novo depois de mover para o destino |
+| Segurança | chave SSH exclusiva (`~/.ssh/vps_backup`). No VPS ela está em `/root/.ssh/authorized_keys` com `restrict,command="/opt/ecommerce/scripts/backup-serve.sh"`: só consegue `latest`, `get <backup>` e avisar que terminou (`ack`, `drill`), sem shell e sem alterar backups |
+| Verificação | confere o `SHA256SUMS.txt` e o cabeçalho do `pg_dump`; confere de novo depois de mover para o destino; se algo sair corrompido, refaz tudo (até 6×) |
 
 ```bash
 # no servidor de casa (ssh home@192.168.0.104)
@@ -412,24 +421,35 @@ journalctl --user -u ecommerce-offsite.service -n 50
 
 ### Restore
 
-`deploy/scripts/restore-backup.sh <backup.tar>` restaura o formato do backup inicial
-(`db/ecommerce_db.dump` + `minio/`): recria o schema, restaura com dono `ecommerce_user`, reescreve as
-URLs de mídia, envia os objetos ao MinIO e confere as contagens de tabelas. Para sobrescrever um banco que
-já tem dados use `FORCE=1`. Para restaurar um backup gerado por `backup-cluster.sh`:
+`restore-backup.sh` recebe a **pasta** de um backup diário (ou o `.tar` antigo). Ele confere os SHA256, envia o dump ao pod e confere de novo **antes** de apagar
+qualquer coisa; depois recria o schema, restaura as imagens e compara a contagem de linhas de cada tabela. As imagens que estavam lá ficam em `<volume>.antes-<data>`.
 
 ```bash
-D=/var/backups/ecommerce/<data>
-kubectl -n ecommerce scale deploy/backend --replicas=0
-PW=$(kubectl -n ecommerce get secret ecommerce-secrets -o jsonpath='{.data.POSTGRES_ADMIN_PASSWORD}' | base64 -d)
-kubectl -n ecommerce exec postgres-0 -- env PGPASSWORD=$PW psql -U postgres -d postgres -c "DROP DATABASE ecommerce_db WITH (FORCE)" \
-  -c "CREATE DATABASE ecommerce_db OWNER ecommerce_user"
-kubectl -n ecommerce exec -i postgres-0 -- env PGPASSWORD=$PW pg_restore -U postgres -d ecommerce_db \
-  --no-owner --role=ecommerce_user --exit-on-error < $D/ecommerce_db.dump
-kubectl -n ecommerce scale deploy/backend --replicas=2     # o HPA reassume
+ls /var/backups/ecommerce/                                                     # escolha um backup com o arquivo .complete
+FORCE=1 /opt/ecommerce/scripts/restore-backup.sh /var/backups/ecommerce/<data> # FORCE=1: aceita sobrescrever um banco com dados
 ```
+No fim, o backend volta sozinho. Se os backups do VPS se perderam, envie a pasta do servidor de casa antes:
+`scp -r /mnt/hd/Backups/ecommerce-livraria/<data> root@<VPS>:/var/backups/ecommerce/`.
+Num servidor novo, rode `bootstrap-server.sh` e recupere as senhas do `ecommerce-secrets.yaml` que está no backup.
 
-(O tar do MinIO é extraído de volta no diretório do volume com o MinIO parado.) **Teste o restore
-periodicamente** — backup que nunca foi restaurado não é backup.
+### Teste de restauração (a cada 3 meses)
+
+O `home-server` restaura sozinho o backup mais recente num Postgres e num MinIO descartáveis, compara as contagens e abre 30 imagens. Não toca na produção.
+
+```bash
+cat /mnt/hd/Backups/ecommerce-livraria/RESTORE.txt        # resultado do último teste
+~/ecommerce-offsite/restore-drill.sh                      # testar agora (cerca de 1 min)
+systemctl --user list-timers ecommerce-restore-drill.timer
+```
+Primeiro teste, em 28/12/2026: **OK em 41 s** (backup de 27/12, 676 produtos, 30 de 30 imagens).
+
+### Atualizar os scripts no servidor
+
+O deploy copia só `deploy/k8s` e `remote-deploy.sh`. Quando outro script de `deploy/scripts/` mudar, copie à mão, a partir da pasta do projeto:
+```bash
+scp deploy/scripts/{backup-cluster,backup-serve,ops-metric,restore-backup}.sh root@189.11.187.240:/opt/ecommerce/scripts/
+ssh root@189.11.187.240 'chmod 755 /opt/ecommerce/scripts/*.sh && /opt/ecommerce/scripts/backup-cluster.sh'
+```
 
 ---
 
@@ -554,6 +574,9 @@ ao **Alertmanager**, que agrupa e entrega ao **Telegram** (e avisa quando o prob
 | kubernetes | `PodReiniciandoSemParar`, `PodNaoPronto`, `DeploymentSemReplicasDisponiveis` | |
 | servidor | `DiscoDoServidorCheio` (<15% livre), `MemoriaDoServidorAlta` (>90%), `CPUDoServidorAlta` | |
 | aplicação | `BackendErros5xx` (>5%), `BackendMemoriaJVMAlta`, `PoolDeConexoesEsgotado` | |
+| dados | `ColetaDeMetricasParada`, `PostgresSemConexao`, `PostgresConexoesQuaseEsgotadas`, `PostgresTransacaoLonga`, `PostgresDeadlock`, `RedisMemoriaAlta` | guia no §12.5 |
+| | `FilaDeFalhasComMensagens`, `FilaAcumulando`, `FilaSemConsumidor` | algo deixou de ser processado (ex.: nota fiscal) |
+| backup | `BackupAtrasado` (30 h), `CopiaExternaAtrasada` (54 h), `TesteDeRestoreAtrasado` (100 dias) | começam a valer depois da primeira execução com os scripts novos (§7) |
 | vigia | `Watchdog` | sempre ativo (prova que o caminho Prometheus→Alertmanager funciona; não vai para o Telegram) |
 
 As mensagens trazem o nome do módulo (nunca endereços internos como `backend.ecommerce:8080`, que não abrem fora do cluster) e links para o painel e o Grafana.
@@ -622,6 +645,19 @@ Alvos, número de falhas e intervalo de repetição ficam em `~/.config/ecommerc
 **Limites:** se a internet ou a energia de casa cair junto com o VPS, ninguém avisa. O vigia também não percebe se só o Prometheus ou o Alertmanager parar
 com a API no ar: eles não são públicos.
 
+### 12.5 Métricas de PostgreSQL, Redis, RabbitMQ e MinIO
+
+No Grafana, pasta padrão: **Livraria - Servidor e Kubernetes** (servidor, pods, disco) e **Livraria - Bancos, Cache e Filas** (banco, Redis, filas, armazenamento e idade do backup).
+
+| Alerta | O que fazer |
+|---|---|
+| `FilaDeFalhasComMensagens` | 1. Ache o pedido no log: Grafana → Loki → `{app="backend"} |= "Falha ao emitir NF-e"`. 2. Corrija a causa. 3. Emita a nota em Admin → Fiscal (repetir é seguro: não sai nota em dobro). 4. No RabbitMQ, esvazie `queue.nfe.emission.dlq` |
+| `FilaSemConsumidor`, `FilaAcumulando` | veja se o backend está no ar e o log dele; `kubectl -n ecommerce rollout restart deploy/backend` |
+| `PostgresConexoesQuaseEsgotadas`, `PostgresTransacaoLonga` | `SELECT pid, state, now()-xact_start, left(query,80) FROM pg_stat_activity ORDER BY 3 DESC NULLS LAST;` e, se preciso, `SELECT pg_terminate_backend(<pid>);` |
+| `RedisMemoriaAlta` | cheio, o Redis descarta sessões e limites de login; aumente `maxmemory` em `deploy/k8s/infra/redis.yaml` |
+| `ColetaDeMetricasParada` | `kubectl -n ecommerce get pods | grep exporter` e o log do pod |
+| `BackupAtrasado`, `CopiaExternaAtrasada`, `TesteDeRestoreAtrasado` | §7 |
+
 ---
 
 ## 13. Segurança de acesso à API
@@ -661,8 +697,8 @@ com a API no ar: eles não são públicos.
   e as rotas públicas são só catálogo, carrinho/checkout, frete e webhooks assinados. Revisão completa das rotas públicas: `SecurityConfig`.
 - **Webhook do Pagar.me** (`POST /api/v1/webhooks/pagarme`): exige prova do segredo da loja, senão **401**.
   1. Gere um segredo: `openssl rand -hex 32`.
-  2. Cadastre em **Admin → Pagamentos → Segredo do Webhook** (a API nunca o devolve, só informa `hasWebhookSecret`).
-  3. No painel do Pagar.me, crie o webhook para `https://api.<base>/api/v1/webhooks/pagarme` com os eventos `order.paid` e `charge.paid` e o **mesmo segredo** (como senha, se o painel pedir usuário e senha; o usuário é livre).
+  2. Cadastre em **Admin → Pagamentos → Senha do Webhook** (a API nunca a devolve, só informa `hasWebhookSecret`).
+  3. No painel do Pagar.me, crie o webhook com o endereço do botão **Copiar Endpoint do Webhook** (`.../webhooks/pagarme/<id da loja>`), autenticação básica com a **mesma senha** e os eventos do §16.1.
   - Recusas e divergências aparecem no log: `Webhook Pagar.me recusado` (sem segredo ou credencial errada), `não corresponde a nenhum pedido`, `valor divergente`.
   - Trocar o segredo: cadastre o novo no Admin e logo depois no Pagar.me; o que falhar no intervalo pode ser reenviado pelo Pagar.me.
 - **`/api/v1/tenants`** (listar, criar, consultar por id/slug) é só `SUPER_ADMIN` e não devolve segredos. O lojista usa `/tenants/current`.
@@ -714,3 +750,99 @@ BASE_URL=https://api.<base> ADMIN_EMAIL=<e-mail> ADMIN_PASSWORD=<senha> .github/
 `UPDATE users SET expires_at = now() - interval '1 minute' WHERE email LIKE 'smoke-%@example.com'` com `SET app.bypass_rls='true'`).
 Validado em produção em 22/12/2026: 11 verificações OK.
 
+## 16. Guias de uso para a equipe da loja
+
+### 16.1 Pagamentos (Pagar.me)
+**Admin > Pagamentos** mostra no topo em que modo a loja está:
+
+| Aviso | Significado |
+|---|---|
+| Modo simulado | Sem chave. Todo cartão é aprovado e PIX e boleto são de mentira. |
+| Ambiente de teste | Chave `sk_test_`. Chega ao Pagar.me, mas nada é cobrado. |
+| Cobrança real ligada | Chave de produção. |
+| Não está aceitando pagamento | Gateway desativado, ou sem chave com a simulação desligada. |
+
+**Cancelar pedido pago:** o valor é estornado no Pagar.me antes do cancelamento. Se o estorno falhar, o pedido continua pago e o motivo aparece na janela. Se você já devolveu o dinheiro por fora, marque "Já devolvi o dinheiro de outra forma".
+
+**Ligar a cobrança real:**
+1. **Confira o modo** em Admin > Pagamentos. Com qualquer chave salva a loja deixa de simular; se a chave for inventada, o checkout para. Use "Remover chave" para voltar a simular. "Gateway Ativo" desmarcado = a loja não cobra.
+2. **Conta no Pagar.me** aprovada, com as chaves de teste (`sk_test_`, `pk_test_`) e de produção (`sk_`, `pk_`).
+3. **Cadastrar em Admin > Pagamentos:** ambiente, chave pública, chave secreta, senha do webhook (invente uma longa) e nome na fatura (até 13 letras).
+4. **Cadastrar o webhook no painel do Pagar.me:**
+   - Endereço: botão "Copiar Endpoint do Webhook".
+   - Autenticação básica: usuário qualquer, senha igual à "Senha do Webhook".
+   - Eventos: `order.paid`, `charge.paid`, `order.payment_failed`, `charge.payment_failed`, `charge.refunded`.
+   - Sem o webhook, PIX e boleto pagos não são confirmados sozinhos.
+5. **No painel do Pagar.me:** se houver lista de domínios permitidos, incluir o domínio da loja (para o token do cartão); se houver lista de IPs, incluir o do servidor.
+6. **Desligar a simulação** antes de vender de verdade:
+   ```
+   kubectl -n ecommerce patch configmap ecommerce-env --type merge -p '{"data":{"APP_PAYMENTS_SIMULATED":"false"}}'
+   kubectl -n ecommerce rollout restart deploy/backend
+   ```
+   Se o ConfigMap for recriado (por exemplo, pelo `bootstrap-server.sh`), aplique de novo.
+
+**Testar com as chaves de teste antes:**
+Com as chaves de teste cadastradas, compre um livro em cada caso:
+
+| Caso | Dados | Esperado |
+|---|---|---|
+| Cartão aprovado | 4000000000000010, CVV 123 | Pedido pago e nota emitida |
+| Cartão recusado | 4000000000000028 (conta PSP: CVV começando com 6) | Mensagem de recusa, carrinho mantido, estoque igual |
+| Cartão em análise, aprovado | 4000000000000036 | "Em conferência", depois pago pelo webhook |
+| Cartão em análise, recusado | 4000000000000044 | "Em conferência", depois cancelado |
+| PIX pago | total até R$ 500 | Pago sozinho em segundos |
+| PIX que falha | total acima de R$ 500 | Recusado ou cancelado |
+| Boleto | CEP comum | Linha digitável, PDF e confirmação pelo webhook |
+| Estorno | cancelar o pedido do primeiro caso | "Estornado" aqui e no painel do Pagar.me |
+
+Se o PIX continuar pendente aqui e pago no painel do Pagar.me, o webhook está errado: confira endereço, senha e eventos.
+
+### 16.2 Venda a prazo, consignada, doações e download gratuito
+**Venda a prazo.** Orçamentos B2B > Novo Orçamento > tipo "A prazo". Use "Enviar ao comprador" (e-mail ou link copiado) ou aprove pela tela. Depois, gere o boleto e o pedido escolhendo o vencimento.
+
+**Venda consignada.** Igual, com o tipo "Consignada". Quando o comprador aprova, o pedido aparece em Pedidos pronto para despachar. Se faltar estoque nesse momento, o orçamento fica "Aprovado" e a equipe gera o pedido depois. Ao despachar, a tela mostra se o e-mail com o boleto saiu.
+
+**Cliente travado.** Dê baixa no boleto em aberto ou, no detalhe do orçamento, libere com um motivo. A liberação vale só para aquele orçamento.
+
+**Doação.** Em Catálogo, mude a variação de "À venda" para "Para doação". Responda em Doações: na aprovação, escolha se o frete é do cliente (boleto de 7 dias, o envio espera o pagamento) ou da loja.
+
+**Download gratuito.** Envie o arquivo da variação digital e escolha "Download gratuito" no Catálogo.
+
+**Evento e balcão.** Continuam aparecendo já concluídos em Pedidos; nada mudou.
+
+**Limitações:**
+- Mudar o vencimento gera outro boleto. Se o cliente pagar o antigo, a baixa é manual.
+- CNPJ com letras não é aceito.
+- O despacho exige código de rastreio, inclusive em retirada no balcão e em pedido digital.
+- A lista de Pedidos não separa por filial.
+- O número do orçamento e do pedido usa 4 dígitos aleatórios por dia, como já era, e pode repetir em dias de muito movimento.
+- O PDV e os orçamentos ainda aceitam variação marcada para doação ou download gratuito, pelo preço cadastrado.
+- Solicitações de doação não avisam a equipe por e-mail; é preciso olhar a tela.
+
+### 16.3 Central de Promoções
+1. Admin → **Central de Promoções**. Filtre por situação, categoria, editora ou busca.
+2. **Um livro:** digite o Preço Promocional (e as datas, se quiser) na linha e clique em **Gravar alterações**. Apagar o preço encerra a promoção.
+3. **Vários:** marque as linhas (ou "Selecionar todas deste filtro"), escolha desconto em % ou preço fixo e clique em **Aplicar às selecionadas**. **Encerrar promoção** volta ao Preço de Capa.
+4. **Planilha:** exporte, altere Preço Promocional, Início e Fim (dd/mm/aaaa) e importe. Confira a prévia antes de gravar.
+   - Preço Promocional em branco **encerra** a promoção daquela linha. Livros que não estão na planilha não mudam.
+   - O Preço de Capa da planilha não é gravado.
+   - Limite de 1 MB por arquivo.
+
+Situações: *Em promoção*, *Agendada*, *Encerrada* (prazo acabou), *Sem promoção* e *Sem efeito* (o Preço Promocional não é menor que o de Capa).
+
+### 16.4 Conferência diária dos eventos
+1. No fim do dia, abra **Conferência Diária** em Feiras & Stands (gerente) ou no PDV com o evento selecionado (atendente ou gerente).
+2. Confira se os aparelhos do PDV já enviaram as vendas feitas sem internet.
+3. Clique em **Conferir** no dia e digite o que contou em cada forma de pagamento. Conte o dinheiro **sem o fundo de troco**.
+4. Se quiser, conte também os livros; deixe em branco o que não contar.
+5. Se houver diferença, escreva a justificativa. Clique em **Fechar o dia**.
+6. Para corrigir uma venda de um dia fechado, um gerente clica em **Reabrir dia** e informa o motivo. Depois é preciso fechar de novo.
+7. No fim do evento, a aba **Fechamento & Conferência** mostra a soma dos dias e avisa os que faltam. Depois de finalizar o evento, não é mais possível fechar nem reabrir dias.
+
+O fechamento não altera o estoque: se um livro sumiu, registre o extravio na aba Produtos.
+
+### 16.5 PDV e planilhas
+- **Modo claro/escuro do PDV:** botão no topo do PDV. Vale para aquele aparelho e navegador, inclusive depois de sair e entrar de novo.
+- **Preços na planilha:** pode usar 1234,56 ou R$ 1.234,56. No CSV, valor com vírgula vai entre aspas: "49,90". "1.234" é lido como mil duzentos e trinta e quatro reais. Linha com preço ilegível não entra e aparece na lista de falhas.
+- **Planilha de produtos:** o título da coluna de preço é "Preço de Capa". Planilhas antigas, com "preco", continuam funcionando.
+- O CSV salvo pelo Excel em português (ponto e vírgula) é aceito sem ajustes; nele, valores com vírgula não precisam de aspas.
