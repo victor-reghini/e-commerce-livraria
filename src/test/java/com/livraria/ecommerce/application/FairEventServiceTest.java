@@ -137,7 +137,7 @@ class FairEventServiceTest {
         when(eventProductRepository.findAllByEventId(eventId)).thenReturn(Collections.emptyList());
         when(deviationRepository.findAllByEventIdOrderByCreatedAtDesc(eventId)).thenReturn(Collections.emptyList());
         when(financialRepository.findAllByEventIdOrderByCreatedAtAsc(eventId)).thenReturn(Collections.emptyList());
-        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId, 0, 500)).thenReturn(Collections.emptyList());
+        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId)).thenReturn(Collections.emptyList());
         when(stockItemRepository.findAllByTenantIdAndCompanyId(eq(tenantId), any())).thenReturn(Collections.emptyList());
 
         assertThrows(BusinessException.class, () -> fairEventService.updateStatus(eventId, FairEventStatus.FINALIZADO));
@@ -182,7 +182,7 @@ class FairEventServiceTest {
         when(productRepository.findById(productId)).thenReturn(Optional.of(prod));
         when(deviationRepository.findAllByEventIdOrderByCreatedAtDesc(eventId)).thenReturn(Collections.emptyList());
         when(financialRepository.findAllByEventIdOrderByCreatedAtAsc(eventId)).thenReturn(Collections.emptyList());
-        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId, 0, 500)).thenReturn(Collections.emptyList());
+        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId)).thenReturn(Collections.emptyList());
         when(stockItemRepository.findAllByTenantIdAndCompanyId(eq(tenantId), any())).thenReturn(Collections.emptyList());
 
         FairEventDto.FairEventDetailResponse res = fairEventService.updateProduct(
@@ -225,7 +225,7 @@ class FairEventServiceTest {
         when(stockRepository.getPhysicalStock(tenantId, originCompanyId, skuId)).thenReturn(12);
         when(eventProductRepository.findAllByEventId(eventId)).thenReturn(List.of(fp));
         when(financialRepository.findAllByEventIdOrderByCreatedAtAsc(eventId)).thenReturn(Collections.emptyList());
-        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId, 0, 500)).thenReturn(Collections.emptyList());
+        when(saleRepository.findAllByCompanyId(tenantId, eventCompanyId)).thenReturn(Collections.emptyList());
         when(companyRepository.findById(eventCompanyId)).thenReturn(Optional.of(comp));
         when(companyRepository.findById(originCompanyId)).thenReturn(Optional.empty());
         when(skuRepository.findAllByIdIn(anyList())).thenReturn(Collections.emptyList());
@@ -258,6 +258,19 @@ class FairEventServiceTest {
 
         verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));
         verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 8);
+    }
+
+    @Test
+    @DisplayName("Produto já vendido não sai do evento")
+    void soldProductIsNotRemoved() {
+        UUID eventId = UUID.randomUUID();
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(FairEventJpaEntity.builder()
+                .id(eventId).tenantId(tenantId).companyId(eventCompanyId).name("Feira").status("ATIVO").build()));
+        when(eventProductRepository.findByEventIdAndSkuId(eventId, skuId)).thenReturn(Optional.of(new FairEventProductJpaEntity()));
+        when(saleRepository.existsNotCancelledWithSku(tenantId, eventCompanyId, skuId)).thenReturn(true);
+
+        assertThrows(BusinessException.class, () -> fairEventService.removeProduct(eventId, skuId, userId));
+        verifyNoInteractions(stockRepository);
     }
 
     @Test

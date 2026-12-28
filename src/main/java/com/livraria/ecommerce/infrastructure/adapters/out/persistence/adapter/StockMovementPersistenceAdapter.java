@@ -10,7 +10,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Component
 public class StockMovementPersistenceAdapter implements StockMovementRepositoryPort {
@@ -56,6 +58,13 @@ public class StockMovementPersistenceAdapter implements StockMovementRepositoryP
                 tenantId, companyId, PageRequest.of(Math.max(0, page), Math.max(1, size))
         );
         return entities.stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, Integer> soldBySku(UUID tenantId, UUID companyId) {
+        return movementRepository.soldBySku(tenantId, companyId).stream().collect(Collectors.toMap(
+                SpringDataStockMovementRepository.SkuQuantity::getSkuId, r -> Math.toIntExact(r.getQuantity())));
     }
 
     private StockMovement toDomain(StockMovementJpaEntity entity) {

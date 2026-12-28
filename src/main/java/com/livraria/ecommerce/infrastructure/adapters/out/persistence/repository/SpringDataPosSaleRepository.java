@@ -26,6 +26,27 @@ public interface SpringDataPosSaleRepository extends JpaRepository<PosSaleJpaEnt
 
     List<PosSaleJpaEntity> findAllByTenantIdAndCompanyIdOrderByCreatedAtDesc(UUID tenantId, UUID companyId, Pageable pageable);
 
+    List<PosSaleJpaEntity> findAllByTenantIdAndCompanyIdOrderByCreatedAtDesc(UUID tenantId, UUID companyId);
+
+    @Query("SELECT COALESCE(SUM(s.total), 0) FROM PosSaleJpaEntity s "
+            + "WHERE s.tenantId = :tenantId AND s.companyId = :companyId AND s.status <> 'CANCELADA'")
+    BigDecimal sumRevenue(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
+
+    interface UnitsRow {
+        long getSold();
+        long getDonated();
+    }
+
+    @Query("SELECT COALESCE(SUM(CASE WHEN i.unitPrice > 0 THEN i.quantity ELSE 0 END), 0) AS sold, "
+            + "COALESCE(SUM(CASE WHEN i.unitPrice > 0 THEN 0 ELSE i.quantity END), 0) AS donated "
+            + "FROM PosSaleItemJpaEntity i JOIN i.sale s "
+            + "WHERE s.tenantId = :tenantId AND s.companyId = :companyId AND s.status <> 'CANCELADA'")
+    UnitsRow sumUnits(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
+
+    @Query("SELECT COUNT(i) > 0 FROM PosSaleItemJpaEntity i JOIN i.sale s "
+            + "WHERE s.tenantId = :tenantId AND s.companyId = :companyId AND i.skuId = :skuId AND s.status <> 'CANCELADA'")
+    boolean existsNotCancelledWithSku(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId, @Param("skuId") UUID skuId);
+
     @Query(value = "SELECT id FROM pos_sales WHERE tenant_id = :tenantId AND id = :id FOR NO KEY UPDATE", nativeQuery = true)
     Optional<UUID> lock(@Param("tenantId") UUID tenantId, @Param("id") UUID id);
 

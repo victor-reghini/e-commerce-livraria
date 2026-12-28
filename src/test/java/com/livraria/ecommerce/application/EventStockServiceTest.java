@@ -341,11 +341,7 @@ class EventStockServiceTest {
         );
         when(transferRepository.findAllByCompanyId(tenantId, destinationCompanyId)).thenReturn(List.of(transfer));
 
-        StockMovement sale = new StockMovement(
-                UUID.randomUUID(), tenantId, destinationCompanyId, skuId,
-                MovementType.VENDA_PDV, -40, 60, UUID.randomUUID(), "Venda balcão", userId, Instant.now()
-        );
-        when(movementRepository.findAllByCompanyId(tenantId, destinationCompanyId, 0, 1000)).thenReturn(List.of(sale));
+        when(movementRepository.soldBySku(tenantId, destinationCompanyId)).thenReturn(Map.of(skuId, 40));
 
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-1").price(new BigDecimal("50.00")).build();
         ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("Livro Top").build();
