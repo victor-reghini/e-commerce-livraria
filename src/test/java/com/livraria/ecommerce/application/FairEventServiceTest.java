@@ -256,13 +256,38 @@ class FairEventServiceTest {
         assertThrows(IllegalStateException.class, () -> fairEventService.addDeviation(
                 eventId, new FairEventDto.CreateDeviationRequest(skuId, 2, "Sumiu"), userId));
 
-        verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));
-        verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 8);
+        InOrder order = inOrder(eventRepository, stockRepository);
+        order.verify(eventRepository).lockForDeviation(tenantId, eventId);
+        order.verify(eventRepository).findByTenantIdAndId(tenantId, eventId);
+        order.verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));
+        order.verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 8);
     }
 
     @Test
-    @DisplayName("Estornar extravio reserva o registro antes de ler e só depois reserva o estoque")
-    void deleteDeviationLocksDeviationBeforeStock() {
+    @DisplayName("Extravio que esperou a finalização: registrar ou estornar responde evento finalizado e não mexe no estoque")
+    void deviationAfterFinalizationIsRejected() {
+        UUID eventId = UUID.randomUUID();
+        FairEventJpaEntity ev = activeEvent(eventId);
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(ev));
+        when(eventRepository.lockForDeviation(tenantId, eventId)).thenAnswer(i -> {
+            ev.setStatus("FINALIZADO"); // a finalização terminou enquanto esta chamada esperava
+            return Optional.of(eventId);
+        });
+
+        BusinessException add = assertThrows(BusinessException.class, () -> fairEventService.addDeviation(
+                eventId, new FairEventDto.CreateDeviationRequest(skuId, 2, "Sumiu"), userId));
+        ev.setStatus("ATIVO");
+        BusinessException delete = assertThrows(BusinessException.class,
+                () -> fairEventService.deleteDeviation(eventId, UUID.randomUUID(), userId));
+
+        assertTrue(add.getMessage().contains("já foi finalizado"));
+        assertTrue(delete.getMessage().contains("já foi finalizado"));
+        verifyNoInteractions(stockRepository, movementRepository, deviationRepository);
+    }
+
+    @Test
+    @DisplayName("Estornar extravio reserva o evento, depois o registro e só então o estoque")
+    void deleteDeviationLocksEventThenDeviationThenStock() {
         UUID eventId = UUID.randomUUID();
         FairEventDeviationJpaEntity dev = deviation(eventId);
         when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(activeEvent(eventId)));
@@ -273,7 +298,9 @@ class FairEventServiceTest {
 
         fairEventService.deleteDeviation(eventId, dev.getId(), userId);
 
-        InOrder order = inOrder(deviationRepository, stockRepository);
+        InOrder order = inOrder(eventRepository, deviationRepository, stockRepository);
+        order.verify(eventRepository).lockForDeviation(tenantId, eventId);
+        order.verify(eventRepository).findByTenantIdAndId(tenantId, eventId);
         order.verify(deviationRepository).lock(tenantId, dev.getId());
         order.verify(deviationRepository).findByIdAndEventId(dev.getId(), eventId);
         order.verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));

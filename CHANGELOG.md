@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **410 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **411 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -19,6 +19,7 @@ Cobertura: **410 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Vendas simultâneas do mesmo livro, em caixas diferentes ou entre o PDV e a loja online, baixam tudo o que foi vendido e não passam do saldo. Vale também para transferências, eventos, doações e venda a prazo.
 - Clicar mais de uma vez em despachar transferência, conciliar conferência ou estornar extravio não repete o movimento.
 - Estornar o mesmo extravio em chamadas simultâneas não responde mais erro 500: a primeira conclui e as outras recebem "Registro de extravio não encontrado".
+- Registrar ou estornar extravio no instante em que o evento é finalizado não causa mais erro 500 nem devolve livros a um evento já encerrado: ou conclui antes da finalização, ou recebe o aviso de evento finalizado.
 - Vendas offline: cada uma é gravada sozinha. Uma recusada não deixa nada pela metade nem atrapalha as outras.
 - Conferência cega sem transferência: o esperado agora é o saldo do sistema. Antes era zero, e a conciliação somava ao estoque tudo o que foi bipado.
 - Conferência cega de uma transferência: o que já faltou no recebimento ou já foi vendido não é descontado de novo. A transferência precisa ter sido recebida pela mesma unidade.
@@ -26,7 +27,7 @@ Cobertura: **410 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Registrar extravio em um evento não apaga mais do saldo os livros reservados.
 
 **Verificado**
-- 410 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
+- 411 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
 
 **Conhecido**
 - Os saldos que já ficaram errados não são recalculados: confira o estoque físico e ajuste.

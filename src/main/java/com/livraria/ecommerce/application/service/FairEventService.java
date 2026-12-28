@@ -510,7 +510,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse addDeviation(UUID eventId, FairEventDto.CreateDeviationRequest request, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEventForDeviation(tenantId, eventId);
 
         SkuJpaEntity sku = skuRepository.findById(request.skuId())
                 .orElseThrow(() -> new EntityNotFoundException("SKU não encontrado", request.skuId()));
@@ -545,7 +545,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse deleteDeviation(UUID eventId, UUID deviationId, UUID userId) {
         UUID tenantId = getTenantId();
-        FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
+        FairEventJpaEntity ev = lockEventForDeviation(tenantId, eventId);
 
         deviationRepository.lock(tenantId, deviationId); // o segundo clique espera aqui e não encontra mais o extravio
         FairEventDeviationJpaEntity dev = deviationRepository.findByIdAndEventId(deviationId, ev.getId())
@@ -982,6 +982,12 @@ public class FairEventService {
             throw new BusinessException("Este evento já foi finalizado e está bloqueado apenas para leitura e relatório.");
         }
         return ev;
+    }
+
+    /** Trava antes de carregar: se a finalização terminou durante a espera, o status lido em seguida já é o novo. */
+    private FairEventJpaEntity lockEventForDeviation(UUID tenantId, UUID eventId) {
+        eventRepository.lockForDeviation(tenantId, eventId);
+        return requireEditableEvent(tenantId, eventId);
     }
 
     private UUID resolveOriginCompanyId(UUID tenantId, UUID requestedOriginId) {
