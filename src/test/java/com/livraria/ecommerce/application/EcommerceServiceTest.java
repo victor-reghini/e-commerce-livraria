@@ -21,6 +21,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
 import com.livraria.ecommerce.domain.port.out.CartRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.OrderNumberPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
 import com.livraria.ecommerce.domain.port.out.PaymentEventPublisherPort;
@@ -75,6 +76,7 @@ class EcommerceServiceTest {
 
     @Mock private CartRepositoryPort cartRepository;
     @Mock private OrderRepositoryPort orderRepository;
+    @Mock private OrderNumberPort orderNumbers;
     @Mock private WebhookEventRepositoryPort webhookRepository;
     @Mock private PagarmeGatewayPort pagarmeGateway;
     @Mock private ShippingCalculatorPort shippingCalculator;
@@ -95,8 +97,9 @@ class EcommerceServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(orderNumbers.next(any(), any())).thenAnswer(i -> i.getArgument(1) + "-20261228-00001");
         ecommerceService = new EcommerceService(
-                cartRepository, orderRepository, webhookRepository, pagarmeGateway,
+                cartRepository, orderRepository, orderNumbers, webhookRepository, pagarmeGateway,
                 shippingCalculator, skuRepository, productRepository, stockItemRepository,
                 stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper,
                 new TransactionTemplate(mock(PlatformTransactionManager.class))
@@ -217,6 +220,7 @@ class EcommerceServiceTest {
                 EcommercePaymentMethod.PIX, 1, null, "Obs", new BigDecimal("100.00"));
 
         Order order = ecommerceService.checkout(tenantId, null, request);
+        assertThat(order.getOrderNumber()).isEqualTo("PED-20261228-00001");
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
         assertThat(order.getTotalAmount()).isEqualByComparingTo(new BigDecimal("100.00"));
@@ -723,6 +727,7 @@ class EcommerceServiceTest {
                 .thenReturn(PaymentTransactionResult.boleto("tx_1", new BigDecimal("18.50"), "3419", "url", LocalDate.now().plusDays(7)));
 
         Order charged = ecommerceService.createDonationOrder(donation(), new BigDecimal("18.50"));
+        assertThat(charged.getOrderNumber()).isEqualTo("PED-DOA-20261228-00001");
         assertThat(charged.getOrderType()).isEqualTo(OrderType.DOACAO);
         assertThat(charged.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
         assertThat(charged.getTotalAmount()).isEqualByComparingTo("18.50");

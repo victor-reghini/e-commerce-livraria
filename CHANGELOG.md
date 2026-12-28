@@ -3,11 +3,36 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **443 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **448 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Históricos completos em Pedidos, Fiscal e Orçamentos)
+## [Não lançado] - 2026-12-28 (Vitrine rápida, número de pedido, limite de conexões e testes de carga)
+
+> Migration `V20` (tabela nova, compatível com a versão anterior). Não depende do frontend.
+
+**Corrigido**
+- Número de pedido e de orçamento era sorteado (4 dígitos por dia) e podia repetir: a compra falhava com erro 500. Agora é a sequência da loja no dia, com 5 dígitos: `PED-20261228-00001`. Vale para `PED`, `PED-FAT`, `PED-DOA` e `ORC`; os números já criados não mudam.
+- A lista de livros da loja fazia cerca de 18 consultas ao banco por livro. Agora são cerca de 20 no total, qualquer que seja a quantidade. Com 366 livros, em teste local, caiu de 2 s para 0,1 s. A busca, a página do livro e a lista do Catálogo usam o mesmo caminho.
+- Variações e itens de kit saem sempre na ordem de cadastro. Antes, a ordem podia mudar depois de uma edição.
+
+**Alterado**
+- Cada instância aceita até 1.000 conexões ao mesmo tempo (antes, 8.192). Com 10.000 conexões, a API ficava sem memória e caía; agora o excesso espera na fila.
+- As sondas do Kubernetes usam a porta 8081, só interna, para que uma instância cheia não seja reiniciada.
+
+**Novo**
+- `load-tests/`: roteiros k6 da navegação na loja, da compra simultânea (um ou vários livros) e das telas da equipe, com os resultados e as conclusões no `README.md` da pasta.
+
+**Verificado**
+- 448 testes unitários, `smoke-api` e `smoke-pagamento`. Respostas da loja e do Catálogo iguais às da versão anterior em 1.276 produtos, incluindo kits, e-books, capas e autores; só mudou a ordem entre itens empatados.
+- 1.000 compras simultâneas de 50 livros: 1.000 pedidos, nenhum erro nem número repetido ou pulado.
+
+**Removido**
+- `dump.rdb`, cópia do Redis local incluída por engano. Arquivos `*.rdb` agora são ignorados.
+
+---
+
+## [2026-12-28] (Históricos completos em Pedidos, Fiscal e Orçamentos)
 
 > Sem migration. Publicar **antes** do frontend. As rotas antigas não mudaram, então a tela já publicada continua funcionando.
 

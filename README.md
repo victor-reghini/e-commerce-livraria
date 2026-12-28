@@ -174,11 +174,13 @@ mvn test
 ```
 
 > **Status Atual da Suíte de Testes:**
-> - **Total de testes:** 283 testes automatizados
+> - **Total de testes:** 448 testes automatizados
 > - **Erros:** 0
 > - **Falhas:** 0
 > - **Ignorados/Pulados:** 0
 > - **Taxa de aprovação:** 100%
+
+Testes de carga (k6), resultados e gargalos conhecidos: [load-tests/README.md](load-tests/README.md).
 
 ---
 

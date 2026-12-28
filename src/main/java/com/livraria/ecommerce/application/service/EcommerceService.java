@@ -29,6 +29,7 @@ import com.livraria.ecommerce.domain.model.stock.MovementType;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
 import com.livraria.ecommerce.domain.port.out.CartRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.OrderNumberPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
 import com.livraria.ecommerce.domain.port.out.PaymentEventPublisherPort;
@@ -58,7 +59,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -69,7 +69,6 @@ import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class EcommerceService implements EcommerceUseCase {
@@ -88,6 +87,7 @@ public class EcommerceService implements EcommerceUseCase {
 
     private final CartRepositoryPort cartRepository;
     private final OrderRepositoryPort orderRepository;
+    private final OrderNumberPort orderNumbers;
     private final WebhookEventRepositoryPort webhookRepository;
     private final PagarmeGatewayPort pagarmeGateway;
     private final ShippingCalculatorPort shippingCalculator;
@@ -107,6 +107,7 @@ public class EcommerceService implements EcommerceUseCase {
     @Autowired
     public EcommerceService(CartRepositoryPort cartRepository,
                             OrderRepositoryPort orderRepository,
+                            OrderNumberPort orderNumbers,
                             WebhookEventRepositoryPort webhookRepository,
                             PagarmeGatewayPort pagarmeGateway,
                             ShippingCalculatorPort shippingCalculator,
@@ -121,6 +122,7 @@ public class EcommerceService implements EcommerceUseCase {
                             @Autowired(required = false) AuditUseCase auditUseCase) {
         this.cartRepository = cartRepository;
         this.orderRepository = orderRepository;
+        this.orderNumbers = orderNumbers;
         this.webhookRepository = webhookRepository;
         this.pagarmeGateway = pagarmeGateway;
         this.shippingCalculator = shippingCalculator;
@@ -137,6 +139,7 @@ public class EcommerceService implements EcommerceUseCase {
 
     public EcommerceService(CartRepositoryPort cartRepository,
                             OrderRepositoryPort orderRepository,
+                            OrderNumberPort orderNumbers,
                             WebhookEventRepositoryPort webhookRepository,
                             PagarmeGatewayPort pagarmeGateway,
                             ShippingCalculatorPort shippingCalculator,
@@ -148,7 +151,7 @@ public class EcommerceService implements EcommerceUseCase {
                             PaymentEventPublisherPort paymentEventPublisher,
                             ObjectMapper objectMapper,
                             TransactionTemplate tx) {
-        this(cartRepository, orderRepository, webhookRepository, pagarmeGateway, shippingCalculator, skuRepository, productRepository, stockItemRepository, stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper, tx, null);
+        this(cartRepository, orderRepository, orderNumbers, webhookRepository, pagarmeGateway, shippingCalculator, skuRepository, productRepository, stockItemRepository, stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper, tx, null);
     }
 
     @Override
@@ -405,8 +408,7 @@ public class EcommerceService implements EcommerceUseCase {
             ));
         }
 
-        String orderNumber = "PED-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
+        String orderNumber = orderNumbers.next(tenantId, "PED");
 
         ShippingAddress address = new ShippingAddress(
                 request.shippingAddress().street(),
@@ -941,8 +943,7 @@ public class EcommerceService implements EcommerceUseCase {
         String ncm = skuRepository.findById(donation.skuId()).map(SkuJpaEntity::getNcm).orElse("4901.99.00");
         OrderItem item = new OrderItem(UUID.randomUUID(), donation.skuId(), donation.skuCode(), donation.productTitle(),
                 donation.quantity(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, ncm, "5910");
-        String orderNumber = "PED-DOA-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
+        String orderNumber = orderNumbers.next(tenantId, "PED-DOA");
         Order order = Order.create(tenantId, orderNumber, donation.customerId(), donation.customerName(),
                 donation.customerEmail(), donation.customerDocument(), donation.customerPhone(), donation.companyId(),
                 BigDecimal.ZERO, shippingAmount, donation.shippingCarrier(), donation.shippingService(),

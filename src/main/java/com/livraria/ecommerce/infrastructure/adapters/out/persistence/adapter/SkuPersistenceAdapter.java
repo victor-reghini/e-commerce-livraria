@@ -29,12 +29,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Component
 public class SkuPersistenceAdapter implements SkuRepositoryPort {
@@ -135,9 +138,16 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
     @Override
     @Transactional(readOnly = true)
     public List<Sku> findAllByProductId(UUID productId) {
-        return skuRepository.findAllByProductId(productId).stream()
-                .map(this::toDomain)
-                .toList();
+        return findAllByProductIds(List.of(productId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Sku> findAllByProductIds(Collection<UUID> productIds) {
+        if (productIds.isEmpty()) {
+            return List.of();
+        }
+        return toDomain(skuRepository.findAllByProductIdInOrderByCreatedAtAscIdAsc(productIds));
     }
 
     @Override
@@ -146,9 +156,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
         if (ids == null || ids.isEmpty()) {
             return Collections.emptyList();
         }
-        return skuRepository.findAllByIdIn(ids).stream()
-                .map(this::toDomain)
-                .toList();
+        return toDomain(skuRepository.findAllByIdIn(ids));
     }
 
     @Override
@@ -210,6 +218,66 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
     }
 
     private Sku toDomain(SkuJpaEntity entity) {
+        return toDomain(List.of(entity)).getFirst();
+    }
+
+    private List<Sku> toDomain(List<SkuJpaEntity> entities) {
+        if (entities.isEmpty()) {
+            return List.of();
+        }
+        Related related = loadRelated(entities);
+        return entities.stream().map(entity -> toDomain(entity, related)).toList();
+    }
+
+    /** O que os SKUs usam de outras tabelas, buscado de uma vez: uma consulta por SKU deixava a vitrine lenta. */
+    private record Related(Map<UUID, List<BundleItemJpaEntity>> bundleItems, Map<UUID, SkuJpaEntity> componentSkus,
+                           Map<UUID, ProductJpaEntity> componentProducts, Map<UUID, EbookMetadataJpaEntity> ebooks,
+                           Map<UUID, List<ProductImageJpaEntity>> imagesBySku,
+                           Map<UUID, List<ProductImageJpaEntity>> imagesByProduct) {
+
+        /** Imagens do SKU ou, se ele não tiver, as do livro. */
+        List<ProductImageJpaEntity> imagesOf(SkuJpaEntity sku) {
+            List<ProductImageJpaEntity> own = imagesBySku.get(sku.getId());
+            return own != null ? own : imagesByProduct.getOrDefault(sku.getProductId(), List.of());
+        }
+    }
+
+    private Related loadRelated(List<SkuJpaEntity> entities) {
+        List<UUID> skuIds = entities.stream().map(SkuJpaEntity::getId).toList();
+        Map<UUID, List<BundleItemJpaEntity>> bundleItems = bundleItemRepository
+                .findAllByBundleSkuIdInOrderByCreatedAtAscIdAsc(skuIds).stream()
+                .collect(Collectors.groupingBy(BundleItemJpaEntity::getBundleSkuId));
+
+        Map<UUID, SkuJpaEntity> componentSkus = Map.of();
+        Map<UUID, ProductJpaEntity> componentProducts = Map.of();
+        if (!bundleItems.isEmpty()) {
+            Set<UUID> componentIds = bundleItems.values().stream().flatMap(List::stream)
+                    .map(BundleItemJpaEntity::getItemSkuId).collect(Collectors.toSet());
+            componentSkus = skuRepository.findAllByIdIn(componentIds).stream()
+                    .collect(Collectors.toMap(SkuJpaEntity::getId, s -> s));
+            if (productRepository != null) {
+                Set<UUID> componentProductIds = componentSkus.values().stream()
+                        .map(SkuJpaEntity::getProductId).collect(Collectors.toSet());
+                componentProducts = productRepository.findAllById(componentProductIds).stream()
+                        .collect(Collectors.toMap(ProductJpaEntity::getId, p -> p));
+            }
+        }
+
+        Map<UUID, EbookMetadataJpaEntity> ebooks = ebookMetadataRepository.findAllBySkuIdIn(skuIds).stream()
+                .collect(Collectors.toMap(EbookMetadataJpaEntity::getSkuId, em -> em));
+
+        // Toda imagem de SKU também guarda o livro, então buscar por livro traz as duas
+        Set<UUID> productIds = Stream.concat(entities.stream(), componentSkus.values().stream())
+                .map(SkuJpaEntity::getProductId).collect(Collectors.toSet());
+        List<ProductImageJpaEntity> images = productImageRepository.findAllByProductIdInOrderByDisplayOrderAscIdAsc(productIds);
+
+        return new Related(bundleItems, componentSkus, componentProducts, ebooks,
+                images.stream().filter(img -> img.getSkuId() != null)
+                        .collect(Collectors.groupingBy(ProductImageJpaEntity::getSkuId)),
+                images.stream().collect(Collectors.groupingBy(ProductImageJpaEntity::getProductId)));
+    }
+
+    private Sku toDomain(SkuJpaEntity entity, Related related) {
         Dimensions dimensions = Dimensions.zero();
         if (entity.getDimensionsJson() != null && !entity.getDimensionsJson().isBlank() && !entity.getDimensionsJson().equals("{}")) {
             try {
@@ -226,72 +294,44 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
             } catch (IllegalArgumentException ignored) {}
         }
 
-        // Load bundle items
-        List<BundleItemJpaEntity> bundleEntities = bundleItemRepository.findAllByBundleSkuId(entity.getId());
         List<BundleItem> bundleItems = new ArrayList<>();
-        if (!bundleEntities.isEmpty()) {
-            List<UUID> itemIds = bundleEntities.stream().map(BundleItemJpaEntity::getItemSkuId).toList();
-            Map<UUID, SkuJpaEntity> itemsMap = skuRepository.findAllByIdIn(itemIds).stream()
-                    .collect(Collectors.toMap(SkuJpaEntity::getId, s -> s));
-
-            Map<UUID, ProductJpaEntity> productById = Collections.emptyMap();
-            if (productRepository != null && !itemsMap.isEmpty()) {
-                List<UUID> productIds = itemsMap.values().stream()
-                        .map(SkuJpaEntity::getProductId)
-                        .filter(java.util.Objects::nonNull)
-                        .distinct()
-                        .toList();
-                if (!productIds.isEmpty()) {
-                    productById = productRepository.findAllById(productIds).stream()
-                            .collect(Collectors.toMap(ProductJpaEntity::getId, p -> p, (a, b) -> a));
-                }
-            }
-
-            for (BundleItemJpaEntity be : bundleEntities) {
-                SkuJpaEntity itemSku = itemsMap.get(be.getItemSkuId());
-                String code = itemSku != null ? itemSku.getSkuCode() : "N/A";
-                ProductJpaEntity itemProd = itemSku != null ? productById.get(itemSku.getProductId()) : null;
-                String itemTitle = itemProd != null ? itemProd.getTitle() : "Componente " + code;
-                String itemSlug = itemProd != null ? itemProd.getSlug() : null;
-                String itemCoverUrl = null;
-                if (itemSku != null) {
-                    List<ProductImageJpaEntity> skuImages = productImageRepository.findAllBySkuIdOrderByDisplayOrderAsc(itemSku.getId());
-                    final List<ProductImageJpaEntity> resolvedImages =
-                            (skuImages.isEmpty() && itemSku.getProductId() != null)
-                                    ? productImageRepository.findAllByProductIdOrderByDisplayOrderAsc(itemSku.getProductId())
-                                    : skuImages;
-                    itemCoverUrl = resolvedImages.stream()
-                            .filter(ProductImageJpaEntity::isPrimary)
-                            .findFirst()
-                            .or(() -> resolvedImages.stream().findFirst())
-                            .map(ProductImageJpaEntity::getImageUrl)
-                            .orElse(null);
-                }
-                bundleItems.add(new BundleItem(
-                        be.getId(),
-                        be.getTenantId(),
-                        be.getBundleSkuId(),
-                        be.getItemSkuId(),
-                        code,
-                        itemTitle,
-                        itemSku != null ? itemSku.getPrice() : null,
-                        itemSku != null ? itemSku.getNcm() : null,
-                        itemSku != null ? itemSku.getCfop() : null,
-                        be.getQuantity(),
-                        BundleType.valueOf(be.getBundleType()),
-                        be.getDiscountPercentage(),
-                        be.getFiscalAllocationPercentage(),
-                        be.getFiscalAllocatedAmount(),
-                        itemSku != null ? itemSku.getProductId() : null,
-                        itemSlug,
-                        itemCoverUrl,
-                        itemSku != null ? itemSku.getPromotion().activePrice(itemSku.getPrice()) : null
-                ));
-            }
+        for (BundleItemJpaEntity be : related.bundleItems().getOrDefault(entity.getId(), List.of())) {
+            SkuJpaEntity itemSku = related.componentSkus().get(be.getItemSkuId());
+            String code = itemSku != null ? itemSku.getSkuCode() : "N/A";
+            ProductJpaEntity itemProd = itemSku != null ? related.componentProducts().get(itemSku.getProductId()) : null;
+            String itemTitle = itemProd != null ? itemProd.getTitle() : "Componente " + code;
+            String itemSlug = itemProd != null ? itemProd.getSlug() : null;
+            List<ProductImageJpaEntity> itemImages = itemSku != null ? related.imagesOf(itemSku) : List.of();
+            String itemCoverUrl = itemImages.stream()
+                    .filter(ProductImageJpaEntity::isPrimary)
+                    .findFirst()
+                    .or(() -> itemImages.stream().findFirst())
+                    .map(ProductImageJpaEntity::getImageUrl)
+                    .orElse(null);
+            bundleItems.add(new BundleItem(
+                    be.getId(),
+                    be.getTenantId(),
+                    be.getBundleSkuId(),
+                    be.getItemSkuId(),
+                    code,
+                    itemTitle,
+                    itemSku != null ? itemSku.getPrice() : null,
+                    itemSku != null ? itemSku.getNcm() : null,
+                    itemSku != null ? itemSku.getCfop() : null,
+                    be.getQuantity(),
+                    BundleType.valueOf(be.getBundleType()),
+                    be.getDiscountPercentage(),
+                    be.getFiscalAllocationPercentage(),
+                    be.getFiscalAllocatedAmount(),
+                    itemSku != null ? itemSku.getProductId() : null,
+                    itemSlug,
+                    itemCoverUrl,
+                    itemSku != null ? itemSku.getPromotion().activePrice(itemSku.getPrice()) : null
+            ));
         }
 
         // Load ebook metadata
-        EbookMetadata ebookMetadata = ebookMetadataRepository.findBySkuId(entity.getId())
+        EbookMetadata ebookMetadata = Optional.ofNullable(related.ebooks().get(entity.getId()))
                 .map(em -> new EbookMetadata(
                         em.getId(),
                         em.getTenantId(),
@@ -303,11 +343,7 @@ public class SkuPersistenceAdapter implements SkuRepositoryPort {
                 )).orElse(null);
 
         // Load images (por SKU com fallback para nível do produto pai)
-        List<ProductImageJpaEntity> imageEntities = productImageRepository.findAllBySkuIdOrderByDisplayOrderAsc(entity.getId());
-        if (imageEntities.isEmpty()) {
-            imageEntities = productImageRepository.findAllByProductIdOrderByDisplayOrderAsc(entity.getProductId());
-        }
-        List<ProductImage> images = imageEntities.stream()
+        List<ProductImage> images = related.imagesOf(entity).stream()
                 .map(img -> new ProductImage(
                         img.getId(),
                         img.getTenantId(),

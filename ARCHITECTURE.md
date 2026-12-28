@@ -1606,6 +1606,18 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - **Limite:** os totais percorrem todas as vendas do período. Com 116 mil vendas, a página leva 0,85 s (0,41 s com um mês selecionado). Se passar de 1 s em produção, comece por um período padrão na tela.
 - **Nota cancelada:** nunca é alterada. Uma nova emissão cria outra nota, e as buscas por pedido ou venda devolvem a mais recente.
 
+### 5.4.13. Consultas em bloco no catálogo (28/12/2026)
+- **Regra:** ao montar uma lista, busque cada tabela uma vez, com `IN`, e distribua em memória. Nunca consulte dentro do laço dos produtos. `ProductPersistenceAdapterTest` falha se a quantidade de consultas crescer com a de livros.
+- `ProductPersistenceAdapter` e `SkuPersistenceAdapter` têm um único caminho para um ou vários registros. O saldo da lista vem de `CatalogUseCase.calculateAvailableStock(..., Collection<Sku>)`, que já soma os componentes dos kits.
+- **Sem cache, de propósito:** preço, promoção, saldo e desativação aparecem na hora. Se a vitrine voltar a pesar, o próximo passo é paginar na tela ou guardar a resposta por alguns segundos.
+
+### 5.4.14. Número de pedido e de orçamento (28/12/2026)
+- Formato `PREFIXO-AAAAMMDD-NNNNN`, com sequência por loja, prefixo (`PED`, `PED-FAT`, `PED-DOA`, `ORC`) e dia de Brasília. `OrderNumberPort` é o único lugar que gera número; o último usado fica em `order_numbering` (migration `V20`, com RLS).
+- **Sem buracos:** o número faz parte da transação do pedido. Se ela é desfeita, ele volta a ficar livre.
+- **Custo:** dois pedidos da mesma loja e do mesmo prefixo não são gravados ao mesmo tempo; um espera o outro confirmar. Uma instância local de 2 núcleos fez cerca de 45 compras por segundo. **Não chame serviço externo depois de pegar um número `PED`**: a loja inteira ficaria esperando. A aprovação de doação com boleto faz isso, mas só segura outras doações.
+- **Cinco dígitos** porque os números sorteados antes tinham quatro: a versão antiga e a nova podem rodar juntas sem coincidir.
+- O número mostra ao cliente quantos pedidos a loja teve no dia. Ele não dá acesso a nada: as consultas usam o id.
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR
@@ -1636,6 +1648,13 @@ o **vigia externo** (`deploy/vigia/`, timer do systemd num servidor de casa) tes
 
 O `postgres-exporter` entra com o papel `metrics` (só `pg_monitor`), criado por um initContainer com senha aleatória. As métricas do MinIO não pedem senha, mas só são alcançáveis
 de dentro do cluster: o Ingress público expõe apenas os dois buckets.
+
+### 5.6.1. Testes de carga (28/12/2026)
+- Roteiros k6 em `load-tests/`, fora do CI. Repita depois de mudar consulta de tela pública, pool de conexões ou limites do pod, e atualize a tabela de resultados.
+- As threads virtuais aceitam muitas requisições ao mesmo tempo, mas cada uma ainda espera uma das 15 conexões de banco da instância. Por isso, reduzir consultas por requisição rende mais do que aumentar threads.
+- **Limite de conexões:** `SERVER_TOMCAT_MAX_CONNECTIONS=1000` por instância (`backend.yaml`). O excesso espera na fila do sistema e pode expirar, mas o processo não fica sem memória.
+- **Sondas em porta própria:** `ProbeConnectorConfig` abre a porta de `APP_PROBE_PORT` (8081 em produção; sem a variável, nada muda). Ela atende a mesma aplicação, com conexões separadas, e fica fora do Service e do Ingress. Sem isso, com o limite atingido, a sonda também espera e o Kubernetes reinicia um pod que só está cheio.
+- O catálogo público não usa cache: com as consultas em bloco, a resposta é rápida e sempre atual (§5.4.13).
 
 ### 5.7. Decisões registradas
 | Decisão | Motivo |

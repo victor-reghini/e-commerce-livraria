@@ -25,6 +25,7 @@ import com.livraria.ecommerce.domain.model.stock.MovementType;
 import com.livraria.ecommerce.domain.port.in.AuditUseCase;
 import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.OrderNumberPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
@@ -54,7 +55,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -66,7 +66,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class CorporateBudgetService implements CorporateBudgetUseCase {
@@ -79,6 +78,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
 
     private final CorporateBudgetRepositoryPort budgetRepository;
     private final OrderRepositoryPort orderRepository;
+    private final OrderNumberPort orderNumbers;
     private final SpringDataSkuRepository skuRepository;
     private final SpringDataProductRepository productRepository;
     private final SpringDataStockItemRepository stockItemRepository;
@@ -97,6 +97,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
     @Autowired
     public CorporateBudgetService(CorporateBudgetRepositoryPort budgetRepository,
                                   OrderRepositoryPort orderRepository,
+                                  OrderNumberPort orderNumbers,
                                   SpringDataSkuRepository skuRepository,
                                   SpringDataProductRepository productRepository,
                                   SpringDataStockItemRepository stockItemRepository,
@@ -104,6 +105,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                                   SpringDataCompanyRepository companyRepository) {
         this.budgetRepository = budgetRepository;
         this.orderRepository = orderRepository;
+        this.orderNumbers = orderNumbers;
         this.skuRepository = skuRepository;
         this.productRepository = productRepository;
         this.stockItemRepository = stockItemRepository;
@@ -124,8 +126,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         requireNotNegative(request.shippingAmount(), "O frete não pode ser negativo.");
         UUID companyId = resolveCompany(tenantId, request.companyId());
 
-        String budgetNumber = "ORC-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
+        String budgetNumber = orderNumbers.next(tenantId, "ORC");
 
         List<CorporateBudgetItem> items = new ArrayList<>();
         for (CorporateBudgetDto.BudgetItemRequest itemReq : request.items()) {
@@ -494,8 +495,7 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         }
 
         // Criar Pedido correspondente
-        String orderNumber = "PED-FAT-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
+        String orderNumber = orderNumbers.next(tenantId, "PED-FAT");
 
         List<OrderItem> orderItems = budget.getItems().stream().map(i -> new OrderItem(
                 UUID.randomUUID(),

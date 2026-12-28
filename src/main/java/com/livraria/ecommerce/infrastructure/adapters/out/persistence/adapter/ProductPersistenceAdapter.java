@@ -1,22 +1,22 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
-import com.livraria.ecommerce.domain.model.catalog.Author;
 import com.livraria.ecommerce.domain.model.catalog.AuthorRole;
-import com.livraria.ecommerce.domain.model.catalog.Category;
 import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.model.catalog.ProductAuthor;
 import com.livraria.ecommerce.domain.model.catalog.ProductType;
-import com.livraria.ecommerce.domain.model.catalog.Publisher;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
-import com.livraria.ecommerce.domain.port.out.AuthorRepositoryPort;
-import com.livraria.ecommerce.domain.port.out.CategoryRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.ProductRepositoryPort;
-import com.livraria.ecommerce.domain.port.out.PublisherRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.SkuRepositoryPort;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.AuthorJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CategoryJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductAuthorJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.PublisherJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataAuthorRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCategoryRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductAuthorRepository;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataProductRepository;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataPublisherRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
@@ -25,8 +25,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
@@ -34,16 +37,16 @@ public class ProductPersistenceAdapter implements ProductRepositoryPort {
 
     private final SpringDataProductRepository productRepository;
     private final SpringDataProductAuthorRepository productAuthorRepository;
-    private final CategoryRepositoryPort categoryRepository;
-    private final PublisherRepositoryPort publisherRepository;
-    private final AuthorRepositoryPort authorRepository;
+    private final SpringDataCategoryRepository categoryRepository;
+    private final SpringDataPublisherRepository publisherRepository;
+    private final SpringDataAuthorRepository authorRepository;
     private final SkuRepositoryPort skuRepository;
 
     public ProductPersistenceAdapter(SpringDataProductRepository productRepository,
                                      SpringDataProductAuthorRepository productAuthorRepository,
-                                     CategoryRepositoryPort categoryRepository,
-                                     PublisherRepositoryPort publisherRepository,
-                                     AuthorRepositoryPort authorRepository,
+                                     SpringDataCategoryRepository categoryRepository,
+                                     SpringDataPublisherRepository publisherRepository,
+                                     SpringDataAuthorRepository authorRepository,
                                      SkuRepositoryPort skuRepository) {
         this.productRepository = productRepository;
         this.productAuthorRepository = productAuthorRepository;
@@ -116,9 +119,7 @@ public class ProductPersistenceAdapter implements ProductRepositoryPort {
         String safeQuery = (query == null) ? "" : query.trim();
         PageRequest pageRequest = PageRequest.of(page, size);
         Page<ProductJpaEntity> result = productRepository.search(tenantId, safeQuery, categoryId, publisherId, active, pageRequest);
-        return result.getContent().stream()
-                .map(this::toDomain)
-                .toList();
+        return toDomain(result.getContent());
     }
 
     @Override
@@ -148,43 +149,51 @@ public class ProductPersistenceAdapter implements ProductRepositoryPort {
     }
 
     private Product toDomain(ProductJpaEntity entity) {
-        String categoryName = null;
-        if (entity.getCategoryId() != null) {
-            categoryName = categoryRepository.findById(entity.getCategoryId())
-                    .map(Category::getName)
-                    .orElse(null);
+        return toDomain(List.of(entity)).getFirst();
+    }
+
+    /** Nomes, autores e SKUs vêm em uma consulta por tabela, e não por produto: uma por produto deixava a vitrine lenta. */
+    private List<Product> toDomain(List<ProductJpaEntity> entities) {
+        if (entities.isEmpty()) {
+            return List.of();
         }
+        List<UUID> productIds = entities.stream().map(ProductJpaEntity::getId).toList();
+        Map<UUID, String> categoryNames = categoryRepository.findAllById(distinct(entities, ProductJpaEntity::getCategoryId))
+                .stream().collect(Collectors.toMap(CategoryJpaEntity::getId, CategoryJpaEntity::getName));
+        Map<UUID, String> publisherNames = publisherRepository.findAllById(distinct(entities, ProductJpaEntity::getPublisherId))
+                .stream().collect(Collectors.toMap(PublisherJpaEntity::getId, PublisherJpaEntity::getName));
 
-        String publisherName = null;
-        if (entity.getPublisherId() != null) {
-            publisherName = publisherRepository.findById(entity.getPublisherId())
-                    .map(Publisher::getName)
-                    .orElse(null);
-        }
+        List<ProductAuthorJpaEntity> links = productAuthorRepository.findAllByProductIdInOrderByDisplayOrderAsc(productIds);
+        Map<UUID, String> authorNames = authorRepository.findAllById(distinct(links, ProductAuthorJpaEntity::getAuthorId))
+                .stream().collect(Collectors.toMap(AuthorJpaEntity::getId, AuthorJpaEntity::getName));
+        Map<UUID, List<ProductAuthor>> authors = links.stream().collect(Collectors.groupingBy(
+                ProductAuthorJpaEntity::getProductId,
+                Collectors.mapping(link -> new ProductAuthor(
+                        link.getProductId(),
+                        link.getAuthorId(),
+                        authorNames.getOrDefault(link.getAuthorId(), "Autor Desconhecido"),
+                        AuthorRole.valueOf(link.getRole()),
+                        link.getDisplayOrder()
+                ), Collectors.toList())));
 
-        // Load authors
-        List<ProductAuthorJpaEntity> paEntities = productAuthorRepository.findAllByProductIdOrderByDisplayOrderAsc(entity.getId());
-        List<ProductAuthor> authors = new ArrayList<>();
-        if (!paEntities.isEmpty()) {
-            List<UUID> authorIds = paEntities.stream().map(ProductAuthorJpaEntity::getAuthorId).toList();
-            Map<UUID, String> authorNames = authorRepository.findAllByTenantId(entity.getTenantId()).stream()
-                    .filter(a -> authorIds.contains(a.getId()))
-                    .collect(Collectors.toMap(Author::getId, Author::getName));
+        Map<UUID, List<Sku>> skus = skuRepository.findAllByProductIds(productIds).stream()
+                .collect(Collectors.groupingBy(Sku::getProductId));
 
-            for (ProductAuthorJpaEntity pae : paEntities) {
-                authors.add(new ProductAuthor(
-                        pae.getProductId(),
-                        pae.getAuthorId(),
-                        authorNames.getOrDefault(pae.getAuthorId(), "Autor Desconhecido"),
-                        AuthorRole.valueOf(pae.getRole()),
-                        pae.getDisplayOrder()
-                ));
-            }
-        }
+        return entities.stream()
+                .map(entity -> toDomain(entity,
+                        entity.getCategoryId() != null ? categoryNames.get(entity.getCategoryId()) : null,
+                        entity.getPublisherId() != null ? publisherNames.get(entity.getPublisherId()) : null,
+                        authors.getOrDefault(entity.getId(), new ArrayList<>()),
+                        skus.getOrDefault(entity.getId(), List.of())))
+                .toList();
+    }
 
-        // Load skus
-        List<Sku> skus = skuRepository.findAllByProductId(entity.getId());
+    private static <T> Set<UUID> distinct(List<T> items, Function<T, UUID> id) {
+        return items.stream().map(id).filter(Objects::nonNull).collect(Collectors.toSet());
+    }
 
+    private static Product toDomain(ProductJpaEntity entity, String categoryName, String publisherName,
+                                    List<ProductAuthor> authors, List<Sku> skus) {
         ProductType pType = ProductType.BOOK;
         if (entity.getProductType() != null) {
             try {

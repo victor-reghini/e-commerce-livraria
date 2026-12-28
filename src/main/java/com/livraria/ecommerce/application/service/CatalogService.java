@@ -44,10 +44,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class CatalogService implements CatalogUseCase {
@@ -704,14 +707,19 @@ public class CatalogService implements CatalogUseCase {
     @Override
     @Transactional(readOnly = true)
     public int calculateAvailableStock(UUID tenantId, UUID companyId, UUID skuId) {
-        Sku sku = getSkuById(skuId);
-        if (!sku.isBundle()) {
-            return stockRepository.getAvailableStock(tenantId, companyId, skuId);
-        }
+        return calculateAvailableStock(tenantId, companyId, List.of(getSkuById(skuId))).get(skuId);
+    }
 
-        List<UUID> componentIds = sku.getBundleItems().stream().map(BundleItem::getItemSkuId).toList();
-        Map<UUID, Integer> stockMap = stockRepository.findAvailableStockBySkuIds(tenantId, companyId, componentIds);
-        return sku.calculateVirtualStock(stockMap);
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, Integer> calculateAvailableStock(UUID tenantId, UUID companyId, Collection<Sku> skus) {
+        // O saldo de um kit vem dos componentes
+        List<UUID> ids = skus.stream()
+                .flatMap(sku -> sku.isBundle() ? sku.getBundleItems().stream().map(BundleItem::getItemSkuId) : Stream.of(sku.getId()))
+                .distinct()
+                .toList();
+        Map<UUID, Integer> stock = stockRepository.findAvailableStockBySkuIds(tenantId, companyId, ids);
+        return skus.stream().collect(Collectors.toMap(Sku::getId, sku -> sku.calculateVirtualStock(stock)));
     }
 
     @Override

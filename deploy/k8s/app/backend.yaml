@@ -47,6 +47,7 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 8080}
+            - {name: probes, containerPort: 8081}   # fora do Service e do Ingress
           envFrom:
             - configMapRef: {name: ecommerce-env}
           env:
@@ -60,6 +61,10 @@ spec:
               valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: MAIL_PASSWORD, optional: true}}
             - {name: HIKARI_MAX_POOL_SIZE, value: "15"}
             - {name: HIKARI_MIN_IDLE, value: "4"}
+            # Acima disso a conexão espera na fila. Sem o limite (padrão 8192), milhares de conexões acabam com a memória.
+            - {name: SERVER_TOMCAT_MAX_CONNECTIONS, value: "1000"}
+            # Com o limite atingido, a sonda na porta 8080 também esperaria e o pod cheio seria reiniciado.
+            - {name: APP_PROBE_PORT, value: "8081"}
             - {name: SPRING_DATA_REDIS_HOST, value: redis}
             - name: SPRING_DATA_REDIS_PASSWORD
               valueFrom: {secretKeyRef: {name: ecommerce-secrets, key: REDIS_PASSWORD}}
@@ -80,16 +85,16 @@ spec:
             - name: JAVA_OPTS
               value: "-XX:+UseG1GC -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom -Dspring.threads.virtual.enabled=true"
           startupProbe:
-            httpGet: {path: /actuator/health/liveness, port: http}
+            httpGet: {path: /actuator/health/liveness, port: probes}
             periodSeconds: 5
             failureThreshold: 60      # até 5 min para subir (Flyway + JIT)
           readinessProbe:
-            httpGet: {path: /actuator/health/readiness, port: http}
+            httpGet: {path: /actuator/health/readiness, port: probes}
             periodSeconds: 5
             failureThreshold: 3
             timeoutSeconds: 3
           livenessProbe:
-            httpGet: {path: /actuator/health/liveness, port: http}
+            httpGet: {path: /actuator/health/liveness, port: probes}
             periodSeconds: 15
             failureThreshold: 4
             timeoutSeconds: 3

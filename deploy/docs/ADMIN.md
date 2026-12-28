@@ -240,6 +240,7 @@ kubectl -n ecommerce scale deploy/backend --replicas=4
 ```
 
 Limites reais: o servidor tem 4 vCPU/16 GB. Cada réplica pede 0,5 vCPU/768 Mi e pode usar até 1,5 vCPU/1,5 Gi.
+Cada réplica aceita 1.000 conexões ao mesmo tempo (`SERVER_TOMCAT_MAX_CONNECTIONS`); acima disso, elas esperam.
 Passar de ~5 réplicas exige mais máquina. Cuidado com o pool de conexões: `HIKARI_MAX_POOL_SIZE=15` por
 réplica × réplicas ≤ `max_connections=100` do Postgres.
 
@@ -511,6 +512,7 @@ curl -sfL https://get.k3s.io | sh -s - server --write-kubeconfig-mode 640 --writ
 | Pod `CreateContainerConfigError` — *"image has non-numeric user (appuser)"* | `runAsNonRoot` exige UID numérico | O Dockerfile usa `USER 10001:10001` e o pod `runAsUser: 10001`. Se voltar, confira os dois |
 | `ImagePullBackOff` | Pacote do GHCR privado ou digest inexistente | Torne o pacote público em GitHub → Packages → Settings, ou crie um `imagePullSecret` |
 | Pod `0/1 Running` por muito tempo | Aplicação não ficou *ready* (banco/redis/rabbit fora, migration falhando) | `logs <pod>`; `describe pod` (eventos/probes) |
+| API lenta ou sem resposta com os pods *Ready* | Limite de conexões atingido. As sondas usam a porta 8081 e continuam respondendo, de propósito | `kubectl top pods`; `get hpa`; aumente as réplicas (§4) |
 | `502`/`503` pela API | Sem pods *Ready* ou NetworkPolicy bloqueando | `get endpoints backend`; revise `deploy/k8s/infra/networkpolicy.yaml` |
 | Frontend: "Erro ao conectar com o servidor" | URL da API errada no Netlify, CORS ou certificado | Console do navegador; `NEXT_PUBLIC_API_URL`; `CORS_ALLOWED_ORIGINS` (§6) |
 | Imagens de produto quebradas | URL de mídia no banco aponta para host errado | Conferir `product_images.image_url`; §8 (troca de domínio) |
@@ -555,6 +557,8 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
 - **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
   `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
   exporters de PostgreSQL, Redis, RabbitMQ e MinIO. Se o VPS inteiro cair, quem avisa é o **vigia externo** (§12.4).
+- **Capacidade medida em 28/12/2026:** a página do livro atende 40 acessos por segundo com folga; a vitrine inteira levava cerca de 3 s e foi
+  corrigida no mesmo dia (medir de novo depois de publicar). Números e roteiros em `load-tests/README.md`.
 - **Spring Boot 4.2 / Java 21** (migrado em 26/12/2026). O `.trivyignore` está vazio. Próximo passo possível: Java 25 LTS.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.
@@ -812,7 +816,6 @@ Se o PIX continuar pendente aqui e pago no painel do Pagar.me, o webhook está e
 - CNPJ com letras não é aceito.
 - O despacho exige código de rastreio, inclusive em retirada no balcão e em pedido digital.
 - A lista de Pedidos não separa por filial.
-- O número do orçamento e do pedido usa 4 dígitos aleatórios por dia, como já era, e pode repetir em dias de muito movimento.
 - O PDV e os orçamentos ainda aceitam variação marcada para doação ou download gratuito, pelo preço cadastrado.
 - Solicitações de doação não avisam a equipe por e-mail; é preciso olhar a tela.
 

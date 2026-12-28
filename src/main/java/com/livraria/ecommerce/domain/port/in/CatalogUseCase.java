@@ -12,7 +12,9 @@ import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public interface CatalogUseCase {
@@ -79,6 +81,9 @@ public interface CatalogUseCase {
     EbookMetadata registerSkuEbook(UUID tenantId, UUID skuId, CatalogDto.RegisterSkuEbookRequest request);
 
     int calculateAvailableStock(UUID tenantId, UUID companyId, UUID skuId);
+
+    /** Saldo disponível de cada SKU na filial, com uma só consulta. */
+    Map<UUID, Integer> calculateAvailableStock(UUID tenantId, UUID companyId, Collection<Sku> skus);
 
     List<FiscalDecompositionItem> decomposeBundle(UUID skuId, BigDecimal invoicedTotal);
 }
