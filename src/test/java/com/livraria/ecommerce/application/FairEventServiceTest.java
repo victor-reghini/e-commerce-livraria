@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.application;
 
 import com.livraria.ecommerce.application.dto.stock.FairEventDto;
+import com.livraria.ecommerce.application.service.FairEventDayService;
 import com.livraria.ecommerce.application.service.FairEventService;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.company.Company;
@@ -66,6 +67,7 @@ class FairEventServiceTest {
     @Mock private PosSaleRepositoryPort saleRepository;
     @Mock private CompanyUseCase companyUseCase;
     @Mock private PosUseCase posUseCase;
+    @Mock private FairEventDayService dayService;
 
     @InjectMocks
     private FairEventService fairEventService;
