@@ -2024,7 +2024,7 @@ sequenceDiagram
     Note over Operador,MoveRepo: 1. Abertura da Conferência Cega vinculada à Remessa
     Operador->>Ctrl: POST /api/v1/audits (companyId: Feira, transferId: TRF-001)
     Ctrl->>Service: createBlindAudit(request)
-    Service->>AuditRepo: save(BlindAudit: ABERTA, expectedQuantities do Romaneio)
+    Service->>AuditRepo: save(BlindAudit: ABERTA, esperado = menor entre recebido e saldo da unidade)
     AuditRepo-->>Ctrl: 201 Created (AUD-100)
 
     Note over Operador,MoveRepo: 2. Bipagem Rápida de Códigos de Barras / ISBNs
@@ -3654,7 +3654,7 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
                 <li><strong>Promoções:</strong> Central de Promoções, com início e fim, em lote ou por planilha. No evento vale o preço do evento.</li>
                 <li><strong>Conferência diária:</strong> feche cada dia da feira no PDV ou em Feiras &amp; Stands. Dia fechado não aceita mudar vendas; reabrir pede motivo.</li>
                 <li><strong>Turno do caixa:</strong> no fechamento, conte todo o dinheiro da gaveta, com o fundo de troco. Cancele a venda com o turno aberto, para a devolução sair do caixa.</li>
-                <li><strong>Estoque:</strong> importe planilhas de saldo com a loja sem vendas, porque o valor da planilha substitui o saldo. Use a conferência cega só vinculada a uma transferência.</li>
+                <li><strong>Estoque:</strong> importe planilhas de saldo com a loja sem vendas, porque o valor da planilha substitui o saldo. Na conferência cega, livro não bipado não muda de saldo; ao conferir uma transferência, livro da lista não bipado conta como falta.</li>
                 <li><strong>Planilhas:</strong> 1.234,56 e R$ 49,90 são aceitos; valor ilegível recusa a linha, com o motivo.</li>
             </ul>
 

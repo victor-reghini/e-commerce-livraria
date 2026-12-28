@@ -847,7 +847,7 @@ O fechamento não altera o estoque: se um livro sumiu, registre o extravio na ab
 - **Turnos fechados antes da correção de 28/12/2026** mantêm o valor esperado antigo, que podia sair maior que o certo.
 - **Saldos antes da correção de 28/12/2026:** vendas simultâneas podiam baixar menos que o vendido, e o sistema não recalcula. Conte os livros mais vendidos e ajuste o saldo.
 - **Planilha de saldo:** importe com a loja sem vendas, porque o valor da planilha substitui o saldo.
-- **Conferência cega:** use só vinculada a uma transferência. Sem transferência, ela soma ao estoque tudo o que foi bipado (correção pendente).
+- **Conferência cega (só pela API, ainda sem tela):** sem transferência, compara com o saldo do sistema; livro não bipado não muda. Para conferir uma caixa recebida, receba a transferência e vincule-a. Evite vender um livro enquanto ele está sendo contado. Conferência aberta antes da correção de 28/12/2026: não concilie, abra outra.
 - **Modo claro/escuro do PDV:** botão no topo do PDV. Vale para aquele aparelho e navegador, inclusive depois de sair e entrar de novo.
 - **Preços na planilha:** pode usar 1234,56 ou R$ 1.234,56. No CSV, valor com vírgula vai entre aspas: "49,90". "1.234" é lido como mil duzentos e trinta e quatro reais. Linha com preço ilegível não entra e aparece na lista de falhas.
 - **Planilha de produtos:** o título da coluna de preço é "Preço de Capa". Planilhas antigas, com "preco", continuam funcionando.

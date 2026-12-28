@@ -254,11 +254,53 @@ class EventStockServiceTest {
         when(skuRepository.findByTenantIdAndBarcode(tenantId, "7891234567890")).thenReturn(Optional.of(sku));
         when(productRepository.findById(productId)).thenReturn(Optional.of(product));
 
+        when(stockRepository.getPhysicalStock(tenantId, destinationCompanyId, skuId)).thenReturn(5);
         BlindAudit updatedAudit = eventStockService.scanBarcode(audit.getId(), "7891234567890", 3);
 
         assertEquals(AuditStatus.EM_BIPAGEM, updatedAudit.getStatus());
         assertEquals(3, updatedAudit.getTotalScanned());
         assertEquals(1, updatedAudit.getItems().size());
+        assertEquals(5, updatedAudit.getTotalExpected()); // saldo do sistema na primeira bipagem
+
+        when(stockRepository.getPhysicalStock(tenantId, destinationCompanyId, skuId)).thenReturn(4); // vendeu 1 durante a contagem
+        assertEquals(5, eventStockService.scanBarcode(audit.getId(), "7891234567890", 1).getTotalExpected());
+        verify(auditRepository, times(2)).lock(tenantId, audit.getId());
+    }
+
+    private StockTransfer transferOf50(int received, Instant receivedAt) {
+        UUID transferId = UUID.randomUUID();
+        StockTransfer transfer = new StockTransfer(
+                transferId, tenantId, "TRF-9", originCompanyId, "Matriz", destinationCompanyId, "Feira",
+                receivedAt == null ? TransferStatus.EM_TRANSITO : TransferStatus.DIVERGENCIA, TransferType.REMESSA_EVENTO, null,
+                List.of(new StockTransferItem(UUID.randomUUID(), tenantId, transferId, skuId, "LIV-100", "Livro",
+                        50, 50, received, BigDecimal.TEN, BigDecimal.TEN)),
+                Instant.now(), receivedAt, userId, null, Instant.now(), Instant.now());
+        when(transferRepository.findById(transferId)).thenReturn(Optional.of(transfer));
+        return transfer;
+    }
+
+    @Test
+    void linkedAuditExpectsWhatWasReceivedAndNotSold() {
+        when(companyRepository.findById(destinationCompanyId)).thenReturn(Optional.of(CompanyJpaEntity.builder().id(destinationCompanyId).tradeName("Feira").build()));
+        when(auditRepository.save(any(BlindAudit.class))).thenAnswer(i -> i.getArgument(0));
+        StockTransfer transfer = transferOf50(48, Instant.now());
+
+        for (int[] c : new int[][]{{48, 48}, {30, 30}, {148, 48}}) { // saldo na unidade, esperado
+            when(stockRepository.getPhysicalStock(tenantId, destinationCompanyId, skuId)).thenReturn(c[0]);
+            assertEquals(c[1], eventStockService.createBlindAudit(
+                    new EventStockDto.CreateAuditRequest(destinationCompanyId, transfer.getId(), null), userId).getTotalExpected());
+        }
+    }
+
+    @Test
+    void linkedAuditNeedsReceivedTransferInTheSameUnit() {
+        for (UUID companyId : List.of(originCompanyId, destinationCompanyId)) {
+            when(companyRepository.findById(companyId)).thenReturn(Optional.of(CompanyJpaEntity.builder().id(companyId).tradeName("X").build()));
+            StockTransfer transfer = transferOf50(0, companyId.equals(originCompanyId) ? Instant.now() : null);
+            assertThrows(BusinessException.class, () -> eventStockService.createBlindAudit(
+                    new EventStockDto.CreateAuditRequest(companyId, transfer.getId(), null), userId));
+        }
+        verify(auditRepository, never()).save(any());
     }
 
     @Test

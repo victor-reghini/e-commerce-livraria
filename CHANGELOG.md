@@ -3,11 +3,11 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **406 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **408 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Turno do caixa e estoque em vendas simultâneas)
+## [Não lançado] - 2026-12-28 (Turno do caixa, estoque em vendas simultâneas e conferência cega)
 
 > Sem migration. **Antes de publicar, feche os turnos abertos com fundo de troco:** os abertos na versão anterior continuam contando o fundo duas vezes.
 
@@ -19,14 +19,17 @@ Cobertura: **406 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Vendas simultâneas do mesmo livro, em caixas diferentes ou entre o PDV e a loja online, baixam tudo o que foi vendido e não passam do saldo. Vale também para transferências, eventos, doações e venda a prazo.
 - Clicar mais de uma vez em despachar transferência, conciliar conferência ou estornar extravio não repete o movimento.
 - Vendas offline: cada uma é gravada sozinha. Uma recusada não deixa nada pela metade nem atrapalha as outras.
+- Conferência cega sem transferência: o esperado agora é o saldo do sistema. Antes era zero, e a conciliação somava ao estoque tudo o que foi bipado.
+- Conferência cega de uma transferência: o que já faltou no recebimento ou já foi vendido não é descontado de novo. A transferência precisa ter sido recebida pela mesma unidade.
+- Duas pessoas podem bipar a mesma conferência sem erro nem contagem perdida.
 - Registrar extravio em um evento não apaga mais do saldo os livros reservados.
 
 **Verificado**
-- 406 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
+- 408 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
 
 **Conhecido**
 - Os saldos que já ficaram errados não são recalculados: confira o estoque físico e ajuste.
-- Conferência cega criada sem transferência soma ao estoque tudo o que foi bipado. Use-a só vinculada a uma transferência.
+- Conferências cegas abertas na versão anterior guardam o esperado errado: não concilie, abra outra.
 
 ---
 

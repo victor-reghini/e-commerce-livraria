@@ -41,7 +41,8 @@ public class BlindAudit {
         this.completedAt = completedAt;
     }
 
-    public void scanBarcode(UUID skuId, String skuCode, String title, int count) {
+    /** @param systemStock saldo do sistema agora; vira o esperado se este for o primeiro exemplar bipado do livro. */
+    public void scanBarcode(UUID skuId, String skuCode, String title, int count, int systemStock) {
         if (status == AuditStatus.FINALIZADA || status == AuditStatus.CONCILIADA) {
             throw new BusinessException("Não é possível bipar itens em uma conferência já finalizada.");
         }
@@ -53,7 +54,9 @@ public class BlindAudit {
                 .ifPresentOrElse(
                         existing -> existing.incrementScanned(count),
                         () -> items.add(new BlindAuditItem(
-                                UUID.randomUUID(), tenantId, id, skuId, skuCode, title, count, 0, count, Instant.now()
+                                UUID.randomUUID(), tenantId, id, skuId, skuCode, title, count,
+                                // Com transferência, livro fora da lista veio a mais na caixa: nada era esperado
+                                transferId == null ? systemStock : 0, 0, Instant.now()
                         ))
                 );
     }
