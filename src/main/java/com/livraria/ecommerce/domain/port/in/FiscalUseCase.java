@@ -1,6 +1,13 @@
 package com.livraria.ecommerce.domain.port.in;
 
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
+import com.livraria.ecommerce.domain.model.ecommerce.Order;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalInvoice;
+import com.livraria.ecommerce.domain.model.fiscal.FiscalModel;
+import com.livraria.ecommerce.domain.model.fiscal.FiscalStatus;
 import com.livraria.ecommerce.domain.model.fiscal.SefazStatusResult;
 
 import java.util.List;
@@ -28,5 +35,10 @@ public interface FiscalUseCase {
     SefazStatusResult consultSefazStatus(String uf);
 
     List<FiscalInvoice> listInvoices(int page, int size);
-}
 
+    /** Notas das filiais do usuário no período. Modelo e situação nulos trazem todos. */
+    HistoryPage<FiscalInvoice, FiscalStatus> searchInvoices(DateRange period, FiscalModel model, FiscalStatus status, PageSlice slice);
+
+    /** Pedidos das filiais do usuário ainda sem nota ativa. */
+    HistoryPage<Order, OrderStatus> listOrdersAwaitingInvoice(PageSlice slice);
+}

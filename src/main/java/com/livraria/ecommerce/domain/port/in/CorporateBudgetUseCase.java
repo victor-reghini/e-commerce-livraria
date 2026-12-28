@@ -1,6 +1,10 @@
 package com.livraria.ecommerce.domain.port.in;
 
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
+import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
@@ -16,6 +20,10 @@ public interface CorporateBudgetUseCase {
     CorporateBudget getBudget(UUID tenantId, UUID budgetId);
 
     List<CorporateBudget> listBudgets(UUID tenantId, int page, int size);
+
+    /** Orçamentos das filiais do usuário no período. Texto e situação nulos trazem todos. */
+    HistoryPage<CorporateBudget, BudgetStatus> searchBudgets(UUID tenantId, DateRange period, String text, BudgetStatus status,
+                                                             PageSlice slice);
 
     /** Boletos a prazo em aberto do CPF/CNPJ (trava de inadimplência). */
     List<OpenInvoice> findOpenInvoices(UUID tenantId, String document);

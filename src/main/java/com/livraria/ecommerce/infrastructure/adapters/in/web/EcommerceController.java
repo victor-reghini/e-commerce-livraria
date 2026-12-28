@@ -206,7 +206,7 @@ public class EcommerceController {
         List<Order> orders = customerId != null
                 ? ecommerceUseCase.listOrdersByCustomer(tenantId, customerId)
                 : ecommerceUseCase.listOrders(tenantId, page, size);
-        return ResponseEntity.ok(orders.stream().map(this::toOrderResponse).toList());
+        return ResponseEntity.ok(orders.stream().map(EcommerceController::toOrderResponse).toList());
     }
 
     @GetMapping("/orders/{id}")
@@ -341,11 +341,11 @@ public class EcommerceController {
         );
     }
 
-    private EcommerceDto.OrderResponse toOrderResponse(Order order) {
+    static EcommerceDto.OrderResponse toOrderResponse(Order order) {
         return toOrderResponse(order, null);
     }
 
-    private EcommerceDto.OrderResponse toOrderResponse(Order order, CorporateBudgetDto.EmailResponse boletoEmail) {
+    private static EcommerceDto.OrderResponse toOrderResponse(Order order, CorporateBudgetDto.EmailResponse boletoEmail) {
         List<EcommerceDto.OrderItemResponse> items = order.getItems().stream().map(i ->
                 new EcommerceDto.OrderItemResponse(
                         i.getId(),

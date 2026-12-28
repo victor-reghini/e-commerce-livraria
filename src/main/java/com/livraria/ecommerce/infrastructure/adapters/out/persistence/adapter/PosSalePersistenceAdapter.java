@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -143,6 +144,12 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
     @Transactional(readOnly = true)
     public Optional<PosSale> findBySaleNumber(UUID tenantId, String saleNumber) {
         return saleRepository.findByTenantIdAndSaleNumber(tenantId, saleNumber).map(this::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PosSale> findAllByIds(UUID tenantId, Collection<UUID> ids) {
+        return ids.isEmpty() ? List.of() : toDomain(saleRepository.findAllByTenantIdAndIdIn(tenantId, ids));
     }
 
     @Override

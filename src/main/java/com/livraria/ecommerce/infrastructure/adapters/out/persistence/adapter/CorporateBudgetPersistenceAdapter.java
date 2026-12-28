@@ -1,5 +1,9 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
+import com.livraria.ecommerce.domain.model.common.Totals;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
@@ -15,7 +19,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -68,6 +74,39 @@ public class CorporateBudgetPersistenceAdapter implements CorporateBudgetReposit
     public List<CorporateBudget> findAllByTenantId(UUID tenantId, int page, int size) {
         return budgetRepository.findAllByTenantIdOrderByCreatedAtDesc(tenantId, PageRequest.of(page, size))
                 .stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CorporateBudget> findAllByIds(UUID tenantId, Collection<UUID> ids) {
+        return ids.isEmpty() ? List.of()
+                : budgetRepository.findAllByTenantIdAndIdIn(tenantId, ids).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HistoryPage<CorporateBudget, BudgetStatus> search(UUID tenantId, DateRange period, String text, BudgetStatus status,
+                                                             Collection<UUID> companyIds, boolean includeUnassigned,
+                                                             PageSlice slice) {
+        String pattern = LikePattern.contains(text);
+        String document = LikePattern.document(text);
+        boolean allCompanies = companyIds == null;
+        Collection<UUID> companies = allCompanies ? List.of() : companyIds;
+        List<CorporateBudget> items = budgetRepository.search(tenantId, period.start(), period.endExclusive(), pattern, document,
+                        allCompanies, companies, includeUnassigned, status == null ? "" : status.name(),
+                        PageRequest.of(slice.page(), slice.size()))
+                .stream().map(this::toDomain).toList();
+        long matches = 0;
+        Map<BudgetStatus, Totals> totals = new EnumMap<>(BudgetStatus.class);
+        for (var row : budgetRepository.totals(tenantId, period.start(), period.endExclusive(), pattern, document,
+                allCompanies, companies, includeUnassigned)) {
+            BudgetStatus rowStatus = BudgetStatus.valueOf(row.getStatus());
+            totals.put(rowStatus, new Totals(row.getQuantity(), row.getAmount()));
+            if (status == null || status == rowStatus) {
+                matches += row.getMatches();
+            }
+        }
+        return new HistoryPage<>(items, matches, totals);
     }
 
     @Override

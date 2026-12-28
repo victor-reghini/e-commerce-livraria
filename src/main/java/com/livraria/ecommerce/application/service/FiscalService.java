@@ -3,6 +3,9 @@ package com.livraria.ecommerce.application.service;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
 import com.livraria.ecommerce.domain.model.company.Address;
 import com.livraria.ecommerce.domain.model.company.Company;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
@@ -10,6 +13,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalCancellationResult;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalInvoice;
+import com.livraria.ecommerce.domain.model.fiscal.FiscalModel;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalStatus;
 import com.livraria.ecommerce.domain.model.fiscal.SefazAuthResult;
 import com.livraria.ecommerce.domain.model.fiscal.SefazStatusResult;
@@ -172,7 +176,8 @@ public class FiscalService implements FiscalUseCase {
         // Transmissão para SEFAZ
         SefazAuthResult authResult = sefazGateway.authorizeInvoice(nfeXml, accessKey, "55", company.getAddress() != null ? company.getAddress().state() : "SP");
 
-        FiscalInvoice invoice = existingOpt.orElseGet(() -> FiscalInvoice.createForOrder(
+        // Nota cancelada fica no histórico como está: a venda ganha outra, com número novo
+        FiscalInvoice invoice = existingOpt.filter(i -> i.getStatus() != FiscalStatus.CANCELADA).orElseGet(() -> FiscalInvoice.createForOrder(
                 tenantId,
                 company.getId(),
                 orderId,
@@ -316,7 +321,8 @@ public class FiscalService implements FiscalUseCase {
 
         SefazAuthResult authResult = sefazGateway.authorizeInvoice(nfceXml, accessKey, "65", company.getAddress() != null ? company.getAddress().state() : "SP");
 
-        FiscalInvoice invoice = existingOpt.orElseGet(() -> FiscalInvoice.createForPosSale(
+        // Nota cancelada fica no histórico como está: a venda ganha outra, com número novo
+        FiscalInvoice invoice = existingOpt.filter(i -> i.getStatus() != FiscalStatus.CANCELADA).orElseGet(() -> FiscalInvoice.createForPosSale(
                 tenantId,
                 company.getId(),
                 saleId,
@@ -451,6 +457,19 @@ public class FiscalService implements FiscalUseCase {
         return restricted != null
                 ? fiscalRepository.findAllByCompanies(tenantId, restricted.getCompanyIds(), page, size)
                 : fiscalRepository.findAllByTenant(tenantId, page, size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HistoryPage<FiscalInvoice, FiscalStatus> searchInvoices(DateRange period, FiscalModel model, FiscalStatus status,
+                                                                   PageSlice slice) {
+        return fiscalRepository.search(TenantContext.resolve(null), period, model, status, BranchAccess.restrictedCompanyIds(), slice);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HistoryPage<Order, OrderStatus> listOrdersAwaitingInvoice(PageSlice slice) {
+        return orderRepository.findAwaitingInvoice(TenantContext.resolve(null), BranchAccess.restrictedCompanyIds(), slice);
     }
 
     private Company resolveCompany(UUID tenantId, UUID originCompanyId) {

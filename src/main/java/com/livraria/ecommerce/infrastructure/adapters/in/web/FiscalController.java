@@ -1,7 +1,14 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import com.livraria.ecommerce.application.dto.HistoryDto;
+import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.application.dto.fiscal.FiscalDto;
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalInvoice;
+import com.livraria.ecommerce.domain.model.fiscal.FiscalModel;
+import com.livraria.ecommerce.domain.model.fiscal.FiscalStatus;
 import com.livraria.ecommerce.domain.model.fiscal.SefazStatusResult;
 import com.livraria.ecommerce.domain.port.in.FiscalUseCase;
 import io.swagger.v3.oas.annotations.Operation;
@@ -20,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -117,5 +125,30 @@ public class FiscalController {
                 .map(FiscalDto.FiscalInvoiceResponse::fromDomain)
                 .toList();
         return ResponseEntity.ok(responses);
+    }
+
+    @GetMapping("/invoices/search")
+    @Operation(summary = "Pesquisar notas fiscais por período, modelo e situação, com o total e as somas por situação")
+    public ResponseEntity<HistoryDto.Page<FiscalDto.FiscalInvoiceResponse, FiscalStatus>> searchInvoices(
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to,
+            @RequestParam(required = false) FiscalModel model,
+            @RequestParam(required = false) FiscalStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        PageSlice slice = new PageSlice(page, size);
+        return ResponseEntity.ok(HistoryDto.Page.of(
+                fiscalUseCase.searchInvoices(new DateRange(from, to), model, status, slice), slice,
+                FiscalDto.FiscalInvoiceResponse::fromDomain));
+    }
+
+    @GetMapping("/pending-orders")
+    @Operation(summary = "Listar pedidos não cancelados que ainda não têm nota ativa")
+    public ResponseEntity<HistoryDto.Page<EcommerceDto.OrderResponse, OrderStatus>> listPendingOrders(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        PageSlice slice = new PageSlice(page, size);
+        return ResponseEntity.ok(HistoryDto.Page.of(
+                fiscalUseCase.listOrdersAwaitingInvoice(slice), slice, EcommerceController::toOrderResponse));
     }
 }

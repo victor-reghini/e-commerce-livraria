@@ -1290,6 +1290,10 @@ Projetado sob o princípio do **Twelve-Factor App** e **Zero Cloud-Lock-In**, pe
 | `POST` | `/api/v1/audits/{id}/reconcile` | `STOCK_WRITE` | Conciliar saldos físicos com base nas divergências da conferência no ledger |
 | `GET` | `/api/v1/stock/movements` | `STOCK_READ` | Consultar histórico contábil e imutável de movimentações de estoque (ledger) |
 | todos | `/api/v1/budgets/**` | `FINANCIAL_VIEW` | Orçamentos corporativos |
+| `GET` | `/api/v1/budgets/search` | `FINANCIAL_VIEW` | Histórico de orçamentos paginado, com período e totais (§5.4.12) |
+| `GET` | `/api/v1/sales-history` | equipe; cada tipo de venda segue a sua permissão | Histórico de todas as vendas, paginado, com período e totais (§5.4.12) |
+| `GET` | `/api/v1/fiscal/invoices/search` | `FISCAL_EMIT_NFE` ou `FISCAL_EMIT_NFCE` | Histórico de notas paginado, com período e totais |
+| `GET` | `/api/v1/fiscal/pending-orders` | `FISCAL_EMIT_NFE` ou `FISCAL_EMIT_NFCE` | Pedidos sem nota ativa, paginados |
 | `GET` | `/api/v1/fiscal/**` | `FISCAL_EMIT_NFE` ou `FISCAL_EMIT_NFCE` | Consulta de notas, XML, DANFE e status da SEFAZ |
 | `POST` | `/api/v1/fiscal/invoices/{id}/cancel` | `TENANT_ADMIN` | Cancelar nota fiscal |
 | `GET` | `/api/v1/observability/summary` | `FINANCIAL_VIEW` | Resumo de métricas do negócio |
@@ -1591,6 +1595,16 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - `PosService.createSale` recusa item desativado. Exceção: `syncOfflineSales`, porque a venda já aconteceu e recusá-la a prenderia na fila do aparelho.
 - Editar uma venda existente do evento não faz essa checagem: é correção do gerente.
 - No PDV, bipar ou teclar Enter prefere o item com saldo, depois o ativo sem saldo e só então o desativado. O mesmo ISBN pode estar em um cadastro antigo.
+
+### 5.4.12. Históricos paginados no servidor (28/12/2026)
+- **Regra:** tela de histórico não busca "os últimos N" para filtrar no navegador. O servidor filtra, conta e soma; a tela mostra uma página.
+- Parâmetros: `page` a partir de 0, `size` padrão 20 e máximo 200, `from` e `to` em `AAAA-MM-DD`. Os dias são os de Brasília e o último está incluído. Sem datas, vale todo o histórico. Período invertido responde 400.
+- Os totais (`totals` ou `summary`) são de todo o período e ignoram os outros filtros; `totalItems` conta só o que passou nos filtros.
+- `SalesHistoryPersistenceAdapter` junta pedidos, orçamentos e vendas do PDV com `UNION ALL` e calcula canal, envio e pagamento em SQL. Essa regra existe só ali: ao criar um status, atualize o `CASE`. Orçamento faturado aparece junto do pedido, não em outra linha.
+- A consulta usa SQL direto. Por isso filtra `tenant_id` explicitamente, além do RLS, e recebe as filiais de `BranchAccess.restrictedCompanyIds()`.
+- Busca por texto passa por `LikePattern`: `%` e `_` valem como texto, e CPF ou CNPJ é procurado com ou sem pontuação.
+- **Limite:** os totais percorrem todas as vendas do período. Com 116 mil vendas, a página leva 0,85 s (0,41 s com um mês selecionado). Se passar de 1 s em produção, comece por um período padrão na tela.
+- **Nota cancelada:** nunca é alterada. Uma nova emissão cria outra nota, e as buscas por pedido ou venda devolvem a mais recente.
 
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid

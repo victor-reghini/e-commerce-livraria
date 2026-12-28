@@ -204,6 +204,7 @@ Produção roda em **k3s** (um servidor). O guia completo do administrador é `d
 | Alertas | Prometheus → Alertmanager → Telegram; `node-exporter` e `kube-state-metrics`; vigia externo no servidor de casa avisa se o VPS inteiro cair (`deploy/vigia`) | ADMIN §12 |
 | Métricas de dados | painéis de PostgreSQL, Redis, RabbitMQ e MinIO; alertas de fila de falhas e backup | ADMIN §12.5 |
 | Pagamentos, promoções, venda a prazo, doações, conferência diária | guias de uso para a equipe | ADMIN §16 |
+| Históricos de pedidos, notas e orçamentos | paginados no servidor, com período e totais; pedidos sem nota em uma lista só | ADMIN §16.6, ARCHITECTURE §5.4.12 |
 | Segurança da API | limite de login (429), conta admin inicial **temporária de 45 dias**, erros de cliente = 4xx, escopo de "Meus Pedidos" | ADMIN §13 |
 | Estudos | SSO e app próprio de alertas | `deploy/docs/DESIGN-SSO-E-ALERTAS.md` |
 

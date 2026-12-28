@@ -160,7 +160,7 @@ public class PosController {
         } else {
             return ResponseEntity.badRequest().build();
         }
-        return ResponseEntity.ok(sales.stream().map(this::toSaleResponse).toList());
+        return ResponseEntity.ok(sales.stream().map(PosController::toSaleResponse).toList());
     }
 
     @GetMapping("/sales/{id}/receipt")
@@ -211,7 +211,7 @@ public class PosController {
         );
     }
 
-    private PosDto.PosSaleResponse toSaleResponse(PosSale s) {
+    static PosDto.PosSaleResponse toSaleResponse(PosSale s) {
         List<PosDto.PosSaleItemResponse> items = s.getItems().stream().map(i ->
                 new PosDto.PosSaleItemResponse(
                         i.getId(), i.getSkuId(), i.getSkuCode(), i.getTitle(),

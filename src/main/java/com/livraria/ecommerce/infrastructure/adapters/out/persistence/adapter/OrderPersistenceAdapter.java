@@ -1,5 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
@@ -26,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -80,6 +83,21 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
     public List<Order> findAllByTenantId(UUID tenantId, int page, int size) {
         return orderRepository.findAllByTenantIdOrderByCreatedAtDesc(tenantId, PageRequest.of(page, size))
                 .stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Order> findAllByIds(UUID tenantId, Collection<UUID> ids) {
+        return ids.isEmpty() ? List.of()
+                : orderRepository.findAllByTenantIdAndIdIn(tenantId, ids).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HistoryPage<Order, OrderStatus> findAwaitingInvoice(UUID tenantId, Collection<UUID> companyIds, PageSlice slice) {
+        var page = orderRepository.findAwaitingInvoice(tenantId, companyIds == null,
+                companyIds == null ? List.of() : companyIds, PageRequest.of(slice.page(), slice.size()));
+        return new HistoryPage<>(page.map(this::toDomain).getContent(), page.getTotalElements(), Map.of());
     }
 
     @Override
