@@ -66,6 +66,13 @@ Ambiente local imitando **uma** instância de produção: 2 núcleos, heap de 1.
 | Vitrine inteira, 1 por vez | 2,75 s | 3,05 s | 0 |
 | Vitrine inteira, 5 simultâneas | 5,87 s | 7,25 s | 0 |
 
+**Produção, depois da correção** (mesmos 366 livros, poucas requisições com `curl`)
+
+| Teste | Antes | Depois |
+|---|---|---|
+| Vitrine inteira, 1 por vez (mediana) | 2,75 s | 0,41 s |
+| Vitrine inteira, 5 simultâneas (mediana) | 5,87 s | 0,52 s |
+
 **Compra disputada** (pagamento simulado, local)
 
 | Clientes | Exemplares | Vendidos | Saldo final | Erros |

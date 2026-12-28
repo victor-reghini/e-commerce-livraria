@@ -7,7 +7,7 @@ Cobertura: **448 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
-## [Não lançado] - 2026-12-28 (Vitrine rápida, número de pedido, limite de conexões e testes de carga)
+## [2026-12-28] (Vitrine rápida, número de pedido, limite de conexões e testes de carga)
 
 > Migration `V20` (tabela nova, compatível com a versão anterior). Não depende do frontend.
 
