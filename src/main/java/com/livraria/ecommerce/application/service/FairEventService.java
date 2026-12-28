@@ -543,6 +543,7 @@ public class FairEventService {
         UUID tenantId = getTenantId();
         FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
 
+        deviationRepository.lock(tenantId, deviationId); // o segundo clique espera aqui e não encontra mais o extravio
         FairEventDeviationJpaEntity dev = deviationRepository.findByIdAndEventId(deviationId, ev.getId())
                 .orElseThrow(() -> new EntityNotFoundException("Registro de extravio não encontrado", deviationId));
 

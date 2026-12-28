@@ -4,6 +4,7 @@ import com.livraria.ecommerce.application.dto.stock.FairEventDto;
 import com.livraria.ecommerce.application.service.FairEventDayService;
 import com.livraria.ecommerce.application.service.FairEventService;
 import com.livraria.ecommerce.domain.exception.BusinessException;
+import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.company.Company;
 import com.livraria.ecommerce.domain.model.company.TaxRegime;
 import com.livraria.ecommerce.domain.model.stock.FairEventStatus;
@@ -15,6 +16,7 @@ import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
+import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventDeviationJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
@@ -35,6 +37,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -45,6 +48,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -267,5 +271,58 @@ class FairEventServiceTest {
 
         assertThrows(BusinessException.class, () -> fairEventService.removeProduct(eventId, skuId, userId));
         verifyNoInteractions(stockRepository);
+    }
+
+    @Test
+    @DisplayName("Estornar extravio reserva o registro antes de ler e só depois reserva o estoque")
+    void deleteDeviationLocksDeviationBeforeStock() {
+        UUID eventId = UUID.randomUUID();
+        FairEventDeviationJpaEntity dev = deviation(eventId);
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(activeEvent(eventId)));
+        when(companyRepository.findById(eventCompanyId)).thenReturn(Optional.of(CompanyJpaEntity.builder()
+                .id(eventCompanyId).tenantId(tenantId).code("EVT-FEIRA").name("Feira").build()));
+        when(deviationRepository.findByIdAndEventId(dev.getId(), eventId)).thenReturn(Optional.of(dev));
+        when(stockRepository.getPhysicalStock(tenantId, eventCompanyId, skuId)).thenReturn(8);
+
+        fairEventService.deleteDeviation(eventId, dev.getId(), userId);
+
+        InOrder order = inOrder(deviationRepository, stockRepository);
+        order.verify(deviationRepository).lock(tenantId, dev.getId());
+        order.verify(deviationRepository).findByIdAndEventId(dev.getId(), eventId);
+        order.verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));
+        order.verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 10);
+        order.verify(deviationRepository).delete(dev);
+    }
+
+    @Test
+    @DisplayName("Estorno repetido: o extravio apagado durante a espera responde não encontrado e não mexe no estoque")
+    void repeatedDeleteDeviationAnswersNotFound() {
+        UUID eventId = UUID.randomUUID();
+        FairEventDeviationJpaEntity dev = deviation(eventId);
+        AtomicReference<FairEventDeviationJpaEntity> row = new AtomicReference<>(dev);
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(activeEvent(eventId)));
+        when(deviationRepository.findByIdAndEventId(dev.getId(), eventId)).thenAnswer(i -> Optional.ofNullable(row.get()));
+        when(deviationRepository.lock(tenantId, dev.getId())).thenAnswer(i -> {
+            row.set(null); // a outra chamada terminou enquanto esta esperava
+            return Optional.empty();
+        });
+
+        EntityNotFoundException ex = assertThrows(EntityNotFoundException.class,
+                () -> fairEventService.deleteDeviation(eventId, dev.getId(), userId));
+
+        assertTrue(ex.getMessage().contains("Registro de extravio não encontrado"));
+        verifyNoInteractions(stockRepository, movementRepository);
+        verify(deviationRepository, never()).delete(any());
+    }
+
+    private FairEventJpaEntity activeEvent(UUID eventId) {
+        return FairEventJpaEntity.builder()
+                .id(eventId).tenantId(tenantId).companyId(eventCompanyId).name("Feira").status("ATIVO").build();
+    }
+
+    private FairEventDeviationJpaEntity deviation(UUID eventId) {
+        return FairEventDeviationJpaEntity.builder()
+                .id(UUID.randomUUID()).tenantId(tenantId).eventId(eventId).skuId(skuId)
+                .quantity(2).description("Sumiu").createdAt(Instant.now()).build();
     }
 }

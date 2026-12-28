@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **409 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **411 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -21,7 +21,7 @@ Cobertura: **409 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - As vendas são carregadas em bloco. Com 3.000 vendas, em teste local, a lista de eventos caiu de 19 s para 0,3 s e o detalhe, de 3,3 s para 0,9 s.
 
 **Verificado**
-- 409 testes unitários. Eventos de 3.000 e 10.000 vendas em banco real, comparados com a soma calculada à parte; na versão anterior, o fechamento de 3.000 vendas gravava R$ 38.640 em vez de R$ 232.080. Regressão de estoque, turno, conferência diária, `smoke-api` e `smoke-pagamento`.
+- 411 testes unitários. Eventos de 3.000 e 10.000 vendas em banco real, comparados com a soma calculada à parte; na versão anterior, o fechamento de 3.000 vendas gravava R$ 38.640 em vez de R$ 232.080. Regressão de estoque, turno, conferência diária, `smoke-api` e `smoke-pagamento`.
 
 **Conhecido**
 - O detalhe do evento devolve todas as vendas de uma vez: com 10.000, são 5 MB antes da compressão e cerca de 2 s.
@@ -40,6 +40,7 @@ Cobertura: **409 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Dois cancelamentos simultâneos da mesma venda não devolvem mais o estoque em dobro.
 - Vendas simultâneas do mesmo livro, em caixas diferentes ou entre o PDV e a loja online, baixam tudo o que foi vendido e não passam do saldo. Vale também para transferências, eventos, doações e venda a prazo.
 - Clicar mais de uma vez em despachar transferência, conciliar conferência ou estornar extravio não repete o movimento.
+- Estornar o mesmo extravio em chamadas simultâneas não responde mais erro 500: a primeira conclui e as outras recebem "Registro de extravio não encontrado".
 - Vendas offline: cada uma é gravada sozinha. Uma recusada não deixa nada pela metade nem atrapalha as outras.
 - Conferência cega sem transferência: o esperado agora é o saldo do sistema. Antes era zero, e a conciliação somava ao estoque tudo o que foi bipado.
 - Conferência cega de uma transferência: o que já faltou no recebimento ou já foi vendido não é descontado de novo. A transferência precisa ter sido recebida pela mesma unidade.
@@ -47,7 +48,7 @@ Cobertura: **409 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Registrar extravio em um evento não apaga mais do saldo os livros reservados.
 
 **Verificado**
-- 408 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
+- 410 testes unitários. Roteiros com banco real, com até 60 operações simultâneas, na versão anterior e na nova; `smoke-api` e `smoke-pagamento`.
 
 **Conhecido**
 - Os saldos que já ficaram errados não são recalculados: confira o estoque físico e ajuste.

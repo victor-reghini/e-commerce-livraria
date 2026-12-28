@@ -1569,7 +1569,7 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - Problema: cada fluxo lia o saldo, calculava e gravava. Duas vendas ao mesmo tempo liam o mesmo valor e uma das baixas se perdia.
 - Regra: antes de conferir ou alterar o estoque, reserve de uma vez todas as linhas da operação com `StockRepositoryPort.lockStock` (ou `SpringDataStockItemRepository.lockForUpdate`). A reserva (`SELECT … FOR UPDATE`) vale até o fim da transação e relê o saldo.
 - As linhas são reservadas sempre na ordem filial, SKU. Assim, duas vendas com os mesmos livros em ordem trocada não travam uma à outra. **Todo fluxo novo que mexe em estoque precisa seguir essa regra.**
-- Ordem das travas: venda, evento, turno, estoque. Pedido, transferência e conferência cega também são reservados antes do estoque; por isso o segundo clique em despachar ou conciliar é recusado.
+- Ordem das travas: venda, evento, turno, estoque. Pedido, transferência, conferência cega e extravio também são reservados antes do estoque; por isso o segundo clique em despachar, conciliar ou estornar é recusado.
 - `syncOfflineSales` abre uma transação por venda. Com o lote inteiro em uma só, dois aparelhos podiam travar um ao outro.
 - `StockItemJpaEntity` usa `@DynamicUpdate`: a importação de planilha, que grava um saldo absoluto, não desfaz uma reserva feita ao mesmo tempo. O saldo da planilha continua valendo sobre vendas feitas durante a importação.
 
