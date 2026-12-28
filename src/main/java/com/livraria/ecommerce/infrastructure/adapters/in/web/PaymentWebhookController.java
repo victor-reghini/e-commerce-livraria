@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -49,16 +50,18 @@ public class PaymentWebhookController {
                 .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
     }
 
-    @PostMapping("/pagarme")
+    @PostMapping({"/pagarme", "/pagarme/{storeId}"})
     @Operation(summary = "Endpoint assíncrono para eventos do Pagar.me V5 com garantia de idempotência",
             description = "Exige prova do segredo de webhook da loja: HMAC do corpo em X-Hub-Signature "
-                    + "(sha256=... ou sha1=...) ou Basic Auth com o segredo como senha. Sem isso responde 401.")
+                    + "(sha256=... ou sha1=...) ou Basic Auth com o segredo como senha. Sem isso responde 401. "
+                    + "O Pagar.me não envia X-Tenant-ID: a loja vai no endereço (/pagarme/{storeId}).")
     public ResponseEntity<Map<String, Object>> handlePagarmeWebhook(
+            @PathVariable(required = false) UUID storeId,
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @RequestHeader(value = "X-Hub-Signature", required = false) String signature,
             @Parameter(hidden = true) @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody String rawPayload) {
-        UUID tenantId = getTenantId(tenantIdHeader);
+        UUID tenantId = storeId != null ? storeId : getTenantId(tenantIdHeader);
         // O Pagar.me não envia X-Tenant-ID; sem isto o isolamento por loja (RLS) esconderia os pedidos.
         TenantContext.setTenantId(tenantId);
 

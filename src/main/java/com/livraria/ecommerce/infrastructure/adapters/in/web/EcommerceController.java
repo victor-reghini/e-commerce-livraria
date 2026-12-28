@@ -3,8 +3,10 @@ package com.livraria.ecommerce.infrastructure.adapters.in.web;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingQuote;
 import com.livraria.ecommerce.domain.exception.AuthenticationFailedException;
+import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
@@ -224,14 +226,21 @@ public class EcommerceController {
     }
 
     @PostMapping("/orders/{id}/cancel")
-    @Operation(summary = "Cancelar pedido e estornar estoque")
+    @Operation(summary = "Cancelar pedido, devolvendo o estoque e estornando no Pagar.me o que foi pago por ele")
     public ResponseEntity<EcommerceDto.OrderResponse> cancelOrder(
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
             @PathVariable UUID id,
             @Valid @RequestBody EcommerceDto.CancelOrderRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
-        assertCanAccess(ecommerceUseCase.getOrder(tenantId, id));
-        Order order = ecommerceUseCase.cancelOrder(tenantId, id, request.reason());
+        Order current = ecommerceUseCase.getOrder(tenantId, id);
+        assertCanAccess(current);
+        boolean customer = currentCustomerId() != null;
+        // Cancelar pedido pago devolve dinheiro: o cliente cancela sozinho só o que ainda não pagou
+        if (customer && current.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
+            throw new BusinessException("Este pedido não pode mais ser cancelado por aqui. Fale com a loja.");
+        }
+        Order order = ecommerceUseCase.cancelOrder(tenantId, id, request.reason(),
+                !customer && Boolean.TRUE.equals(request.refundedOutside()));
         return ResponseEntity.ok(toOrderResponse(order));
     }
 

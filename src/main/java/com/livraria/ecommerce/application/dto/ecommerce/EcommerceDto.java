@@ -185,7 +185,10 @@ public class EcommerceDto {
 
     public record CancelOrderRequest(
             @NotBlank(message = "Motivo do cancelamento é obrigatório")
-            String reason
+            String reason,
+
+            /** A loja já devolveu o dinheiro por fora: cancela sem estornar no Pagar.me. Só a equipe pode usar. */
+            Boolean refundedOutside
     ) {}
 
     public record PagarmeWebhookPayload(

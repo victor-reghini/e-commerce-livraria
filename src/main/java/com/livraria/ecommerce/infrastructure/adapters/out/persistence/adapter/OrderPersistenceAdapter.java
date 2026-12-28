@@ -170,6 +170,7 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                     .paymentMethod(p.getPaymentMethod().name())
                     .gateway(p.getGateway().name())
                     .gatewayTransactionId(p.getGatewayTransactionId())
+                    .gatewayChargeId(p.getGatewayChargeId())
                     .status(p.getStatus().name())
                     .amount(p.getAmount())
                     .installments(p.getInstallments())
@@ -208,25 +209,7 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                 i.getCfop()
         )).toList();
 
-        List<OrderPayment> domainPayments = paymentEntities.stream().map(p -> new OrderPayment(
-                p.getId(),
-                EcommercePaymentMethod.valueOf(p.getPaymentMethod()),
-                PaymentGateway.valueOf(p.getGateway()),
-                p.getGatewayTransactionId(),
-                PaymentStatus.valueOf(p.getStatus()),
-                p.getAmount(),
-                p.getInstallments(),
-                p.getPixQrCode(),
-                p.getPixCopiaCola(),
-                p.getBoletoBarcode(),
-                p.getBoletoUrl(),
-                p.getBoletoDueDate(),
-                p.getCardBrand(),
-                p.getCardLastFour(),
-                p.getCreatedAt(),
-                p.getUpdatedAt(),
-                p.getPaidAt()
-        )).toList();
+        List<OrderPayment> domainPayments = paymentEntities.stream().map(this::toDomain).toList();
 
         ShippingAddress address = null;
         if (entity.getShippingAddressStreet() != null || entity.getShippingAddressZipCode() != null) {
@@ -275,5 +258,30 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                 entity.getCanceledAt()
         );
     }
-}
 
+    private OrderPayment toDomain(OrderPaymentJpaEntity p) {
+        OrderPayment payment = new OrderPayment(
+                p.getId(),
+                EcommercePaymentMethod.valueOf(p.getPaymentMethod()),
+                PaymentGateway.valueOf(p.getGateway()),
+                p.getGatewayTransactionId(),
+                PaymentStatus.valueOf(p.getStatus()),
+                p.getAmount(),
+                p.getInstallments(),
+                p.getPixQrCode(),
+                p.getPixCopiaCola(),
+                p.getBoletoBarcode(),
+                p.getBoletoUrl(),
+                p.getBoletoDueDate(),
+                p.getCardBrand(),
+                p.getCardLastFour(),
+                p.getCreatedAt(),
+                p.getUpdatedAt(),
+                p.getPaidAt()
+        );
+        if (p.getGatewayChargeId() != null) {
+            payment.linkGateway(null, p.getGatewayChargeId());
+        }
+        return payment;
+    }
+}
