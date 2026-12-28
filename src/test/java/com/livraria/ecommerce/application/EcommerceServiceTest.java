@@ -4,6 +4,7 @@ import com.livraria.ecommerce.domain.exception.BusinessException;
 import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.application.service.EcommerceService;
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
@@ -284,6 +285,20 @@ class EcommerceServiceTest {
 
         assertThat(order.getTotalAmount()).isEqualByComparingTo("75.00"); // 2 x 30,00 + PAC 15,00
         assertThat(order.getItems().getFirst().getUnitPrice()).isEqualByComparingTo("30.00");
+    }
+
+    @Test
+    @DisplayName("Promoção fora do período não é cobrada, nem no carrinho nem no checkout")
+    void checkoutIgnoresPromotionOutsidePeriod() {
+        EcommerceDto.CheckoutRequest request = promotionalCheckout(ShippingService.PAC, "115.0");
+        SkuJpaEntity sku = skuRepository.findById(skuId).orElseThrow();
+        sku.setPromotionEndsOn(Promotion.today().minusDays(1));
+        when(pagarmeGateway.processPix(any(), any(), any(), any(), any(), any()))
+                .thenReturn(PaymentTransactionResult.pix("tx", new BigDecimal("115.00"), "qr", "cc"));
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(ecommerceService.getOrCreateCart(tenantId, "sess_1", null).calculateSubtotal()).isEqualByComparingTo("100.00");
+        assertThat(ecommerceService.checkout(tenantId, null, request).getTotalAmount()).isEqualByComparingTo("115.00");
     }
 
     @Test

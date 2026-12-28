@@ -81,6 +81,7 @@ public class CatalogDto {
             Double width,
             Double depth,
             @NotNull @PositiveOrZero BigDecimal price,
+            /** Nulo mantém a promoção atual; zero encerra. Ver Sku.updateDetails. */
             BigDecimal promotionalPrice,
             BigDecimal costPrice,
             String ncm,
@@ -209,6 +210,7 @@ public class CatalogDto {
             int weightGrams,
             Dimensions dimensions,
             BigDecimal price,
+            /** Só quando está em vigor hoje; promoção agendada não aparece na loja. */
             BigDecimal promotionalPrice,
             BigDecimal costPrice,
             String ncm,

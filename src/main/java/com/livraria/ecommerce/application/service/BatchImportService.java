@@ -1,7 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
-import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.catalog.Author;
 import com.livraria.ecommerce.domain.model.catalog.AuthorRole;
 import com.livraria.ecommerce.domain.model.catalog.BindingType;
@@ -19,17 +18,6 @@ import com.livraria.ecommerce.domain.port.out.ProductRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PublisherRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.SkuRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVRecord;
-import org.apache.poi.ss.usermodel.Cell;
-import org.apache.poi.ss.usermodel.CellType;
-import org.apache.poi.ss.usermodel.DateUtil;
-import org.apache.poi.ss.usermodel.FormulaError;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
-import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -37,15 +25,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -60,9 +43,6 @@ public class BatchImportService implements BatchImportUseCase {
 
     private static final List<String> PRICE_COLUMNS = List.of("preco_de_capa", "preco_capa", "preco", "price", "valor");
     private static final List<String> COST_COLUMNS = List.of("custo", "cost", "preco_custo");
-
-    /** Chave interna (nunca gerada por normalizeKey) com o motivo de a linha inteira ser recusada. */
-    private static final String ROW_ERROR_KEY = "#erro";
 
     // Milhar só vale em grupos exatos de 3 dígitos, sem zero à esquerda: "1.234" é 1234, "0.500" não é 500.
     private static final Pattern BR_THOUSANDS = Pattern.compile("[1-9]\\d{0,2}(\\.\\d{3})+(,\\d{1,2})?");
@@ -97,7 +77,7 @@ public class BatchImportService implements BatchImportUseCase {
     @Override
     public CatalogDto.BatchImportResult importSpreadsheet(UUID tenantId, UUID companyId, InputStream inputStream, String fileName) {
         long startTime = System.currentTimeMillis();
-        List<Map<String, String>> rows = parseSpreadsheet(inputStream, fileName);
+        List<SpreadsheetReader.SheetRow> rows = SpreadsheetReader.read(inputStream, fileName).rows();
 
         int totalProcessed = rows.size();
         int successCount = 0;
@@ -109,11 +89,11 @@ public class BatchImportService implements BatchImportUseCase {
         // Process in chunks of 500
         for (int i = 0; i < rows.size(); i += CHUNK_SIZE) {
             int toIndex = Math.min(i + CHUNK_SIZE, rows.size());
-            List<Map<String, String>> chunk = rows.subList(i, toIndex);
+            List<SpreadsheetReader.SheetRow> chunk = rows.subList(i, toIndex);
 
-            for (int j = 0; j < chunk.size(); j++) {
-                int rowNumber = i + j + 2; // +1 for 0-index, +1 for header row
-                Map<String, String> rowData = chunk.get(j);
+            for (SpreadsheetReader.SheetRow row : chunk) {
+                int rowNumber = row.line();
+                Map<String, String> rowData = row.values();
                 String skuCode = rowData.getOrDefault("sku", "N/A");
                 String title = rowData.getOrDefault("titulo", "N/A");
 
@@ -143,8 +123,8 @@ public class BatchImportService implements BatchImportUseCase {
     }
 
     private void importSingleRow(UUID tenantId, UUID companyId, Map<String, String> data) {
-        if (data.containsKey(ROW_ERROR_KEY)) {
-            throw new IllegalArgumentException(data.get(ROW_ERROR_KEY));
+        if (data.containsKey(SpreadsheetReader.ROW_ERROR_KEY)) {
+            throw new IllegalArgumentException(data.get(SpreadsheetReader.ROW_ERROR_KEY));
         }
 
         String title = getRequiredField(data, "titulo", "title", "nome");
@@ -227,9 +207,9 @@ public class BatchImportService implements BatchImportUseCase {
             else if (normalized.contains("EBOOK") || normalized.contains("DIGITAL")) bindingType = BindingType.DIGITAL_EBOOK;
         }
 
-        Integer editionYear = (yearStr != null && !yearStr.isBlank()) ? parseIntSafe(yearStr) : null;
-        Integer pages = (pagesStr != null && !pagesStr.isBlank()) ? parseIntSafe(pagesStr) : null;
-        int weightGrams = (weightStr != null && !weightStr.isBlank()) ? parseIntSafe(weightStr) : 0;
+        Integer editionYear = (yearStr != null && !yearStr.isBlank()) ? parseWhole("Ano", yearStr) : null;
+        Integer pages = (pagesStr != null && !pagesStr.isBlank()) ? parseWhole("Páginas", pagesStr) : null;
+        int weightGrams = (weightStr != null && !weightStr.isBlank()) ? parseWhole("Peso", weightStr.replaceFirst("(?i)\\s*(g|gramas)$", "")) : 0;
 
         // ISBN validation
         String validIsbn = null;
@@ -256,7 +236,7 @@ public class BatchImportService implements BatchImportUseCase {
                     weightGrams > 0 ? weightGrams : sku.getWeightGrams(),
                     sku.getDimensions(),
                     price.compareTo(BigDecimal.ZERO) > 0 ? price : sku.getPrice(),
-                    sku.getPromotionalPrice(),
+                    sku.getPromotion().price(),
                     costPrice.compareTo(BigDecimal.ZERO) > 0 ? costPrice : sku.getCostPrice(),
                     ncm != null ? ncm : sku.getNcm(),
                     cfop != null ? cfop : sku.getCfop(),
@@ -295,134 +275,14 @@ public class BatchImportService implements BatchImportUseCase {
 
         // Stock quantity
         if (companyId != null && stockStr != null && !stockStr.isBlank()) {
-            int qty = parseIntSafe(stockStr);
+            int qty = parseWhole("Estoque", stockStr);
             stockRepository.setStockQuantity(tenantId, companyId, sku.getId(), qty);
         }
     }
 
-    private List<Map<String, String>> parseSpreadsheet(InputStream inputStream, String fileName) {
-        String lowerName = fileName != null ? fileName.toLowerCase() : "";
-        if (lowerName.endsWith(".csv")) {
-            return parseCsv(inputStream);
-        } else {
-            return parseExcel(inputStream);
-        }
-    }
-
-    private List<Map<String, String>> parseCsv(InputStream inputStream) {
-        List<Map<String, String>> result = new ArrayList<>();
-        try (InputStreamReader reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
-             CSVParser parser = new CSVParser(reader, CSVFormat.DEFAULT.withFirstRecordAsHeader().withIgnoreHeaderCase().withTrim())) {
-
-            for (CSVRecord record : parser) {
-                Map<String, String> row = new HashMap<>();
-                for (String header : record.getParser().getHeaderNames()) {
-                    row.put(normalizeKey(header), record.get(header));
-                }
-                // Preço 49,90 sem aspas vira duas colunas e desloca as seguintes.
-                for (int c = record.getParser().getHeaderNames().size(); c < record.size(); c++) {
-                    if (!record.get(c).isBlank()) {
-                        row.put(ROW_ERROR_KEY, "A linha tem mais colunas que o cabeçalho. "
-                                + "Valores com vírgula precisam de aspas no CSV: \"49,90\".");
-                        break;
-                    }
-                }
-                result.add(row);
-            }
-        } catch (Exception e) {
-            throw new BusinessException("Erro ao processar arquivo CSV: " + e.getMessage(), e);
-        }
-        return result;
-    }
-
-    private List<Map<String, String>> parseExcel(InputStream inputStream) {
-        List<Map<String, String>> result = new ArrayList<>();
-        try (Workbook workbook = WorkbookFactory.create(inputStream)) {
-            Sheet sheet = workbook.getSheetAt(0);
-            Iterator<Row> rowIterator = sheet.rowIterator();
-
-            if (!rowIterator.hasNext()) {
-                return result;
-            }
-
-            // Header row
-            Row headerRow = rowIterator.next();
-            Map<Integer, String> headerMap = new HashMap<>();
-            for (Cell cell : headerRow) {
-                String header = getCellValueAsString(cell);
-                if (header != null && !header.isBlank()) {
-                    headerMap.put(cell.getColumnIndex(), normalizeKey(header));
-                }
-            }
-
-            // Data rows
-            while (rowIterator.hasNext()) {
-                Row row = rowIterator.next();
-                Map<String, String> rowData = new HashMap<>();
-                boolean hasContent = false;
-
-                for (Map.Entry<Integer, String> entry : headerMap.entrySet()) {
-                    Cell cell = row.getCell(entry.getKey(), Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
-                    String val = getCellValueAsString(cell);
-                    // Fórmula de preço arrastada até linhas vazias não faz a linha contar como preenchida.
-                    hasContent |= val != null && !val.isBlank();
-                    if (PRICE_COLUMNS.contains(entry.getValue()) || COST_COLUMNS.contains(entry.getValue())) {
-                        val = getMoneyCellValue(cell, val);
-                    }
-                    if (val != null && !val.isBlank()) {
-                        rowData.put(entry.getValue(), val.trim());
-                    }
-                }
-
-                if (hasContent) {
-                    result.add(rowData);
-                }
-            }
-        } catch (Exception e) {
-            throw new BusinessException("Erro ao processar planilha Excel: " + e.getMessage(), e);
-        }
-        return result;
-    }
-
-    /** Número do Excel já tem valor exato: sai com duas casas para "1.234" não ser lido como milhar. */
-    private String getMoneyCellValue(Cell cell, String text) {
-        if (cell == null) return null;
-        CellType type = cell.getCellType() == CellType.FORMULA ? cell.getCachedFormulaResultType() : cell.getCellType();
-        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
-            return BigDecimal.valueOf(cell.getNumericCellValue()).setScale(2, RoundingMode.HALF_UP).toPlainString();
-        }
-        if (type == CellType.STRING) return cell.getStringCellValue();
-        if (type == CellType.ERROR) return FormulaError.forInt(cell.getErrorCellValue()).getString();
-        return text;
-    }
-
-    private String getCellValueAsString(Cell cell) {
-        if (cell == null) return null;
-        if (cell.getCellType() == CellType.STRING) {
-            return cell.getStringCellValue();
-        } else if (cell.getCellType() == CellType.NUMERIC) {
-            if (DateUtil.isCellDateFormatted(cell)) {
-                return cell.getDateCellValue().toString();
-            }
-            double val = cell.getNumericCellValue();
-            if (val == (long) val) {
-                return String.valueOf((long) val);
-            }
-            return String.valueOf(val);
-        } else if (cell.getCellType() == CellType.BOOLEAN) {
-            return String.valueOf(cell.getBooleanCellValue());
-        }
-        return null;
-    }
-
-    private String normalizeKey(String key) {
-        if (key == null) return "";
-        return Product.generateSlug(key).replace("-", "_").toLowerCase();
-    }
-
     private String getRequiredField(Map<String, String> data, String... aliases) {
         for (String alias : aliases) {
-            String val = data.get(normalizeKey(alias));
+            String val = data.get(SpreadsheetReader.normalizeKey(alias));
             if (val != null && !val.isBlank()) {
                 return val.trim();
             }
@@ -432,7 +292,7 @@ public class BatchImportService implements BatchImportUseCase {
 
     private String getOptionalField(Map<String, String> data, String... aliases) {
         for (String alias : aliases) {
-            String val = data.get(normalizeKey(alias));
+            String val = data.get(SpreadsheetReader.normalizeKey(alias));
             if (val != null && !val.isBlank()) {
                 return val.trim();
             }
@@ -462,12 +322,15 @@ public class BatchImportService implements BatchImportUseCase {
         return new BigDecimal(number).setScale(2, RoundingMode.HALF_UP);
     }
 
-    private int parseIntSafe(String val) {
-        try {
-            String cleaned = val.replaceAll("[^0-9]", "");
-            return Integer.parseInt(cleaned);
-        } catch (Exception e) {
-            return 0;
+    /** Número inteiro (estoque, ano, páginas, peso). Valor ilegível recusa a linha: virar 0 zeraria o estoque do livro. */
+    private int parseWhole(String column, String val) {
+        String text = val.strip();
+        if (BR_THOUSANDS.matcher(text).matches() && !text.contains(",")) {
+            text = text.replace(".", "");
         }
+        if (!text.matches("\\d{1,9}([.,]\\d{1,2})?")) {
+            throw new IllegalArgumentException(column + " inválido: \"" + val + "\". Use um número inteiro, sem letras.");
+        }
+        return new BigDecimal(text.replace(',', '.')).setScale(0, RoundingMode.HALF_UP).intValueExact();
     }
 }

@@ -3,7 +3,7 @@ package com.livraria.ecommerce.application.service;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
-import com.livraria.ecommerce.domain.model.catalog.Sku;
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.NfceGenerator;
 import com.livraria.ecommerce.domain.model.pos.NfceStatus;
@@ -474,7 +474,7 @@ public class PosService implements PosUseCase {
         if (eventPriceBySku != null && eventPriceBySku.containsKey(sku.getId())) {
             return eventPriceBySku.get(sku.getId());
         }
-        return Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice());
+        return sku.getCurrentPrice();
     }
 
     @Override
@@ -523,7 +523,9 @@ public class PosService implements PosUseCase {
             if (updatedSince != null
                     && sku.getUpdatedAt() != null
                     && sku.getUpdatedAt().isBefore(updatedSince)
-                    && !eventPriceBySku.containsKey(sku.getId())) {
+                    && !eventPriceBySku.containsKey(sku.getId())
+                    && sku.getCurrentPrice().compareTo(sku.getPromotion()
+                            .effectivePrice(sku.getPrice(), Promotion.dayOf(updatedSince))) == 0) {
                 continue;
             }
 
@@ -560,12 +562,15 @@ public class PosService implements PosUseCase {
                     sku.getIsbn(),
                     title,
                     effectivePrice,
-                    sku.getPromotionalPrice(),
+                    sku.getPromotion().activePrice(sku.getPrice()),
                     physicalStock,
                     availableStock,
                     sku.getPrice(),
                     eventPrice,
-                    coverUrl
+                    coverUrl,
+                    sku.getPromotionalPrice(),
+                    sku.getPromotionStartsOn(),
+                    sku.getPromotionEndsOn()
             ));
         }
 
