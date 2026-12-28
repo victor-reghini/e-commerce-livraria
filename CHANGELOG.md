@@ -7,7 +7,19 @@ Cobertura: **443 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
-## [Não lançado] - 2026-12-28 (Históricos completos em Pedidos, Fiscal e Orçamentos)
+## [Não lançado] - 2026-12-28 (Testes de carga)
+
+> Não muda a aplicação.
+
+**Novo**
+- `load-tests/`: roteiros k6 da navegação na loja, da compra disputada e das telas da equipe, com os resultados e as conclusões no `README.md` da pasta.
+
+**Removido**
+- `dump.rdb`, cópia do Redis local incluída por engano. Arquivos `*.rdb` agora são ignorados.
+
+---
+
+## [2026-12-28] (Históricos completos em Pedidos, Fiscal e Orçamentos)
 
 > Sem migration. Publicar **antes** do frontend. As rotas antigas não mudaram, então a tela já publicada continua funcionando.
 

@@ -555,6 +555,8 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
 - **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
   `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
   exporters de PostgreSQL, Redis, RabbitMQ e MinIO. Se o VPS inteiro cair, quem avisa é o **vigia externo** (§12.4).
+- **Capacidade medida em 28/12/2026:** a página do livro atende 40 acessos por segundo com folga; a vitrine inteira leva cerca de 3 s e é o
+  gargalo. Números e roteiros em `load-tests/README.md`.
 - **Spring Boot 4.2 / Java 21** (migrado em 26/12/2026). O `.trivyignore` está vazio. Próximo passo possível: Java 25 LTS.
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.

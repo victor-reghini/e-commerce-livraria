@@ -1,0 +1,68 @@
+# Testes de carga (k6)
+
+Medem quanto a API aguenta e se ela continua certa sob disputa. Não rodam no CI. Precisam do [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) 1.x.
+
+| Roteiro | O que faz | Onde rodar |
+|---|---|---|
+| `loja.js` | Navegação pública: vitrine, página do livro, busca e configuração | local; em produção, só com pouca carga |
+| `equipe.js` | Pedidos, Fiscal, Orçamentos, eventos e catálogo do PDV (só leitura) | local; em produção, só com pouca carga |
+| `compra.js` | Muitos clientes disputando o mesmo livro. **Cria produto, estoque e pedidos** | só local (recusa outro endereço) |
+
+```bash
+BASE_URL=http://localhost:8080 ROTA=vitrine VUS=5 TOTAL=40 k6 run loja.js
+```
+
+```bash
+BASE_URL=http://localhost:8080 CLIENTES=1000 ESTOQUE=300 k6 run compra.js
+```
+
+```bash
+BASE_URL=http://localhost:8080 EMAIL=<e-mail> SENHA=<senha> VUS=10 k6 run equipe.js
+```
+
+- `ROTA`: `vitrine`, `pagina`, `produto`, `busca`, `config` ou `navegacao` (padrão, mistura as outras: 10% vitrine).
+- Carga fechada: `VUS` conexões simultâneas dividem `TOTAL` requisições. Carga aberta: `TAXA` requisições por segundo durante `DURACAO`.
+- O k6 termina com erro se passar de 1% de falhas ou do p95 de `P95_MS` (padrão: 1.000 ms na loja e 2.000 ms na equipe).
+- Em produção, o limite por IP (`deploy/k8s/app/ingress.yaml`) responde 429 acima de 50 requisições por segundo.
+- **k6 na mesma máquina da API disputa CPU com ela.** Separe os núcleos (`taskset`) ou use outra máquina.
+
+## Resultados de 28/12/2026
+
+Ambiente local imitando **uma** instância de produção: 2 núcleos, heap de 1.075 MB e 15 conexões de banco, com PostgreSQL e Redis na mesma máquina e 874 livros ativos. Os números servem para comparar versões, não como promessa para a produção.
+
+| Teste | Vazão | Mediana | p95 | Falhas |
+|---|---|---|---|---|
+| Configuração, 100.000 requisições, 1.000 simultâneas¹ | 1.914/s | 0,44 s | 1,32 s | 0 |
+| Página do livro, 1.000 simultâneas | 316/s | 1,56 s | 5,65 s | 0 |
+| Página do livro, 2.000 simultâneas | 632/s | 2,09 s | 6,65 s | 0 |
+| Vitrine inteira, 5 simultâneas | 2/s | 2,28 s | 3,34 s | 0 |
+| Vitrine inteira, 20 simultâneas | 2,2/s | 8,87 s | 10,77 s | 0 |
+| Navegação misturada, 25 por segundo | 24/s | 0,01 s | 3,62 s | 0 |
+| Telas da equipe, 10 simultâneas (cerca de 16 mil vendas) | 32/s | 0,19 s | 0,80 s | 0 |
+
+¹ Com `SERVER_TOMCAT_MAX_CONNECTIONS=1000`; os demais, com a configuração de produção. A rodada de 1.000 veio antes da de 2.000, com a JVM ainda aquecendo.
+
+**Produção** (366 livros, medida de fora, pela internet)
+
+| Teste | Mediana | p95 | Falhas |
+|---|---|---|---|
+| Configuração, 1 por vez | 0,04 s | 0,06 s | 0 |
+| Página do livro, 40 por segundo | 0,06 s | 0,28 s | 0 |
+| Vitrine inteira, 1 por vez | 2,75 s | 3,05 s | 0 |
+| Vitrine inteira, 5 simultâneas | 5,87 s | 7,25 s | 0 |
+
+**Compra disputada** (pagamento simulado, local)
+
+| Clientes | Exemplares | Vendidos | Saldo final | Erros |
+|---|---|---|---|---|
+| 200 | 100 | 100 | 0 | 1 |
+| 1.000 | 300 | 300 | 0 | 19 |
+
+## Conclusões
+
+1. **O estoque resiste à disputa:** nunca vendeu mais nem menos do que havia.
+2. **A vitrine é o gargalo.** `GET /store/products` faz cerca de 18 comandos SQL por livro (6.623 para 366 livros), porque busca filial, item, imagens e saldo um a um. Falta buscar em bloco e guardar o resultado por alguns segundos.
+3. **Não há cache Redis no catálogo.** O Redis guarda a renovação de login, as tentativas de login e as cotações de frete.
+4. **Threads virtuais funcionam**, mas só movem a fila: o limite real são as 15 conexões de banco por instância.
+5. **Número de pedido repetido:** os erros da compra disputada vêm do sorteio de 4 dígitos por dia. O pedido não é criado e nada é cobrado, mas o cliente vê um erro e precisa repetir.
+6. **100.000 requisições ao mesmo tempo** não cabem em um servidor deste porte. O teste usou 100.000 requisições no total, com 1.000 simultâneas.

@@ -1637,6 +1637,11 @@ o **vigia externo** (`deploy/vigia/`, timer do systemd num servidor de casa) tes
 O `postgres-exporter` entra com o papel `metrics` (só `pg_monitor`), criado por um initContainer com senha aleatória. As métricas do MinIO não pedem senha, mas só são alcançáveis
 de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 
+### 5.6.1. Testes de carga (28/12/2026)
+- Roteiros k6 em `load-tests/`, fora do CI. Repita depois de mudar consulta de tela pública, pool de conexões ou limites do pod, e atualize a tabela de resultados.
+- As threads virtuais aceitam muitas requisições ao mesmo tempo, mas cada uma ainda espera uma das 15 conexões de banco da instância. Por isso, reduzir consultas por requisição rende mais do que aumentar threads.
+- O catálogo público ainda não usa o Redis como cache.
+
 ### 5.7. Decisões registradas
 | Decisão | Motivo |
 |---|---|
