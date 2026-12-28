@@ -3599,7 +3599,7 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
             <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Limite de login:</strong> 5 falhas em 15 min por e-mail e tenant → resposta <code>429</code> com <code>Retry-After</code>. Liberar antes: <code>redis-cli DEL auth:login-fail:&lt;tenant&gt;:&lt;email&gt;</code>.</li>
                 <li><strong>Swagger público</strong>, mas quase todos os endpoints exigem autenticação (apenas catálogo, carrinho/checkout, frete e webhooks são públicos).</li>
-                <li><strong>Webhook do Pagar.me:</strong> só aceita chamadas que provem o segredo da loja. Cadastre-o em <em>Admin → Pagamentos → Segredo do Webhook</em> e use o mesmo valor no Pagar.me. Sem segredo cadastrado, todo webhook é recusado (<code>401</code>). O pedido só é marcado como pago se o id da transação e o valor conferirem.</li>
+                <li><strong>Webhook do Pagar.me:</strong> só aceita chamadas que provem o segredo da loja. Cadastre-o em <em>Admin → Pagamentos → Senha do Webhook</em> e use o mesmo valor no Pagar.me. Sem segredo cadastrado, todo webhook é recusado (<code>401</code>). O pedido só é marcado como pago se o id da transação e o valor conferirem.</li>
                 <li><strong>Lojas (<code>/api/v1/tenants</code>):</strong> listar, criar e consultar lojas é só do SUPER_ADMIN, e nenhuma resposta traz chaves ou segredos.</li>
                 <li><strong>Erros do cliente</strong> respondem 4xx (400/405/415/429), nunca 500.</li>
                 <li><strong>Meus Pedidos:</strong> o cliente só acessa os próprios pedidos; ações logísticas/financeiras são só da equipe.</li>
