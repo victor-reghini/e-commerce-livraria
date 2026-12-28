@@ -842,6 +842,9 @@ Situações: *Em promoção*, *Agendada*, *Encerrada* (prazo acabou), *Sem promo
 O fechamento não altera o estoque: se um livro sumiu, registre o extravio na aba Produtos.
 
 ### 16.5 PDV e planilhas
+- **Fechamento do turno:** conte todo o dinheiro da gaveta, **com o fundo de troco** (na conferência diária do evento é o contrário). O sistema já desconta troco, sangrias e vendas canceladas.
+- **Cancelar uma venda:** o valor sai do turno em que ela foi feita. Se esse turno já fechou, sai do seu turno aberto; por isso, abra o turno antes de devolver dinheiro. Sem turno aberto, a devolução fica só na auditoria.
+- **Turnos fechados antes da correção de 28/12/2026** mantêm o valor esperado antigo, que podia sair maior que o certo.
 - **Modo claro/escuro do PDV:** botão no topo do PDV. Vale para aquele aparelho e navegador, inclusive depois de sair e entrar de novo.
 - **Preços na planilha:** pode usar 1234,56 ou R$ 1.234,56. No CSV, valor com vírgula vai entre aspas: "49,90". "1.234" é lido como mil duzentos e trinta e quatro reais. Linha com preço ilegível não entra e aparece na lista de falhas.
 - **Planilha de produtos:** o título da coluna de preço é "Preço de Capa". Planilhas antigas, com "preco", continuam funcionando.

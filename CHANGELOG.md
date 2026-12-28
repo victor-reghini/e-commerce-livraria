@@ -3,7 +3,25 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **400 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **404 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+
+---
+
+## [Não lançado] - 2026-12-28 (Valor esperado no turno do caixa)
+
+> Sem migration. **Antes de publicar, feche os turnos abertos com fundo de troco:** os abertos na versão anterior continuam contando o fundo duas vezes.
+
+**Corrigido**
+- O valor esperado no fechamento do turno saía maior que o certo: somava o fundo duas vezes, não descontava o troco e ignorava vendas canceladas. A trava da sangria usava o mesmo valor.
+- Trocar a forma de pagamento de uma venda na gestão do evento agora corrige o turno, se ele estiver aberto.
+- Vendas, suprimentos e cancelamentos simultâneos no mesmo turno não perdem mais lançamentos nem baixa de estoque, e uma venda durante o fechamento não reabre mais o turno.
+- Dois cancelamentos simultâneos da mesma venda não devolvem mais o estoque em dobro.
+
+**Verificado**
+- 404 testes unitários. Roteiro com banco real na versão anterior e na nova, com 30 operações simultâneas; `smoke-api` e `smoke-pagamento`.
+
+**Conhecido**
+- Dois turnos diferentes vendendo o mesmo livro ao mesmo tempo ainda podem baixar menos estoque que o vendido.
 
 ---
 

@@ -7,6 +7,7 @@ import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.NfceGenerator;
 import com.livraria.ecommerce.domain.model.pos.NfceStatus;
+import com.livraria.ecommerce.domain.model.pos.PaymentMethod;
 import com.livraria.ecommerce.domain.model.pos.PosSale;
 import com.livraria.ecommerce.domain.model.pos.PosSaleItem;
 import com.livraria.ecommerce.domain.model.pos.PosSalePayment;
@@ -144,16 +145,12 @@ public class PosService implements PosUseCase {
                 "Abertura de turno de caixa", new ArrayList<>(), Instant.now(), null, Instant.now(), Instant.now()
         );
 
-        if (initialBal.compareTo(BigDecimal.ZERO) > 0) {
-            shift.addSupply(initialBal, "Fundo de troco inicial", cashierId);
-        }
-
         return shiftRepository.save(shift);
     }
 
     @Override
     public CashShift supplyCash(UUID shiftId, BigDecimal amount, String reason, UUID operatorId) {
-        CashShift shift = getShiftById(shiftId);
+        CashShift shift = lockShift(shiftId);
 
         shift.addSupply(amount, reason, operatorId);
         CashShift saved = shiftRepository.save(shift);
@@ -170,7 +167,7 @@ public class PosService implements PosUseCase {
 
     @Override
     public CashShift bleedCash(UUID shiftId, BigDecimal amount, String reason, UUID operatorId) {
-        CashShift shift = getShiftById(shiftId);
+        CashShift shift = lockShift(shiftId);
 
         shift.addBleed(amount, reason, operatorId);
         CashShift saved = shiftRepository.save(shift);
@@ -187,7 +184,7 @@ public class PosService implements PosUseCase {
 
     @Override
     public CashShift closeShift(UUID shiftId, BigDecimal countedCash, String notes, UUID operatorId) {
-        CashShift shift = getShiftById(shiftId);
+        CashShift shift = lockShift(shiftId);
 
         shift.closeBlind(countedCash, notes);
         CashShift saved = shiftRepository.save(shift);
@@ -244,13 +241,16 @@ public class PosService implements PosUseCase {
         // 2. Resolução do turno de caixa
         CashShift shift;
         if (request.shiftId() != null) {
-            shift = getShiftById(request.shiftId());
+            shift = lockShift(request.shiftId());
             if (shift.getStatus() != ShiftStatus.ABERTO) {
                 throw new BusinessException("Não é possível realizar venda em um turno de caixa FECHADO.");
             }
         } else {
             shift = shiftRepository.findCurrentOpenShift(tenantId, request.companyId(), cashierId)
                     .orElseGet(() -> openShift(request.companyId(), BigDecimal.ZERO, cashierId));
+            if (!shiftRepository.lockIfOpen(tenantId, shift.getId())) {
+                throw new BusinessException("O turno de caixa acabou de ser fechado. Registre a venda novamente.");
+            }
         }
 
         CompanyJpaEntity company = companyRepository.findById(request.companyId())
@@ -347,10 +347,8 @@ public class PosService implements PosUseCase {
             }
         }
 
-        // 7. Registro dos pagamentos no turno de caixa
-        for (PosSalePayment payment : payments) {
-            shift.recordSalePayment(payment.getAmount(), payment.getPaymentMethod(), cashierId);
-        }
+        // 7. Registro dos pagamentos no turno de caixa, sem o troco devolvido ao cliente
+        recordPaymentChange(shift, Map.of(), sale.netPayments(), null, cashierId);
         shiftRepository.save(shift);
 
         return savedSale;
@@ -359,10 +357,21 @@ public class PosService implements PosUseCase {
     @Override
     public PosSale cancelSale(UUID saleId, String reason, UUID operatorId) {
         UUID tenantId = getTenantId();
+        saleRepository.lock(tenantId, saleId);
         PosSale sale = getSaleById(saleId);
         eventDayService.requireDayOpen(tenantId, sale.getCompanyId(), sale.getCreatedAt());
 
         sale.cancel();
+
+        // O dinheiro volta ao cliente agora: sai do turno da venda ou, se ele já fechou, do turno aberto de quem cancela
+        Optional<CashShift> refundShift = lockSaleShift(tenantId, sale)
+                .or(() -> shiftRepository.findCurrentOpenShift(tenantId, sale.getCompanyId(), operatorId)
+                        .filter(s -> shiftRepository.lockIfOpen(tenantId, s.getId())));
+        refundShift.ifPresent(shift -> {
+            recordPaymentChange(shift, sale.netPayments(), Map.of(),
+                    "Cancelamento da venda " + sale.getSaleNumber(), operatorId);
+            shiftRepository.save(shift);
+        });
 
         // Estorno no estoque físico (expandindo kits)
         for (PosSaleItem item : sale.getItems()) {
@@ -386,10 +395,45 @@ public class PosService implements PosUseCase {
                     "saleNumber", saved.getSaleNumber(),
                     "totalAmount", saved.getTotal(),
                     "reason", reason != null ? reason : "",
+                    "refundShift", refundShift.map(CashShift::getShiftNumber).orElse("fora do caixa: nenhum turno aberto"),
                     "operatorId", operatorId.toString()
             ));
         }
         return saved;
+    }
+
+    @Override
+    public void recordSaleEdit(PosSale before, PosSale after, UUID operatorId) {
+        lockSaleShift(getTenantId(), before).ifPresent(shift -> {
+            recordPaymentChange(shift, before.netPayments(), after.netPayments(),
+                    "Edição da venda " + before.getSaleNumber(), operatorId);
+            shiftRepository.save(shift);
+        });
+    }
+
+    private CashShift lockShift(UUID shiftId) {
+        shiftRepository.lockIfOpen(getTenantId(), shiftId);
+        return getShiftById(shiftId);
+    }
+
+    private Optional<CashShift> lockSaleShift(UUID tenantId, PosSale sale) {
+        return shiftRepository.lockIfOpen(tenantId, sale.getShiftId())
+                ? shiftRepository.findById(sale.getShiftId())
+                : Optional.empty();
+    }
+
+    /** Lança no turno só a diferença de cada forma de pagamento: o que entrou a mais ou o que foi devolvido. */
+    private static void recordPaymentChange(CashShift shift, Map<PaymentMethod, BigDecimal> before,
+                                            Map<PaymentMethod, BigDecimal> after, String refundReason, UUID operatorId) {
+        for (PaymentMethod method : PaymentMethod.values()) {
+            BigDecimal change = after.getOrDefault(method, BigDecimal.ZERO)
+                    .subtract(before.getOrDefault(method, BigDecimal.ZERO));
+            if (change.signum() > 0) {
+                shift.recordSalePayment(change, method, operatorId);
+            } else if (change.signum() < 0) {
+                shift.recordRefund(change.negate(), method, refundReason, operatorId);
+            }
+        }
     }
 
     @Override

@@ -30,6 +30,9 @@ public interface PosUseCase {
 
     PosSale cancelSale(UUID saleId, String reason, UUID operatorId);
 
+    /** Corrige o caixa depois de uma venda editada. Turno já fechado não muda. */
+    void recordSaleEdit(PosSale before, PosSale after, UUID operatorId);
+
     PosSale getSaleById(UUID saleId);
 
     List<PosSale> listSalesByShift(UUID shiftId);

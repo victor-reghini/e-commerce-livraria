@@ -91,6 +91,16 @@ public class CashShift {
         this.updatedAt = Instant.now();
     }
 
+    /** Devolução ao cliente: sai do caixa na mesma forma de pagamento em que entrou. */
+    public void recordRefund(BigDecimal amount, PaymentMethod method, String reason, UUID operatorId) {
+        ensureOpen();
+        this.movements.add(new CashMovement(
+                UUID.randomUUID(), tenantId, id, CashMovementType.ESTORNO,
+                amount, method, reason, operatorId, Instant.now()
+        ));
+        this.updatedAt = Instant.now();
+    }
+
     public void closeBlind(BigDecimal countedCash, String closeNotes) {
         ensureOpen();
         if (countedCash == null || countedCash.compareTo(BigDecimal.ZERO) < 0) {
@@ -105,6 +115,7 @@ public class CashShift {
         this.updatedAt = Instant.now();
     }
 
+    /** O fundo de abertura já está em {@code openingBalance}: não vira movimento, senão contaria duas vezes. */
     public BigDecimal calculateExpectedCashBalance() {
         BigDecimal balance = this.openingBalance;
         for (CashMovement m : movements) {

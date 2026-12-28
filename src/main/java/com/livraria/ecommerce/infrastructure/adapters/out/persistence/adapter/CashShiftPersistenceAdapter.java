@@ -20,7 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Component
 public class CashShiftPersistenceAdapter implements CashShiftRepositoryPort {
@@ -61,11 +63,16 @@ public class CashShiftPersistenceAdapter implements CashShiftRepositoryPort {
 
         CashShiftJpaEntity savedEntity = shiftRepository.save(entity);
 
-        // Delete existing movements if updating
-        movementRepository.deleteAll(movementRepository.findAllByShiftIdOrderByCreatedAtAsc(shift.getId()));
+        // Movimento de caixa nunca é alterado nem apagado: grava só os novos
+        Set<UUID> alreadySaved = movementRepository.findAllByShiftIdOrderByCreatedAtAsc(shift.getId()).stream()
+                .map(CashMovementJpaEntity::getId)
+                .collect(Collectors.toSet());
 
         List<CashMovementJpaEntity> movementEntities = new ArrayList<>();
         for (CashMovement m : shift.getMovements()) {
+            if (alreadySaved.contains(m.getId())) {
+                continue;
+            }
             movementEntities.add(CashMovementJpaEntity.builder()
                     .id(m.getId())
                     .tenantId(shift.getTenantId())
@@ -81,6 +88,12 @@ public class CashShiftPersistenceAdapter implements CashShiftRepositoryPort {
         movementRepository.saveAll(movementEntities);
 
         return findById(shift.getId()).orElse(shift);
+    }
+
+    @Override
+    @Transactional
+    public boolean lockIfOpen(UUID tenantId, UUID shiftId) {
+        return shiftRepository.lockIfOpen(tenantId, shiftId).isPresent();
     }
 
     @Override
