@@ -276,5 +276,33 @@ class BatchImportServiceTest {
 
         verify(skuRepository).save(any(Sku.class));
     }
-}
 
+    @Test
+    void shouldReadSemicolonCsvFromBrazilianExcel() {
+        String csv = "sku;titulo;autor;editora;categoria;preco de capa;estoque\nLIV-01;Ficções;Borges;Cia;Contos;1.234,56;1.200\n";
+
+        CatalogDto.BatchImportResult result = batchImportService.importSpreadsheet(tenantId, companyId,
+                new ByteArrayInputStream(csv.getBytes(java.nio.charset.Charset.forName("windows-1252"))), "livros.csv");
+
+        assertEquals(1, result.successCount(), () -> result.errors().toString());
+        verify(skuRepository).save(org.mockito.ArgumentMatchers.argThat((Sku sku) ->
+                sku.getPrice().compareTo(new BigDecimal("1234.56")) == 0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"estoque", "ano", "paginas", "peso"})
+    void shouldRejectUnreadableWholeNumberInsteadOfSavingZero(String column) {
+        String csv = "sku,titulo,autor,editora,categoria,preco," + column + "\n"
+                + "LIV-01,Clean Code,Autor,Editora,Geral,10.00,abc\n"
+                + "LIV-02,Refactoring,Autor,Editora,Geral,20.00,1.200\n";
+
+        CatalogDto.BatchImportResult result = batchImportService.importSpreadsheet(tenantId, companyId,
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)), "livros.csv");
+
+        assertEquals(1, result.failureCount());
+        assertTrue(result.errors().getFirst().errorMessage().contains("inválido: \"abc\""));
+        ArgumentCaptor<Sku> saved = ArgumentCaptor.forClass(Sku.class);
+        verify(skuRepository).save(saved.capture());
+        assertEquals("LIV-02", saved.getValue().getSkuCode());
+    }
+}

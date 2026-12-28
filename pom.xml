@@ -69,6 +69,12 @@
             <artifactId>spring-boot-starter-rabbitmq</artifactId>
         </dependency>
 
+        <!-- E-mail (SMTP opcional): espelho de orçamento e boleto da venda a prazo -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
         <!-- Database & Flyway -->
         <dependency>
             <groupId>org.postgresql</groupId>

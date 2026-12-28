@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -157,6 +158,11 @@ public class BatchImportService implements BatchImportUseCase {
             costPrice = parseMoney("Custo", costPriceStr);
         }
 
+        Integer editionYear = (yearStr != null && !yearStr.isBlank()) ? parseWhole("Ano", yearStr) : null;
+        Integer pages = (pagesStr != null && !pagesStr.isBlank()) ? parseWhole("Páginas", pagesStr) : null;
+        int weightGrams = (weightStr != null && !weightStr.isBlank()) ? parseWhole("Peso", weightStr.replaceFirst("(?i)\\s*(g|gramas)$", "")) : 0;
+        int qty = (stockStr != null && !stockStr.isBlank()) ? parseWhole("Estoque", stockStr) : 0;
+
         // Category resolution
         UUID categoryId = null;
         if (categoryName != null && !categoryName.isBlank()) {
@@ -207,9 +213,6 @@ public class BatchImportService implements BatchImportUseCase {
             else if (normalized.contains("EBOOK") || normalized.contains("DIGITAL")) bindingType = BindingType.DIGITAL_EBOOK;
         }
 
-        Integer editionYear = (yearStr != null && !yearStr.isBlank()) ? parseWhole("Ano", yearStr) : null;
-        Integer pages = (pagesStr != null && !pagesStr.isBlank()) ? parseWhole("Páginas", pagesStr) : null;
-        int weightGrams = (weightStr != null && !weightStr.isBlank()) ? parseWhole("Peso", weightStr.replaceFirst("(?i)\\s*(g|gramas)$", "")) : 0;
 
         // ISBN validation
         String validIsbn = null;
@@ -275,7 +278,6 @@ public class BatchImportService implements BatchImportUseCase {
 
         // Stock quantity
         if (companyId != null && stockStr != null && !stockStr.isBlank()) {
-            int qty = parseWhole("Estoque", stockStr);
             stockRepository.setStockQuantity(tenantId, companyId, sku.getId(), qty);
         }
     }

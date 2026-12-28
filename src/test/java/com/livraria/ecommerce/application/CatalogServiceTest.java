@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
 import com.livraria.ecommerce.application.service.CatalogService;
 import com.livraria.ecommerce.domain.exception.BusinessException;
@@ -314,5 +315,20 @@ class CatalogServiceTest {
         assertEquals(0, sku.getWeightGrams());
         assertEquals(Dimensions.zero(), sku.getDimensions());
     }
-}
 
+    @Test
+    @DisplayName("Download gratuito exige variação digital com arquivo; doação vale para livro físico, mas não para kit")
+    void distributionRules() {
+        Sku sku = mock(Sku.class);
+        UUID id = UUID.randomUUID();
+        when(skuRepository.findById(id)).thenReturn(Optional.of(sku));
+        when(sku.getBindingType()).thenReturn(BindingType.BROCHURA);
+        assertThrows(BusinessException.class, () -> catalogService.setSkuDistribution(id, SkuDistribution.DOWNLOAD_GRATUITO));
+
+        catalogService.setSkuDistribution(id, SkuDistribution.DOACAO);
+        verify(skuRepository).setDistribution(id, SkuDistribution.DOACAO);
+
+        when(sku.isBundle()).thenReturn(true);
+        assertThrows(BusinessException.class, () -> catalogService.setSkuDistribution(id, SkuDistribution.DOACAO));
+    }
+}

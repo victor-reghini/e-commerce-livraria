@@ -26,6 +26,8 @@ class ApiPermissionsTest {
     private static final Set<String> WITHOUT_PRE_AUTHORIZE = Set.of(
             "AuthController.*", "DocumentationController.*", "HealthCheckController.*", "StorefrontController.*",
             "PaymentWebhookController.*",
+            // Página do comprador, sem login: o acesso é pelo token do link, conferido pelo hash dentro do método
+            "StoreBudgetController.view", "StoreBudgetController.approve", "StoreBudgetController.reject",
             "EcommerceController.getCart", "EcommerceController.addItemToCart", "EcommerceController.updateCartItem",
             "EcommerceController.removeCartItem", "EcommerceController.clearCart", "EcommerceController.calculateShipping",
             "EcommerceController.checkout",

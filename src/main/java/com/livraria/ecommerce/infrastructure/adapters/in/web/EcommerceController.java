@@ -1,6 +1,8 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
+import com.livraria.ecommerce.application.service.BudgetMailService;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
@@ -10,6 +12,7 @@ import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.user.UserRole;
 import com.livraria.ecommerce.domain.port.in.EcommerceUseCase;
+import com.livraria.ecommerce.infrastructure.security.BranchAccess;
 import com.livraria.ecommerce.infrastructure.security.UserPrincipal;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.tenancy.TenantContext;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,6 +22,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -43,9 +47,11 @@ import java.util.UUID;
 public class EcommerceController {
 
     private final EcommerceUseCase ecommerceUseCase;
+    private final BudgetMailService budgetMail;
 
-    public EcommerceController(EcommerceUseCase ecommerceUseCase) {
+    public EcommerceController(EcommerceUseCase ecommerceUseCase, BudgetMailService budgetMail) {
         this.ecommerceUseCase = ecommerceUseCase;
+        this.budgetMail = budgetMail;
     }
 
     private UUID getTenantId(String headerTenantId) {
@@ -86,6 +92,18 @@ public class EcommerceController {
         if (customerId != null && !customerId.equals(order.getCustomerId())) {
             throw new EntityNotFoundException("Pedido não encontrado com ID: " + order.getId());
         }
+    }
+
+    /** Baixa, novo vencimento e cancelamento de venda a prazo mexem na trava de inadimplência: só o financeiro, na filial dele. */
+    private void requireFinancialForTermSale(Order order) {
+        if (!order.isTermSale()) {
+            return;
+        }
+        UserPrincipal principal = currentPrincipal();
+        if (principal != null && principal.getAuthorities().stream().noneMatch(a -> "FINANCIAL_VIEW".equals(a.getAuthority()))) {
+            throw new AccessDeniedException("Somente o financeiro pode alterar, dar baixa ou cancelar uma venda a prazo.");
+        }
+        BranchAccess.require(order.getOriginCompanyId());
     }
 
     @GetMapping("/cart")
@@ -211,7 +229,24 @@ public class EcommerceController {
             @Valid @RequestBody EcommerceDto.ShipOrderRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
         Order order = ecommerceUseCase.shipOrder(tenantId, id, request.trackingCode(), request.trackingUrl());
-        return ResponseEntity.ok(toOrderResponse(order));
+        // Venda a prazo: o boleto segue por e-mail junto com o envio, que já está gravado mesmo que o e-mail falhe
+        return ResponseEntity.ok(toOrderResponse(order, order.isTermSale() ? budgetMail.sendBoleto(tenantId, order) : null));
+    }
+
+    @PostMapping("/orders/{id}/boleto-email")
+    @Operation(summary = "Enviar de novo ao cliente o boleto de uma venda a prazo em aberto (devolve o texto quando o e-mail não sai)")
+    @PreAuthorize("!hasAuthority(\'ROLE_CUSTOMER\')")
+    public ResponseEntity<CorporateBudgetDto.EmailResponse> sendBoletoEmail(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @PathVariable UUID id) {
+        UUID tenantId = getTenantId(tenantIdHeader);
+        Order order = ecommerceUseCase.getOrder(tenantId, id);
+        BranchAccess.require(order.getOriginCompanyId());
+        CorporateBudgetDto.EmailResponse response = budgetMail.sendBoleto(tenantId, order);
+        if (response == null) {
+            throw new BusinessException("Este pedido não tem boleto a prazo em aberto.");
+        }
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/orders/{id}/deliver")
@@ -234,6 +269,7 @@ public class EcommerceController {
         UUID tenantId = getTenantId(tenantIdHeader);
         Order current = ecommerceUseCase.getOrder(tenantId, id);
         assertCanAccess(current);
+        requireFinancialForTermSale(current);
         boolean customer = currentCustomerId() != null;
         // Cancelar pedido pago devolve dinheiro: o cliente cancela sozinho só o que ainda não pagou
         if (customer && current.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
@@ -252,6 +288,7 @@ public class EcommerceController {
             @PathVariable UUID id,
             @RequestBody(required = false) GenerateBoletoRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
+        requireFinancialForTermSale(ecommerceUseCase.getOrder(tenantId, id));
         Order order = ecommerceUseCase.generateOrderBoleto(
                 tenantId,
                 id,
@@ -269,6 +306,7 @@ public class EcommerceController {
             @PathVariable UUID id,
             @RequestBody(required = false) ConfirmPaymentRequest request) {
         UUID tenantId = getTenantId(tenantIdHeader);
+        requireFinancialForTermSale(ecommerceUseCase.getOrder(tenantId, id));
         Order order = ecommerceUseCase.confirmOrderPayment(
                 tenantId,
                 id,
@@ -304,6 +342,10 @@ public class EcommerceController {
     }
 
     private EcommerceDto.OrderResponse toOrderResponse(Order order) {
+        return toOrderResponse(order, null);
+    }
+
+    private EcommerceDto.OrderResponse toOrderResponse(Order order, CorporateBudgetDto.EmailResponse boletoEmail) {
         List<EcommerceDto.OrderItemResponse> items = order.getItems().stream().map(i ->
                 new EcommerceDto.OrderItemResponse(
                         i.getId(),
@@ -359,7 +401,9 @@ public class EcommerceController {
                 order.getPaidAt(),
                 order.getShippedAt(),
                 order.getDeliveredAt(),
-                order.getCanceledAt()
+                order.getCanceledAt(),
+                order.getOrderType(),
+                boletoEmail
         );
     }
 }

@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.domain.port.out;
 
 import com.livraria.ecommerce.domain.model.catalog.Sku;
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 
 import java.util.List;
 import java.util.Optional;
@@ -15,6 +16,8 @@ public interface SkuRepositoryPort {
     List<Sku> findAllByProductId(UUID productId);
     List<Sku> findAllByIds(List<UUID> ids);
     void setActive(UUID id, boolean active);
+
+    void setDistribution(UUID id, SkuDistribution distribution);
     void deleteById(UUID id);
 }
 

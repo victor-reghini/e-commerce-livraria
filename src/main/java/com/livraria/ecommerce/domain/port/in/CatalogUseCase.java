@@ -9,6 +9,7 @@ import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.model.catalog.ProductImage;
 import com.livraria.ecommerce.domain.model.catalog.Publisher;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -45,6 +46,9 @@ public interface CatalogUseCase {
     Sku getSkuByBarcode(UUID tenantId, String barcode);
 
     Sku getSkuByIsbn(UUID tenantId, String isbn);
+
+    /** Define se a variação é vendida, doada mediante aprovação ou baixada de graça. */
+    void setSkuDistribution(UUID skuId, SkuDistribution distribution);
 
     void deleteSku(UUID skuId);
 

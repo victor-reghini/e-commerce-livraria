@@ -8,6 +8,7 @@ import org.apache.commons.csv.CSVRecord;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FormulaError;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -134,16 +135,19 @@ final class SpreadsheetReader {
             while (rowIterator.hasNext()) {
                 Row row = rowIterator.next();
                 Map<String, String> rowData = new HashMap<>();
+                boolean typed = false;
 
                 for (Map.Entry<Integer, String> entry : headerMap.entrySet()) {
                     Cell cell = row.getCell(entry.getKey(), Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
                     String val = cellValue(cell);
                     if (val != null && !val.isBlank()) {
                         rowData.put(entry.getValue(), val.trim());
+                        // Fórmula arrastada até linhas vazias não faz a linha contar como preenchida
+                        typed |= cell.getCellType() != CellType.FORMULA;
                     }
                 }
 
-                if (!rowData.isEmpty()) {
+                if (typed) {
                     result.add(new SheetRow(row.getRowNum() + 1, rowData));
                 }
             }
@@ -169,7 +173,7 @@ final class SpreadsheetReader {
             }
             case BOOLEAN -> String.valueOf(cell.getBooleanCellValue());
             // Fórmula com erro não pode passar por célula vazia
-            case ERROR -> "#ERRO";
+            case ERROR -> FormulaError.forInt(cell.getErrorCellValue()).getString();
             default -> null;
         };
     }

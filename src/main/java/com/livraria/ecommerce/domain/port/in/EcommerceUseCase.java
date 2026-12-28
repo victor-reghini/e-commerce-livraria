@@ -1,5 +1,7 @@
 package com.livraria.ecommerce.domain.port.in;
 
+import java.math.BigDecimal;
+import com.livraria.ecommerce.domain.model.ecommerce.DonationRequest;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
@@ -40,6 +42,9 @@ public interface EcommerceUseCase {
     boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId);
 
     List<Order> listOrdersByCustomer(UUID tenantId, UUID customerId);
+
+    /** Pedido de uma doação aprovada. Frete zero já nasce pago; senão, aguarda o boleto do frete. */
+    Order createDonationOrder(DonationRequest donation, BigDecimal shippingAmount);
 
     Order shipOrder(UUID tenantId, UUID orderId, String trackingCode, String trackingUrl);
 

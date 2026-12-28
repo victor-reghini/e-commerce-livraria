@@ -1,5 +1,8 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
+import com.livraria.ecommerce.domain.model.ecommerce.DonationRequest;
 import java.math.RoundingMode;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -78,6 +81,8 @@ public class EcommerceService implements EcommerceUseCase {
 
     /** Tempo para uma cobrança sem resposta aparecer no Pagar.me antes de ser dada como inexistente. */
     private static final Duration UNCONFIRMED_GRACE = Duration.ofMinutes(5);
+
+    private static final int DONATION_SHIPPING_DUE_DAYS = 7;
 
     private static final Logger log = LoggerFactory.getLogger(EcommerceService.class);
 
@@ -218,6 +223,10 @@ public class EcommerceService implements EcommerceUseCase {
         if (!sku.isActive() || !product.isActive()) {
             throw noLongerAvailable(List.of(product.getTitle()));
         }
+        if (sku.getDistribution() != null && sku.getDistribution() != SkuDistribution.VENDA) {
+            throw new BusinessException("\"" + product.getTitle() + "\" não é vendido: "
+                    + (sku.getDistribution() == SkuDistribution.DOACAO ? "solicite a doação" : "baixe de graça") + " na página do livro.");
+        }
 
         cart.addItem(sku.getId(), sku.getSkuCode(), product.getTitle(), quantity,
                 sku.getCurrentPrice());
@@ -337,6 +346,10 @@ public class EcommerceService implements EcommerceUseCase {
             throw new BusinessException("O carrinho está vazio. Se você acabou de confirmar uma compra, confira em Meus Pedidos antes de tentar de novo.");
         }
         requireSellable(cart);
+        // Trava de inadimplência. A mensagem não diz o motivo: qualquer visitante pode digitar o documento de outra pessoa.
+        if (!orderRepository.findOpenTermInvoices(tenantId, request.customerDocument()).isEmpty()) {
+            throw new BusinessException("Não foi possível concluir a compra para este CPF/CNPJ. Entre em contato com a loja.");
+        }
 
         // Determinar Empresa de Origem (Matriz de fulfillment e-commerce)
         CompanyJpaEntity fulfillmentCompany = companyRepository.findAllByTenantId(tenantId).stream()
@@ -584,7 +597,8 @@ public class EcommerceService implements EcommerceUseCase {
                     order.getOrderNumber());
             return;
         }
-        if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
+        // Venda a prazo é quitada depois do faturamento (ou do envio)
+        if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO && !order.hasOpenTermInvoice()) {
             log.info("Webhook {} ({}) ignorado: pedido {} está {}", eventId, eventType, order.getOrderNumber(), order.getStatus());
             return;
         }
@@ -820,6 +834,9 @@ public class EcommerceService implements EcommerceUseCase {
             int days = (dueDays != null && dueDays > 0) ? dueDays : 30;
             effectiveDueDate = today.plusDays(days);
         }
+        if (effectiveDueDate.isBefore(today)) {
+            throw new BusinessException("O vencimento do boleto não pode ser uma data passada.");
+        }
         OrderPayment pending = order.getPayments().stream()
                 .filter(p -> p.getStatus() == PaymentStatus.PENDENTE)
                 .findFirst()
@@ -881,9 +898,14 @@ public class EcommerceService implements EcommerceUseCase {
     @Override
     @Transactional
     public Order confirmOrderPayment(UUID tenantId, UUID orderId, String transactionId) {
-        Order order = getOrder(tenantId, orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .filter(o -> o.getTenantId().equals(tenantId))
+                .orElseThrow(() -> new BusinessException("Pedido não encontrado com ID: " + orderId));
         if (order.getStatus() == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível confirmar pagamento de pedido cancelado.");
+        }
+        if (order.getPaidAt() != null && order.getPayments().stream().noneMatch(p -> p.getStatus() == PaymentStatus.PENDENTE)) {
+            throw new BusinessException("O pagamento deste pedido já foi confirmado.");
         }
         if (order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO && order.getOriginCompanyId() != null) {
             releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
@@ -903,6 +925,39 @@ public class EcommerceService implements EcommerceUseCase {
             ));
         }
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public Order createDonationOrder(DonationRequest donation, BigDecimal shippingAmount) {
+        UUID tenantId = donation.tenantId();
+        for (StockDemand demand : expandStockDemands(donation.skuId(), donation.quantity(), donation.skuCode(), donation.productTitle())) {
+            int available = stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, donation.companyId(), demand.skuId())
+                    .map(s -> s.getQuantity() - s.getReservedQuantity()).orElse(0);
+            if (available < demand.quantity()) {
+                throw new BusinessException("Estoque insuficiente para doar: " + demand.label());
+            }
+        }
+        String ncm = skuRepository.findById(donation.skuId()).map(SkuJpaEntity::getNcm).orElse("4901.99.00");
+        OrderItem item = new OrderItem(UUID.randomUUID(), donation.skuId(), donation.skuCode(), donation.productTitle(),
+                donation.quantity(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, ncm, "5910");
+        String orderNumber = "PED-DOA-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                + "-" + String.format("%04d", ThreadLocalRandom.current().nextInt(1000, 9999));
+        Order order = Order.create(tenantId, orderNumber, donation.customerId(), donation.customerName(),
+                donation.customerEmail(), donation.customerDocument(), donation.customerPhone(), donation.companyId(),
+                BigDecimal.ZERO, shippingAmount, donation.shippingCarrier(), donation.shippingService(),
+                donation.shippingAddress(), List.of(item), donation.message());
+        order.classifyAs(OrderType.DOACAO);
+
+        boolean paid = order.getTotalAmount().signum() == 0;
+        if (paid) {
+            order.markAsPaid(null);
+            decrementStockForOrder(tenantId, donation.companyId(), order);
+        } else {
+            reserveStockForOrder(tenantId, donation.companyId(), order);
+        }
+        Order saved = orderRepository.save(order);
+        return paid ? saved : generateOrderBoleto(tenantId, saved.getId(), DONATION_SHIPPING_DUE_DAYS, null);
     }
 
     // --- Auxiliares de Estoque ---

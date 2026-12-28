@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
@@ -457,6 +458,26 @@ public class CatalogService implements CatalogUseCase {
             auditUseCase.recordEvent("SKU_UPDATE", "SKU", skuId.toString(), Map.of(
                     "skuCode", sku.getSkuCode(),
                     "active", active
+            ));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void setSkuDistribution(UUID skuId, SkuDistribution distribution) {
+        Sku sku = getSkuById(skuId);
+        if (distribution == SkuDistribution.DOWNLOAD_GRATUITO
+                && (sku.getBindingType() != BindingType.DIGITAL_EBOOK || sku.getEbookMetadata() == null)) {
+            throw new BusinessException("Para liberar o download gratuito, a variação precisa ser digital e já ter o arquivo enviado.");
+        }
+        if (distribution != SkuDistribution.VENDA && sku.isBundle()) {
+            throw new BusinessException("Kit não pode ser doado nem baixado. Marque os livros separadamente.");
+        }
+        skuRepository.setDistribution(skuId, distribution);
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent("SKU_UPDATE", "SKU", skuId.toString(), Map.of(
+                    "skuCode", sku.getSkuCode(),
+                    "distribution", distribution.name()
             ));
         }
     }

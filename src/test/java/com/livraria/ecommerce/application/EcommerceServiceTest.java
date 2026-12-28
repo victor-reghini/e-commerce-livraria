@@ -1,5 +1,9 @@
 package com.livraria.ecommerce.application;
 
+import java.time.LocalDate;
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
+import com.livraria.ecommerce.domain.model.ecommerce.DonationRequest;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import tools.jackson.databind.ObjectMapper;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
@@ -302,9 +306,8 @@ class EcommerceServiceTest {
         EcommerceDto.CheckoutRequest request = promotionalCheckout(ShippingService.PAC, "115.0");
         SkuJpaEntity sku = skuRepository.findById(skuId).orElseThrow();
         sku.setPromotionEndsOn(Promotion.today().minusDays(1));
-        when(pagarmeGateway.processPix(any(), any(), any(), any(), any(), any()))
+        when(pagarmeGateway.charge(any(), any(), any()))
                 .thenReturn(PaymentTransactionResult.pix("tx", new BigDecimal("115.00"), "qr", "cc"));
-        when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
         assertThat(ecommerceService.getOrCreateCart(tenantId, "sess_1", null).calculateSubtotal()).isEqualByComparingTo("100.00");
         assertThat(ecommerceService.checkout(tenantId, null, request).getTotalAmount()).isEqualByComparingTo("115.00");
@@ -317,7 +320,8 @@ class EcommerceServiceTest {
 
         assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("R$ 75,00");
-        verifyNoInteractions(pagarmeGateway, orderRepository);
+        verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(pagarmeGateway);
     }
 
     @Test
@@ -327,7 +331,8 @@ class EcommerceServiceTest {
 
         assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("frete");
-        verifyNoInteractions(pagarmeGateway, orderRepository);
+        verify(orderRepository, never()).save(any(Order.class));
+        verifyNoInteractions(pagarmeGateway);
     }
 
     @Test
@@ -440,11 +445,56 @@ class EcommerceServiceTest {
     void shouldPublishWhenPaymentIsConfirmedManually() {
         Order order = pendingPixOrder();
         reservedStock();
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
 
         ecommerceService.confirmOrderPayment(tenantId, order.getId(), null);
 
         verify(paymentEventPublisher).publishPaymentApproved(tenantId, order.getId());
+
+        // Segundo clique não gera outra baixa nem outra nota
+        assertThatThrownBy(() -> ecommerceService.confirmOrderPayment(tenantId, order.getId(), null))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("já foi confirmado");
+        verify(paymentEventPublisher, times(1)).publishPaymentApproved(tenantId, order.getId());
+    }
+
+    @Test
+    @DisplayName("Webhook quita a venda a prazo já enviada, sem baixar o estoque de novo")
+    void webhookSettlesTermSaleAfterShipping() {
+        Order order = Order.create(tenantId, "PED-FAT-1", null, "Escola", "e@email.com", "11222333000181", null, companyId,
+                BigDecimal.ZERO, BigDecimal.ZERO, null, null, null,
+                List.of(new com.livraria.ecommerce.domain.model.ecommerce.OrderItem(UUID.randomUUID(), skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"), BigDecimal.ZERO, new BigDecimal("50.00"), "49019900", "5102")), null);
+        order.addPayment(new OrderPayment(null, EcommercePaymentMethod.FATURAMENTO_A_PRAZO, null, "or_term", PaymentStatus.PENDENTE,
+                new BigDecimal("50.00"), 1, null, null, null, null, java.time.LocalDate.now().plusDays(30), null, null, null, null, null));
+        order.markAsInvoiced(null);
+        order.ship("BR123", null);
+        when(orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, Set.of("or_term"))).thenReturn(Optional.of(order));
+
+        ecommerceService.processPagarmeWebhook(tenantId, "ev_1", "order.paid", "{\"data\":{\"id\":\"or_term\",\"amount\":5000}}");
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.ENVIADO);
+        assertThat(order.hasOpenTermInvoice()).isFalse();
+        verify(orderRepository).save(order);
+        verifyNoInteractions(stockItemRepository, stockMovementRepository);
+    }
+
+    @Test
+    @DisplayName("Trava de inadimplência: CPF/CNPJ com boleto a prazo em aberto não compra na loja, e a mensagem não revela o motivo")
+    void checkoutBlockedByOpenTermInvoice() {
+        Cart cart = Cart.createNew(tenantId, "sess_1", null);
+        cart.addItem(skuId, "SKU-1", "Livro", 1, new BigDecimal("50.00"));
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(cart));
+        when(skuRepository.findSellableIds(any())).thenReturn(List.of(skuId));
+        when(orderRepository.findOpenTermInvoices(tenantId, "11.222.333/0001-81")).thenReturn(List.of(
+                new com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice(UUID.randomUUID(), "PED-FAT-1", BigDecimal.TEN, null)));
+        EcommerceDto.CheckoutRequest request = new EcommerceDto.CheckoutRequest("sess_1", "Escola", "e@email.com",
+                "11.222.333/0001-81", null, null, ShippingCarrier.CORREIOS, ShippingService.PAC, EcommercePaymentMethod.PIX,
+                null, null, null, null);
+
+        assertThatThrownBy(() -> ecommerceService.checkout(tenantId, null, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Entre em contato com a loja")
+                .hasMessageNotContaining("boleto");
+        verifyNoInteractions(pagarmeGateway);
     }
 
     private EcommerceDto.CheckoutRequest cardCheckout(StockItemJpaEntity stock, Cart cart) {
@@ -644,5 +694,63 @@ class EcommerceServiceTest {
         Order shipped = ecommerceService.shipOrder(tenantId, orderId, "SEDEX123", "http://rastreio");
         assertThat(shipped.getStatus()).isEqualTo(OrderStatus.ENVIADO);
         assertThat(shipped.getTrackingCode()).isEqualTo("SEDEX123");
+    }
+
+    private DonationRequest donation() {
+        return new DonationRequest(UUID.randomUUID(), tenantId, companyId, UUID.randomUUID(), "Ana", "ana@email.com", "52998224725",
+                null, skuId, "SKU-1", "Livro", 2, false, null, ShippingCarrier.CORREIOS, ShippingService.PAC, new BigDecimal("18.50"),
+                null, null, null, null, null, null, null);
+    }
+
+    private StockItemJpaEntity donationStock(int quantity) {
+        StockItemJpaEntity stock = StockItemJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId)
+                .companyId(companyId).skuId(skuId).quantity(quantity).reservedQuantity(0).build();
+        when(stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, skuId)).thenReturn(Optional.of(stock));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(SkuJpaEntity.builder().id(skuId).build()));
+        return stock;
+    }
+
+    @Test
+    @DisplayName("Doação com frete do cliente: cobra só o frete e reserva o estoque; com frete da loja, já segue para envio")
+    void donationOrderChargesOnlyFreight() {
+        StockItemJpaEntity stock = donationStock(10);
+        Order[] saved = new Order[1];
+        when(orderRepository.save(any(Order.class))).thenAnswer(i -> saved[0] = i.getArgument(0));
+        when(orderRepository.findById(any())).thenAnswer(i -> Optional.ofNullable(saved[0]));
+        when(orderRepository.findByIdForUpdate(any())).thenAnswer(i -> Optional.ofNullable(saved[0]));
+        when(pagarmeGateway.charge(any(), any(), any()))
+                .thenReturn(PaymentTransactionResult.boleto("tx_1", new BigDecimal("18.50"), "3419", "url", LocalDate.now().plusDays(7)));
+
+        Order charged = ecommerceService.createDonationOrder(donation(), new BigDecimal("18.50"));
+        assertThat(charged.getOrderType()).isEqualTo(OrderType.DOACAO);
+        assertThat(charged.getStatus()).isEqualTo(OrderStatus.AGUARDANDO_PAGAMENTO);
+        assertThat(charged.getTotalAmount()).isEqualByComparingTo("18.50");
+        assertThat(charged.getPayments()).hasSize(1);
+        assertThat(stock.getReservedQuantity()).isEqualTo(2);
+
+        Order free = ecommerceService.createDonationOrder(donation(), BigDecimal.ZERO);
+        assertThat(free.getStatus()).isEqualTo(OrderStatus.PAGO);
+        assertThat(free.getPayments()).isEmpty();
+        assertThat(stock.getQuantity()).isEqualTo(8);
+    }
+
+    @Test
+    @DisplayName("Doação sem estoque não vira pedido")
+    void donationNeedsStock() {
+        donationStock(1);
+        assertThatThrownBy(() -> ecommerceService.createDonationOrder(donation(), BigDecimal.ZERO))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Estoque insuficiente");
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Livro para doação ou download gratuito não entra no carrinho")
+    void donationIsNotSold() {
+        when(cartRepository.findGuestCartBySessionId(tenantId, "sess_1")).thenReturn(Optional.of(Cart.createNew(tenantId, "sess_1", null)));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(SkuJpaEntity.builder().id(skuId).productId(productId).active(true)
+                .price(BigDecimal.TEN).distribution(SkuDistribution.DOACAO).build()));
+        when(productRepository.findById(productId)).thenReturn(Optional.of(ProductJpaEntity.builder().title("Livro").active(true).build()));
+
+        assertThatThrownBy(() -> ecommerceService.addItemToCart(tenantId, "sess_1", null, skuId, 1)).hasMessageContaining("solicite a doação");
     }
 }

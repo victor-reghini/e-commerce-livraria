@@ -29,7 +29,7 @@ public class PaymentReconciliationJob {
     private static final String UNCONFIRMED_SQL = """
             SELECT DISTINCT p.order_id FROM order_payments p JOIN orders o ON o.id = p.order_id
             WHERE p.tenant_id = ? AND p.gateway = 'PAGARME' AND p.status = 'PENDENTE' AND p.gateway_transaction_id IS NULL
-              AND o.status IN ('AGUARDANDO_PAGAMENTO', 'FATURADO_A_PRAZO') AND p.created_at < now() - interval '1 minute'
+              AND o.status <> 'CANCELADO' AND p.created_at < now() - interval '1 minute'
             LIMIT 50
             """;
 

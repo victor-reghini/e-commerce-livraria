@@ -131,5 +131,8 @@ public class OrderJpaEntity {
 
     @Column(name = "canceled_at")
     private Instant canceledAt;
+
+    @Column(name = "order_type", length = 20)
+    private String orderType;
 }
 

@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.company.Address;
@@ -219,6 +220,11 @@ public class FiscalService implements FiscalUseCase {
                 .orElseThrow(() -> new EntityNotFoundException("Pedido não encontrado: " + orderId));
         if (order.getStatus() == OrderStatus.CANCELADO) {
             log.warn("NF-e automática ignorada: pedido {} foi cancelado", order.getOrderNumber());
+            return;
+        }
+        // Doação tem CFOP e valor próprios, que dependem do contador: a nota não sai sozinha
+        if (order.getOrderType() == OrderType.DOACAO) {
+            log.info("NF-e automática ignorada: pedido {} é uma doação", order.getOrderNumber());
             return;
         }
         // Nota rejeitada, cancelada ou em contingência exige decisão de uma pessoa

@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.dto.catalog;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import com.livraria.ecommerce.domain.model.catalog.AuthorRole;
 import com.livraria.ecommerce.domain.model.catalog.BindingType;
 import com.livraria.ecommerce.domain.model.catalog.BundleType;
@@ -223,7 +224,8 @@ public class CatalogDto {
             String coverUrl,
             List<ProductImageResponse> images,
             EbookMetadataResponse ebookMetadata,
-            List<AttachmentResponse> attachments
+            List<AttachmentResponse> attachments,
+            SkuDistribution distribution
     ) {
         /** Versão para respostas públicas: sem o preço de custo. */
         public SkuResponse withoutCost() {
@@ -231,7 +233,7 @@ public class CatalogDto {
                     id, tenantId, productId, skuCode, barcode, isbn, bindingType, editionYear, volume, pages,
                     catalogingSheetText, weightGrams, dimensions, price, promotionalPrice, null, ncm, cfop,
                     active, isBundle, isEbook, bundleItems, availableStock, coverUrl, images, ebookMetadata,
-                    attachments);
+                    attachments, distribution);
         }
     }
 
