@@ -3,6 +3,7 @@ package com.livraria.ecommerce.infrastructure.adapters.in.web;
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
 import com.livraria.ecommerce.application.dto.catalog.CatalogResponseMapper;
 import com.livraria.ecommerce.domain.model.catalog.Product;
+import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.domain.model.tenant.Tenant;
 import com.livraria.ecommerce.domain.port.in.CatalogUseCase;
 import com.livraria.ecommerce.domain.port.in.TenantUseCase;
@@ -68,7 +69,7 @@ public class StorefrontController {
             @RequestParam(defaultValue = "24") int size) {
         UUID tenantId = getTenantId(tenantIdHeader);
         List<Product> products = catalogUseCase.searchProducts(tenantId, query, categoryId, publisherId, true, page, size);
-        return ResponseEntity.ok(products.stream().map(p -> toProductResponse(p, tenantId)).toList());
+        return ResponseEntity.ok(toProductResponses(products, tenantId));
     }
 
     @GetMapping("/products/{slug}")
@@ -78,7 +79,7 @@ public class StorefrontController {
             @PathVariable String slug) {
         UUID tenantId = getTenantId(tenantIdHeader);
         Product product = catalogUseCase.getProductBySlug(tenantId, slug);
-        return ResponseEntity.ok(toProductResponse(product, tenantId));
+        return ResponseEntity.ok(toProductResponses(List.of(product), tenantId).getFirst());
     }
 
     @GetMapping("/search")
@@ -89,7 +90,7 @@ public class StorefrontController {
             @RequestParam(defaultValue = "10") int limit) {
         UUID tenantId = getTenantId(tenantIdHeader);
         List<Product> products = catalogUseCase.searchProducts(tenantId, q, null, null, true, 0, limit);
-        return ResponseEntity.ok(products.stream().map(p -> toProductResponse(p, tenantId)).toList());
+        return ResponseEntity.ok(toProductResponses(products, tenantId));
     }
 
     @GetMapping("/banners")
@@ -211,16 +212,17 @@ public class StorefrontController {
         return fallback;
     }
 
-    private CatalogDto.ProductResponse toProductResponse(Product product, UUID tenantId) {
+    private List<CatalogDto.ProductResponse> toProductResponses(List<Product> products, UUID tenantId) {
         UUID companyId = companyRepository.findAllByTenantId(tenantId).stream()
                 .filter(CompanyJpaEntity::isHeadquarters)
                 .findFirst()
                 .map(CompanyJpaEntity::getId)
                 .orElse(UUID.fromString("00000000-0000-0000-0000-000000000001"));
 
-        return CatalogResponseMapper.toProductResponse(
-                product,
-                sku -> catalogUseCase.calculateAvailableStock(tenantId, companyId, sku.getId())
-        ).withoutCost();
+        List<Sku> skus = products.stream().flatMap(p -> p.getSkus().stream()).toList();
+        Map<UUID, Integer> stock = catalogUseCase.calculateAvailableStock(tenantId, companyId, skus);
+        return products.stream()
+                .map(p -> CatalogResponseMapper.toProductResponse(p, sku -> stock.get(sku.getId())).withoutCost())
+                .toList();
     }
 }

@@ -42,7 +42,17 @@ Ambiente local imitando **uma** instância de produção: 2 núcleos, heap de 1.
 
 ¹ Com `SERVER_TOMCAT_MAX_CONNECTIONS=1000`; os demais, com a configuração de produção. A rodada de 1.000 veio antes da de 2.000, com a JVM ainda aquecendo.
 
-**Produção** (366 livros, medida de fora, pela internet)
+**Vitrine depois da correção** (mesmo ambiente local, com mais dados por livro: capas, autores e sinopse)
+
+| Teste | Antes | Depois |
+|---|---|---|
+| Comandos SQL para 366 livros | 6.623 | 22 |
+| Vitrine inteira, 5 simultâneas (mediana) | 2,28 s | 0,35 s |
+| Vitrine inteira, 20 simultâneas (mediana) | 8,87 s | 0,78 s |
+| Vitrine inteira, vazão com 20 simultâneas | 2,2/s | 23/s |
+| Navegação misturada (p95) | 3,62 s a 25/s | 0,07 s a 50/s |
+
+**Produção, antes da correção** (366 livros, medida de fora, pela internet)
 
 | Teste | Mediana | p95 | Falhas |
 |---|---|---|---|
@@ -61,8 +71,8 @@ Ambiente local imitando **uma** instância de produção: 2 núcleos, heap de 1.
 ## Conclusões
 
 1. **O estoque resiste à disputa:** nunca vendeu mais nem menos do que havia.
-2. **A vitrine é o gargalo.** `GET /store/products` faz cerca de 18 comandos SQL por livro (6.623 para 366 livros), porque busca filial, item, imagens e saldo um a um. Falta buscar em bloco e guardar o resultado por alguns segundos.
-3. **Não há cache Redis no catálogo.** O Redis guarda a renovação de login, as tentativas de login e as cotações de frete.
+2. **A vitrine era o gargalo.** `GET /store/products` fazia cerca de 18 comandos SQL por livro, porque buscava filial, item, imagens e saldo um a um. Corrigido com consultas em bloco (`ARCHITECTURE.md` §5.4.13).
+3. **Não há cache Redis no catálogo**, e com a correção acima ele não fez falta. O Redis guarda a renovação de login, as tentativas de login e as cotações de frete.
 4. **Threads virtuais funcionam**, mas só movem a fila: o limite real são as 15 conexões de banco por instância.
 5. **Número de pedido repetido:** os erros da compra disputada vêm do sorteio de 4 dígitos por dia. O pedido não é criado e nada é cobrado, mas o cliente vê um erro e precisa repetir.
 6. **100.000 requisições ao mesmo tempo** não cabem em um servidor deste porte. O teste usou 100.000 requisições no total, com 1.000 simultâneas.

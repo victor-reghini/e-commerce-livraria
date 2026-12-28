@@ -1606,6 +1606,11 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - **Limite:** os totais percorrem todas as vendas do período. Com 116 mil vendas, a página leva 0,85 s (0,41 s com um mês selecionado). Se passar de 1 s em produção, comece por um período padrão na tela.
 - **Nota cancelada:** nunca é alterada. Uma nova emissão cria outra nota, e as buscas por pedido ou venda devolvem a mais recente.
 
+### 5.4.13. Consultas em bloco no catálogo (28/12/2026)
+- **Regra:** ao montar uma lista, busque cada tabela uma vez, com `IN`, e distribua em memória. Nunca consulte dentro do laço dos produtos. `ProductPersistenceAdapterTest` falha se a quantidade de consultas crescer com a de livros.
+- `ProductPersistenceAdapter` e `SkuPersistenceAdapter` têm um único caminho para um ou vários registros. O saldo da lista vem de `CatalogUseCase.calculateAvailableStock(..., Collection<Sku>)`, que já soma os componentes dos kits.
+- **Sem cache, de propósito:** preço, promoção, saldo e desativação aparecem na hora. Se a vitrine voltar a pesar, o próximo passo é paginar na tela ou guardar a resposta por alguns segundos.
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR
@@ -1640,7 +1645,7 @@ de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 ### 5.6.1. Testes de carga (28/12/2026)
 - Roteiros k6 em `load-tests/`, fora do CI. Repita depois de mudar consulta de tela pública, pool de conexões ou limites do pod, e atualize a tabela de resultados.
 - As threads virtuais aceitam muitas requisições ao mesmo tempo, mas cada uma ainda espera uma das 15 conexões de banco da instância. Por isso, reduzir consultas por requisição rende mais do que aumentar threads.
-- O catálogo público ainda não usa o Redis como cache.
+- O catálogo público não usa cache: com as consultas em bloco, a resposta é rápida e sempre atual (§5.4.13).
 
 ### 5.7. Decisões registradas
 | Decisão | Motivo |

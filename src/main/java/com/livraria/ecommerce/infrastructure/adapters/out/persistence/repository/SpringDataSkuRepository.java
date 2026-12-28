@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,8 +21,8 @@ public interface SpringDataSkuRepository extends JpaRepository<SkuJpaEntity, UUI
     Optional<SkuJpaEntity> findByTenantIdAndSkuCode(UUID tenantId, String skuCode);
     Optional<SkuJpaEntity> findByTenantIdAndBarcode(UUID tenantId, String barcode);
     Optional<SkuJpaEntity> findByTenantIdAndIsbn(UUID tenantId, String isbn);
-    List<SkuJpaEntity> findAllByProductId(UUID productId);
-    List<SkuJpaEntity> findAllByIdIn(List<UUID> ids);
+    List<SkuJpaEntity> findAllByIdIn(Collection<UUID> ids);
+    List<SkuJpaEntity> findAllByProductIdInOrderByCreatedAtAscIdAsc(Collection<UUID> productIds);
 
     /** Dos SKUs informados, os que podem ser vendidos na loja: variação e produto ativos, e não reservados para doação ou download gratuito. */
     @Query("""

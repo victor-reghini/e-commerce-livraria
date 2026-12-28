@@ -255,6 +255,19 @@ class CatalogServiceTest {
         // Saldo disponível = min(10, 6) = 6
         int available = catalogService.calculateAvailableStock(tenantId, companyId, bundleSkuId);
         assertEquals(6, available);
+
+        // Em lote, com um livro sem saldo cadastrado: uma consulta para todos
+        Sku missing = new Sku(
+                UUID.randomUUID(), tenantId, UUID.randomUUID(), "SEM", null, null,
+                BindingType.OUTRO, null, null, null, null, 0,
+                Dimensions.zero(), BigDecimal.TEN, null, BigDecimal.ZERO, "4901.99.00", "5102", true,
+                Collections.emptyList(), null, Collections.emptyList(), Instant.now(), Instant.now()
+        );
+        when(stockRepository.findAvailableStockBySkuIds(tenantId, companyId, List.of(itemAId, itemBId, missing.getId())))
+                .thenReturn(Map.of(itemAId, 20, itemBId, 6));
+
+        assertEquals(Map.of(bundleSkuId, 6, missing.getId(), 0),
+                catalogService.calculateAvailableStock(tenantId, companyId, List.of(bundleSku, missing)));
     }
 
     @Test
