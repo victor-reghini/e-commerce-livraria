@@ -27,6 +27,7 @@ import com.livraria.ecommerce.domain.port.out.CashShiftRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.StockRepositoryPort.StockLevel;
 import com.livraria.ecommerce.domain.port.out.StockTransferRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.BundleItemJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
@@ -230,6 +231,11 @@ public class PosService implements PosUseCase {
 
     @Override
     public PosSale createSale(PosDto.CreateSaleRequest request, UUID cashierId) {
+        return createSale(request, cashierId, false);
+    }
+
+    /** @param alreadyMade venda feita sem internet: o cliente já levou o livro, então entra mesmo que ele tenha sido desativado depois. */
+    private PosSale createSale(PosDto.CreateSaleRequest request, UUID cashierId, boolean alreadyMade) {
         BranchAccess.require(request.companyId());
         UUID tenantId = getTenantId();
 
@@ -274,8 +280,12 @@ public class PosService implements PosUseCase {
             SkuJpaEntity sku = skuRepository.findById(itemReq.skuId())
                     .orElseThrow(() -> new EntityNotFoundException("SKU não encontrado: ", itemReq.skuId()));
 
-            String title = productRepository.findById(sku.getProductId())
-                    .map(ProductJpaEntity::getTitle).orElse(sku.getSkuCode());
+            Optional<ProductJpaEntity> product = productRepository.findById(sku.getProductId());
+            String title = product.map(ProductJpaEntity::getTitle).orElse(sku.getSkuCode());
+            if (!alreadyMade && !(sku.isActive() && product.map(ProductJpaEntity::isActive).orElse(true))) {
+                throw new BusinessException("'" + title + "' está desativado e não pode ser vendido. "
+                        + "Para vender, reative-o no Catálogo.");
+            }
 
             for (BundleDemand demand : expandBundleItems(sku.getId(), itemReq.quantity(), sku.getSkuCode())) {
                 requiredBySku.merge(demand.skuId(), demand.quantity(), Integer::sum);
@@ -515,10 +525,11 @@ public class PosService implements PosUseCase {
         UUID tenantId = getTenantId();
         Map<UUID, BigDecimal> eventPriceBySku = resolveEventPrices(tenantId, companyId);
 
-        Map<UUID, String> titleByProductId = new HashMap<>();
+        Map<UUID, ProductJpaEntity> productById = new HashMap<>();
         for (ProductJpaEntity prod : productRepository.findAll()) {
-            titleByProductId.put(prod.getId(), prod.getTitle());
+            productById.put(prod.getId(), prod);
         }
+        Map<UUID, StockLevel> stockBySku = stockRepository.findStockByCompany(tenantId, companyId);
 
         Map<UUID, String> coverBySkuId = new HashMap<>();
         Map<UUID, String> coverByProductId = new HashMap<>();
@@ -548,10 +559,12 @@ public class PosService implements PosUseCase {
         List<PosDto.OfflineCatalogItem> catalogItems = new ArrayList<>();
 
         for (SkuJpaEntity sku : skus) {
-            if (!sku.getTenantId().equals(tenantId) || !sku.isActive()) {
+            if (!sku.getTenantId().equals(tenantId)) {
                 continue;
             }
+            ProductJpaEntity product = productById.get(sku.getProductId());
             if (updatedSince != null
+                    && (product == null || product.getUpdatedAt() == null || product.getUpdatedAt().isBefore(updatedSince))
                     && sku.getUpdatedAt() != null
                     && sku.getUpdatedAt().isBefore(updatedSince)
                     && !eventPriceBySku.containsKey(sku.getId())
@@ -560,21 +573,21 @@ public class PosService implements PosUseCase {
                 continue;
             }
 
-            String title = titleByProductId.computeIfAbsent(
-                    sku.getProductId(),
-                    id -> productRepository.findById(id).map(ProductJpaEntity::getTitle).orElse(sku.getSkuCode())
-            );
+            String title = product != null ? product.getTitle() : sku.getSkuCode();
+            boolean active = sku.isActive() && (product == null || product.isActive());
 
-            int physicalStock = stockRepository.getPhysicalStock(tenantId, companyId, sku.getId());
-            int availableStock = stockRepository.getAvailableStock(tenantId, companyId, sku.getId());
+            StockLevel level = stockBySku.getOrDefault(sku.getId(), StockLevel.NONE);
+            int physicalStock = level.physical();
+            int availableStock = level.available();
             List<BundleItemJpaEntity> bundleItems = bundleItemsByBundleSku.get(sku.getId());
             if (bundleItems != null && !bundleItems.isEmpty() && availableStock <= 0) {
                 int minAvail = Integer.MAX_VALUE;
                 int minPhys = Integer.MAX_VALUE;
                 for (BundleItemJpaEntity bi : bundleItems) {
                     int qty = Math.max(1, bi.getQuantity());
-                    minAvail = Math.min(minAvail, stockRepository.getAvailableStock(tenantId, companyId, bi.getItemSkuId()) / qty);
-                    minPhys = Math.min(minPhys, stockRepository.getPhysicalStock(tenantId, companyId, bi.getItemSkuId()) / qty);
+                    StockLevel itemLevel = stockBySku.getOrDefault(bi.getItemSkuId(), StockLevel.NONE);
+                    minAvail = Math.min(minAvail, itemLevel.available() / qty);
+                    minPhys = Math.min(minPhys, itemLevel.physical() / qty);
                 }
                 availableStock = minAvail == Integer.MAX_VALUE ? 0 : Math.max(0, minAvail);
                 if (physicalStock <= 0) {
@@ -595,13 +608,14 @@ public class PosService implements PosUseCase {
                     effectivePrice,
                     sku.getPromotion().activePrice(sku.getPrice()),
                     physicalStock,
-                    availableStock,
+                    active ? availableStock : 0, // um caixa com a versão anterior também não consegue vender
                     sku.getPrice(),
                     eventPrice,
                     coverUrl,
                     sku.getPromotionalPrice(),
                     sku.getPromotionStartsOn(),
-                    sku.getPromotionEndsOn()
+                    sku.getPromotionEndsOn(),
+                    active
             ));
         }
 
@@ -628,7 +642,7 @@ public class PosService implements PosUseCase {
                     if (req.clientUuid() != null && saleRepository.findByClientUuid(tenantId, req.clientUuid()).isPresent()) {
                         duplicates++;
                     } else {
-                        PosSale created = perSale.execute(status -> createSale(req, cashierId));
+                        PosSale created = perSale.execute(status -> createSale(req, cashierId, true));
                         processed++;
                         processedResponses.add(toSaleResponse(created));
                     }

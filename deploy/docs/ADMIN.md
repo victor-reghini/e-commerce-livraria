@@ -670,11 +670,8 @@ No Grafana, pasta padrão: **Livraria - Servidor e Kubernetes** (servidor, pods,
 - **"Meus Pedidos":** usuário `CUSTOMER` só lista/lê/cancela os próprios pedidos; despachar, entregar, boleto e confirmar pagamento são só da equipe.
 - **Carrinho e checkout:** o dono é sempre o usuário do login; `customerId` enviado na chamada é ignorado. Login vencido nessas rotas responde **401** (o site renova sozinho).
 - **Desativar um produto ou variação** impede novas vendas na loja na hora, inclusive para quem já o tinha no carrinho. Pedidos já feitos seguem. Use o botão de ligar/desligar em Admin → Catálogo (o filtro "Desativados" lista todos).
-  | O que desativar | Loja | PDV |
-  |---|---|---|
-  | Livro | sai | **continua**, enquanto houver variação ativa |
-  | Variação | sai | sai na próxima sincronização do caixa |
-  | Kit | sai | sai na próxima sincronização do caixa |
+  No PDV, livro, variação ou kit desativado aparece **só na busca**, com o aviso "Desativado: só para consulta" e o estoque da filial, e não pode ser vendido. O caixa recebe a mudança na próxima sincronização; antes disso, a API recusa a venda se houver internet.
+  Para vender o que restou na prateleira, reative o livro no Catálogo. Venda feita sem internet antes da desativação é aceita.
 - **Preço e frete do checkout:** valem o preço promocional e o frete do momento da confirmação. Se mudarem com o cliente na tela, a compra é recusada com "O valor da compra mudou" e ele confirma o novo total.
   Frete grátis: loja sem configuração usa **R$ 150**; ajuste ou desligue (0) em **Admin → Frete**.
 - **Isolamento entre lojas:** o login só vale na própria loja; `X-Tenant-ID` de outra responde **403** (log: `Acesso entre lojas recusado`). Chamada pública sem a loja responde **400**.

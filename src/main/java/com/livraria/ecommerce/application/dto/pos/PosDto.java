@@ -143,7 +143,9 @@ public class PosDto {
             /** Promoção cadastrada, mesmo agendada: sem internet, o PDV decide pelo dia da venda. */
             BigDecimal registeredPromotionalPrice,
             LocalDate promotionStartsOn,
-            LocalDate promotionEndsOn
+            LocalDate promotionEndsOn,
+            /** false: livro ou variação desativada. Vai só para consulta, com {@code availableStock} zero. */
+            boolean active
     ) {}
 
     public record OfflineCatalogSyncResponse(

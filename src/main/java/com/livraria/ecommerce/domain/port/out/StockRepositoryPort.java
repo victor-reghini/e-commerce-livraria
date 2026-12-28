@@ -7,6 +7,8 @@ import java.util.UUID;
 
 public interface StockRepositoryPort {
     Map<UUID, Integer> findAvailableStockBySkuIds(UUID tenantId, UUID companyId, List<UUID> skuIds);
+    /** Todos os saldos da filial, por SKU. */
+    Map<UUID, StockLevel> findStockByCompany(UUID tenantId, UUID companyId);
     int getAvailableStock(UUID tenantId, UUID companyId, UUID skuId);
     int getPhysicalStock(UUID tenantId, UUID companyId, UUID skuId);
     /** Reserva os saldos até o fim da transação. Chame uma vez, com todos os SKUs, antes de conferir ou alterar o estoque. */
@@ -16,5 +18,9 @@ public interface StockRepositoryPort {
     void reserveStock(UUID tenantId, UUID companyId, UUID skuId, int quantity);
     void releaseStockReservation(UUID tenantId, UUID companyId, UUID skuId, int quantity);
     void transferStock(UUID tenantId, UUID originCompanyId, UUID destinationCompanyId, UUID skuId, int quantity);
+
+    record StockLevel(int physical, int available) {
+        public static final StockLevel NONE = new StockLevel(0, 0);
+    }
 }
 

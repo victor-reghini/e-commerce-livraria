@@ -3,11 +3,26 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **411 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **413 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas e lista de produtos)
+## [Não lançado] - 2026-12-28 (Livro desativado ou sem saldo no PDV)
+
+> Sem migration. Publicar antes do frontend. Um caixa ainda na versão anterior mostra o desativado como sem estoque, sem conseguir vender.
+
+**Alterado**
+- Livro ou variação desativada continua no PDV só para consulta, com aviso e o estoque da filial. `GET /pos/sync/catalog` devolve esses itens com `active: false` e `availableStock` zero.
+- Vender um item desativado responde erro, no PDV e no lançamento de venda pelo evento. Antes, um livro desativado com variação ativa ainda era vendido no balcão.
+- Venda feita sem internet antes da desativação entra normalmente na sincronização.
+- A sincronização do PDV lê o estoque da filial de uma vez. Com 1.258 itens, em teste local, caiu de 0,7 s para 0,15 s.
+
+**Verificado**
+- 413 testes unitários; roteiros com banco real e navegador; regressão de estoque e turno; `smoke-api` e `smoke-pagamento`.
+
+---
+
+## [2026-12-28] (Eventos com mais de 500 vendas e lista de produtos)
 
 > Sem migration. Publicar antes do frontend, que passa a buscar os produtos página por página.
 

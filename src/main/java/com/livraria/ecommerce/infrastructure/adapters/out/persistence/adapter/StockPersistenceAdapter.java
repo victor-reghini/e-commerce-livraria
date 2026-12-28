@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Component
 public class StockPersistenceAdapter implements StockRepositoryPort {
@@ -38,6 +39,14 @@ public class StockPersistenceAdapter implements StockRepositoryPort {
             result.put(item.getSkuId(), available);
         }
         return result;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, StockLevel> findStockByCompany(UUID tenantId, UUID companyId) {
+        return stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, companyId).stream()
+                .collect(Collectors.toMap(StockItemJpaEntity::getSkuId, item -> new StockLevel(
+                        item.getQuantity(), Math.max(0, item.getQuantity() - item.getReservedQuantity()))));
     }
 
     @Override

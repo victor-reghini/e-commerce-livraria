@@ -1585,6 +1585,13 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - O detalhe do evento precisa de todas as vendas, porque o frontend pagina no navegador. `findAllByCompanyId(tenantId, companyId)` busca itens, pagamentos e títulos em blocos de 1.000 vendas, em vez de várias consultas por venda.
 - Se os eventos passarem de 10.000 vendas, o próximo passo é paginar as vendas na API e devolver só os totais no detalhe.
 
+### 5.4.11. Livro desativado ou sem saldo no PDV (28/12/2026)
+- **Regra:** desativado não é vendido em lugar nenhum. No PDV ele aparece na busca, com aviso, para o atendente saber que o livro existe. Item sem saldo também aparece só na busca.
+- Um item está ativo quando o livro **e** a variação estão ativos. `syncCatalog` envia todos, com `active` e `physicalStock`; o desativado vai com `availableStock` zero, e por isso um caixa desatualizado também não vende.
+- `PosService.createSale` recusa item desativado. Exceção: `syncOfflineSales`, porque a venda já aconteceu e recusá-la a prenderia na fila do aparelho.
+- Editar uma venda existente do evento não faz essa checagem: é correção do gerente.
+- No PDV, bipar ou teclar Enter prefere o item com saldo, depois o ativo sem saldo e só então o desativado. O mesmo ISBN pode estar em um cadastro antigo.
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR

@@ -3,6 +3,7 @@ package com.livraria.ecommerce.application;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.application.service.FairEventDayService;
 import com.livraria.ecommerce.application.service.PosService;
+import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.PaymentMethod;
@@ -16,6 +17,7 @@ import com.livraria.ecommerce.domain.port.out.CashShiftRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockMovementRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.StockRepositoryPort.StockLevel;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.SkuJpaEntity;
@@ -40,6 +42,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -178,8 +181,8 @@ class PosServiceTest {
         );
 
         CompanyJpaEntity company = CompanyJpaEntity.builder().id(companyId).tradeName("Livraria").cnpj("12.345.678/0001-95").build();
-        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("LIV-10").price(new BigDecimal("60.00")).build();
-        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("O Alquimista").build();
+        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("LIV-10").price(new BigDecimal("60.00")).active(true).build();
+        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("O Alquimista").active(true).build();
 
         when(shiftRepository.findById(shiftId)).thenReturn(Optional.of(shift));
         when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
@@ -288,7 +291,7 @@ class PosServiceTest {
         when(companyRepository.findById(companyId)).thenReturn(Optional.of(
                 CompanyJpaEntity.builder().id(companyId).tradeName("Livraria").cnpj("12.345.678/0001-95").build()));
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(
-                SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("LIV-10").price(new BigDecimal("40.00")).build()));
+                SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("LIV-10").price(new BigDecimal("40.00")).active(true).build()));
         when(stockRepository.getAvailableStock(tenantId, companyId, skuId)).thenReturn(10);
         when(stockRepository.getPhysicalStock(tenantId, companyId, skuId)).thenReturn(10);
         when(saleRepository.save(any(PosSale.class))).thenAnswer(i -> i.getArgument(0));
@@ -361,12 +364,11 @@ class PosServiceTest {
     void shouldSyncCatalogForOfflineMode() {
         SkuJpaEntity activeSku = SkuJpaEntity.builder()
                 .id(skuId).tenantId(tenantId).productId(productId).skuCode("SKU-1").barcode("789123").active(true).price(new BigDecimal("50.00")).build();
-        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("Livro Offline").build();
+        ProductJpaEntity prod = ProductJpaEntity.builder().id(productId).title("Livro Offline").active(true).build();
 
         when(skuRepository.findAll()).thenReturn(List.of(activeSku));
-        when(productRepository.findById(productId)).thenReturn(Optional.of(prod));
-        when(stockRepository.getPhysicalStock(tenantId, companyId, skuId)).thenReturn(25);
-        when(stockRepository.getAvailableStock(tenantId, companyId, skuId)).thenReturn(20);
+        when(productRepository.findAll()).thenReturn(List.of(prod));
+        when(stockRepository.findStockByCompany(tenantId, companyId)).thenReturn(Map.of(skuId, new StockLevel(25, 20)));
 
         PosDto.OfflineCatalogSyncResponse sync = posService.syncCatalog(companyId, null);
 
@@ -390,7 +392,6 @@ class PosServiceTest {
                 .skuCode("SKU-IGUAL").price(new BigDecimal("50.00")).promotionalPrice(new BigDecimal("30.00")).active(true)
                 .updatedAt(yesterday.minusSeconds(3600)).build();
         when(skuRepository.findAll()).thenReturn(List.of(endedYesterday, untouched));
-        when(productRepository.findById(productId)).thenReturn(Optional.of(ProductJpaEntity.builder().title("T").build()));
 
         PosDto.OfflineCatalogSyncResponse sync = posService.syncCatalog(companyId, yesterday);
 
@@ -401,6 +402,61 @@ class PosServiceTest {
         assertNull(item.promotionalPrice());
         assertEquals(new BigDecimal("30.00"), item.registeredPromotionalPrice());
         assertEquals(Promotion.dayOf(yesterday), item.promotionEndsOn());
+    }
+
+    @Test
+    @DisplayName("Sincronização do PDV: item desativado vai para consulta, com o estoque físico e nada disponível para venda")
+    void syncCatalogSendsInactiveItemsForConsultation() {
+        UUID activeProduct = UUID.randomUUID();
+        UUID inactiveProduct = UUID.randomUUID();
+        Instant lastSync = Instant.now();
+        Instant before = lastSync.minusSeconds(3600);
+        SkuJpaEntity selling = sku("ATIVO", activeProduct, true, before);
+        SkuJpaEntity inactiveSku = sku("VARIACAO-DESATIVADA", activeProduct, false, before);
+        SkuJpaEntity ofInactiveProduct = sku("LIVRO-DESATIVADO", inactiveProduct, true, before);
+        when(skuRepository.findAll()).thenReturn(List.of(selling, inactiveSku, ofInactiveProduct));
+        when(productRepository.findAll()).thenReturn(List.of(
+                ProductJpaEntity.builder().id(activeProduct).title("A").active(true).updatedAt(before).build(),
+                ProductJpaEntity.builder().id(inactiveProduct).title("B").active(false).updatedAt(lastSync.plusSeconds(5)).build()));
+        when(stockRepository.findStockByCompany(tenantId, companyId)).thenReturn(Map.of(
+                selling.getId(), new StockLevel(5, 4), inactiveSku.getId(), new StockLevel(3, 3),
+                ofInactiveProduct.getId(), new StockLevel(7, 7)));
+
+        List<PosDto.OfflineCatalogItem> items = posService.syncCatalog(companyId, null).items();
+
+        assertEquals(List.of("ATIVO true 5 4", "VARIACAO-DESATIVADA false 3 0", "LIVRO-DESATIVADO false 7 0"), items.stream()
+                .map(i -> i.skuCode() + " " + i.active() + " " + i.physicalStock() + " " + i.availableStock()).toList());
+        assertEquals(List.of("LIVRO-DESATIVADO"), posService.syncCatalog(companyId, lastSync).items().stream()
+                .map(PosDto.OfflineCatalogItem::skuCode).toList(), "desativar o livro conta como mudança");
+    }
+
+    @Test
+    @DisplayName("Venda de livro ou variação desativada é recusada sem mexer no estoque")
+    void inactiveItemIsNotSold() {
+        CashShift shift = openShift(UUID.randomUUID(), "CX-01", "0.00");
+        when(shiftRepository.lockIfOpen(tenantId, shift.getId())).thenReturn(true);
+        when(shiftRepository.findById(shift.getId())).thenReturn(Optional.of(shift));
+        when(companyRepository.findById(companyId)).thenReturn(Optional.of(CompanyJpaEntity.builder().id(companyId).build()));
+        PosDto.CreateSaleRequest request = new PosDto.CreateSaleRequest(
+                companyId, shift.getId(), null, null, null, BigDecimal.ZERO,
+                List.of(new PosDto.SaleItemRequest(skuId, 1, null, null)),
+                List.of(new PosDto.SalePaymentRequest(PaymentMethod.PIX, BigDecimal.TEN)));
+
+        for (boolean skuActive : new boolean[]{true, false}) {
+            when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku("SKU", productId, skuActive, Instant.now())));
+            when(productRepository.findById(productId)).thenReturn(Optional.of(
+                    ProductJpaEntity.builder().id(productId).title("Livro antigo").active(!skuActive).build()));
+
+            BusinessException ex = assertThrows(BusinessException.class, () -> posService.createSale(request, cashierId));
+            assertTrue(ex.getMessage().contains("'Livro antigo' está desativado"));
+        }
+        verifyNoInteractions(stockRepository);
+        verify(saleRepository, never()).save(any());
+    }
+
+    private SkuJpaEntity sku(String code, UUID product, boolean active, Instant updatedAt) {
+        return SkuJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId).productId(product).skuCode(code)
+                .price(BigDecimal.TEN).active(active).updatedAt(updatedAt).build();
     }
 
     @Test
@@ -422,7 +478,7 @@ class PosServiceTest {
         when(shiftRepository.lockIfOpen(tenantId, shift.getId())).thenReturn(true);
         CompanyJpaEntity company = CompanyJpaEntity.builder().id(companyId).tradeName("Livraria").build();
         when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
-        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-2").price(new BigDecimal("30.00")).build();
+        SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-2").price(new BigDecimal("30.00")).active(false).build(); // desativado depois da venda sem internet
         when(skuRepository.findById(skuId)).thenReturn(Optional.of(sku));
         when(productRepository.findById(productId)).thenReturn(Optional.of(ProductJpaEntity.builder().title("T").build()));
         when(stockRepository.getAvailableStock(tenantId, companyId, skuId)).thenReturn(10);
