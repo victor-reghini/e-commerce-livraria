@@ -1043,7 +1043,7 @@ sequenceDiagram
 - **Quem é pago:** só `order.paid`/`charge.paid`, localizando o pedido pelo id do gateway (nunca pelo número do pedido) e conferindo o valor. Valor divergente gera `ERROR` no log e não altera o pedido.
 - **Concorrência:** `order.paid` e `charge.paid` chegam quase juntos com ids diferentes; a leitura com `PESSIMISTIC_WRITE` garante uma única baixa de estoque.
 - **Loja:** o Pagar.me não envia `X-Tenant-ID`; vale o domínio da URL ou a loja padrão, e o controller define o `TenantContext` para o RLS.
-- **Pendências:** o `SefazGatewayAdapter` é simulado (as notas não têm valor fiscal). O `PagarmeGatewayAdapter` cobra de verdade quando a loja tem chave; sem chave, simula enquanto `APP_PAYMENTS_SIMULATED=true` (§5.4.3).
+- **Pendências:** o `SefazGatewayAdapter` é simulado (as notas não têm valor fiscal); provedores comparados e lista do que muda em `deploy/docs/NOTA-FISCAL.md`. O `PagarmeGatewayAdapter` cobra de verdade quando a loja tem chave; sem chave, simula enquanto `APP_PAYMENTS_SIMULATED=true` (§5.4.3).
 
 **Decisões da emissão automática de NF-e (26/12/2026):**
 - **Quando:** todo pedido que passa a pago gera a mensagem: cartão aprovado no checkout, webhook e confirmação manual no Admin.
@@ -1666,6 +1666,7 @@ de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 | Senha do `root` do VPS **não** rotacionada | não é exposta e o CSV de credenciais só é acessível com ela |
 | Backup offsite no **servidor de casa** (pull) | independência do VPS e do Mac; custo zero |
 | Vigia externo no `nuctuc-server`, em shell + systemd, sem serviço de terceiros | custo zero e sem dependência do VPS; o `home-server` passa semanas desligado e tem RAM defeituosa. Aviso só após 3 falhas seguidas, para não alarmar por oscilação |
+| Painel de Operações só reinicia o **backend** | é o único módulo com mais de uma instância; os outros sairiam do ar. Uma `ValidatingAdmissionPolicy` impede que a conta do painel mude qualquer outra coisa |
 | Alertas: Telegram agora, app próprio depois | rapidez; viabilidade e opções em `DESIGN-SSO-E-ALERTAS.md` |
 | Pagamento simulado **ligado por padrão** para loja sem chave | a loja de hoje é de testes; `APP_PAYMENTS_SIMULATED=false` desliga antes de vender de verdade |
 | Trava de inadimplência vale também para boleto a prazo **ainda não vencido** | regra pedida: novo pedido só depois da quitação; o financeiro libera caso a caso, com motivo |

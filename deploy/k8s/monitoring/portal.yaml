@@ -1,27 +1,55 @@
 # Painel central (portal): uma página com todos os módulos, status ao vivo e atalhos para a ferramenta
 # certa de cada intervenção. O status vem do Prometheus (probe_success) via proxy /prom/ do nginx.
-# A página (portal/index.html) é gerada em ConfigMap pelo kustomization.
+# Os arquivos em portal/ (página, nginx.conf e ops.js) viram ConfigMaps pelo kustomization.
+#
+# O painel pode fazer UMA coisa no cluster: reiniciar o backend sem derrubar o serviço. O RBAC limita ao Deployment
+# "backend", mas "patch" permitiria trocar a imagem ou os Secrets usados; a policy abaixo recusa tudo que não seja o reinício.
 apiVersion: v1
-kind: ConfigMap
-metadata: {name: portal-nginx, namespace: monitoring}
-data:
-  default.conf: |
-    server {
-      listen 8080;
-      root /usr/share/nginx/html;
-      index index.html;
-      add_header X-Content-Type-Options nosniff always;
-      add_header X-Frame-Options DENY always;
-      add_header Referrer-Policy no-referrer always;
-      location = /healthz { access_log off; return 200 "ok\n"; }
-      # Só consultas instantâneas (somente leitura) ao Prometheus.
-      location = /prom/api/v1/query {
-        limit_except GET { deny all; }
-        proxy_pass http://prometheus.monitoring.svc.cluster.local:9090/api/v1/query;
-        proxy_read_timeout 10s;
-      }
-      location / { try_files $uri /index.html; }
-    }
+kind: ServiceAccount
+metadata: {name: portal, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: portal-reinicia-backend, namespace: ecommerce}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [backend]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: portal-reinicia-backend, namespace: ecommerce}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: portal-reinicia-backend}
+subjects:
+  - {kind: ServiceAccount, name: portal, namespace: monitoring}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: portal-so-reinicia}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [apps], apiVersions: [v1], operations: [UPDATE], resources: [deployments]}
+  matchConditions:
+    - name: pedido-do-painel
+      expression: request.userInfo.username == 'system:serviceaccount:monitoring:portal'
+  validations:
+    - expression: >-
+        object.spec.template.spec == oldObject.spec.template.spec
+        && object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels
+        && object.spec.selector == oldObject.spec.selector
+        && object.spec.strategy == oldObject.spec.strategy
+        && object.spec.replicas == oldObject.spec.replicas
+      message: O painel só pode reiniciar o backend.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: portal-so-reinicia}
+spec:
+  policyName: portal-so-reinicia
+  validationActions: [Deny]
 ---
 apiVersion: v1
 kind: Service
@@ -42,11 +70,12 @@ spec:
     metadata:
       labels: {app: portal}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: portal
       securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: nginx
           image: nginxinc/nginx-unprivileged:1.27-alpine
+          args: [nginx, -c, /etc/nginx/portal/nginx.conf, -g, "daemon off;"]
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:
@@ -57,7 +86,7 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: site, mountPath: /usr/share/nginx/html}
-            - {name: conf, mountPath: /etc/nginx/conf.d}
+            - {name: conf, mountPath: /etc/nginx/portal}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: site

@@ -208,6 +208,8 @@ Produção roda em **k3s** (um servidor). O guia completo do administrador é `d
 | Pagamentos, promoções, venda a prazo, doações, conferência diária | guias de uso para a equipe | ADMIN §16 |
 | Históricos de pedidos, notas e orçamentos | paginados no servidor, com período e totais; pedidos sem nota em uma lista só | ADMIN §16.6, ARCHITECTURE §5.4.12 |
 | Segurança da API | limite de login (429), conta admin inicial **temporária de 45 dias**, erros de cliente = 4xx, escopo de "Meus Pedidos" | ADMIN §13 |
+| Painel de Operações | status e disponibilidade de 30 dias por módulo, versão publicada, backups, certificados e reinício do backend | ADMIN §2.2 |
 | Estudos | SSO e app próprio de alertas | `deploy/docs/DESIGN-SSO-E-ALERTAS.md` |
+| Nota fiscal real | comparação de provedores, perguntas para o contador e mudanças necessárias | `deploy/docs/NOTA-FISCAL.md` |
 
 > A conta `admin@livrariamatriz.com.br` é **temporária** em produção (`APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45`): crie os administradores definitivos antes do prazo.

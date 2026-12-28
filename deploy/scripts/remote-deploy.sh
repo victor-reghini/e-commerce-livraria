@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Executado no servidor pelo pipeline (como usuário 'deploy'):
-#   remote-deploy.sh ghcr.io/org/imagem@sha256:...
+#   remote-deploy.sh ghcr.io/org/imagem@sha256:... [commit]
 # Aplica os manifests, troca a imagem com rolling update, valida e faz
 # ROLLBACK automático se o rollout ou o smoke test falharem.
 set -euo pipefail
-IMAGE="${1:?uso: remote-deploy.sh <imagem@digest>}"
+IMAGE="${1:?uso: remote-deploy.sh <imagem@digest> [commit]}"
+COMMIT="${2:-}"
 APP_DIR=/opt/ecommerce
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 NS=ecommerce
@@ -65,5 +66,9 @@ for i in $(seq 1 60); do   # até 5 min (no 1º deploy o certificado Let's Encry
   sleep 5
 done
 [ "$ok" = 1 ] || rollback
+# Mostrado no painel de operações. Só depois de aprovado: num rollback, continua valendo o commit anterior.
+if [ -n "$COMMIT" ]; then
+  kubectl -n $NS annotate deploy/backend --overwrite "livraria/commit=$COMMIT" "livraria/deployed-at=$(date -u +%FT%TZ)" || true
+fi
 echo ">> Deploy concluído."
 kubectl -n $NS get pods -l app=backend

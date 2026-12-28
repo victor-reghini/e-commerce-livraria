@@ -3540,7 +3540,7 @@ Frontend (Next.js) ─► Netlify, chama a API por HTTPS</code></pre>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">9.4 Gestão do cluster (intervenção)</h3>
             <p style="color: var(--text-muted); margin-bottom: 10px;">
-                Use o <strong>Painel de Operações</strong> para ver o status de cada módulo e abrir a ferramenta adequada. Para intervir no Kubernetes use o <strong>Headlamp</strong> (reiniciar, escalar, logs, eventos, nós). O token de acesso é lido no servidor (todas as senhas e tokens da plataforma ficam num só comando, <code>/opt/ecommerce/scripts/credentials.sh list | show | export-csv | rotate</code>; ver ADMIN.md §2.3):
+                Use o <strong>Painel de Operações</strong> para ver o status e a disponibilidade de cada módulo, a versão publicada e os backups, reiniciar o backend e abrir a ferramenta adequada. Para intervir no Kubernetes use o <strong>Headlamp</strong> (reiniciar, escalar, logs, eventos, nós). O token de acesso é lido no servidor (todas as senhas e tokens da plataforma ficam num só comando, <code>/opt/ecommerce/scripts/credentials.sh list | show | export-csv | rotate</code>; ver ADMIN.md §2.3):
             </p>
             <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code>ssh root@SERVIDOR "KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n monitoring get secret headlamp-operator-token -o jsonpath='{.data.token}' | base64 -d"</code></pre>
             <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 10px;">
@@ -3562,7 +3562,7 @@ kubectl top nodes; kubectl top pods -A                           # consumo de re
         <section id="manutencao" class="section-card">
             <h2 class="section-title">10. Guias de Manutenção: Backup, Alertas, Segurança de Acesso e Contas Temporárias</h2>
             <p style="color: var(--text-muted); margin-bottom: 12px;">Guias passo a passo para quem mantém o sistema. O texto completo e sempre atualizado está em <a href="https://github.com/victor-reghini/e-commerce-livraria/blob/main/deploy/docs/ADMIN.md" target="_blank" style="color: #3b82f6; text-decoration: underline;">deploy/docs/ADMIN.md</a>
-            (§7 backup, §12 alertas, §13 segurança) e no estudo <a href="https://github.com/victor-reghini/e-commerce-livraria/blob/main/deploy/docs/DESIGN-SSO-E-ALERTAS.md" target="_blank" style="color: #3b82f6; text-decoration: underline;">DESIGN-SSO-E-ALERTAS.md</a>.</p>
+            (§7 backup, §12 alertas, §13 segurança) e no estudo <a href="https://github.com/victor-reghini/e-commerce-livraria/blob/main/deploy/docs/DESIGN-SSO-E-ALERTAS.md" target="_blank" style="color: #3b82f6; text-decoration: underline;">DESIGN-SSO-E-ALERTAS.md</a>. Provedores de nota fiscal e perguntas para o contador: <a href="https://github.com/victor-reghini/e-commerce-livraria/blob/main/deploy/docs/NOTA-FISCAL.md" target="_blank" style="color: #3b82f6; text-decoration: underline;">NOTA-FISCAL.md</a>.</p>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.1 Backup diário e cópia offsite (servidor de casa)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O VPS gera um backup completo (banco, arquivos de mídia, segredos e somas de verificação) todos os dias às <strong>03:10</strong>. Às <strong>04:00</strong> o servidor de casa
