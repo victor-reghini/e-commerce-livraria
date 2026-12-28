@@ -7,14 +7,15 @@ Cobertura: **409 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
-## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas)
+## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas e lista de produtos)
 
-> Sem migration e sem mudança no frontend.
+> Sem migration. Publicar antes do frontend, que passa a buscar os produtos página por página.
 
 **Corrigido**
 - A lista de eventos, o detalhe e o fechamento final somavam só as 500 vendas mais recentes. Agora somam todas.
 - Um livro vendido antes dessas 500 podia ser removido do evento. Agora é recusado, como os demais.
 - O painel da feira (`/events/{companyId}/dashboard`) contava só os últimos 1.000 movimentos de estoque.
+- `GET /products`: produtos com o mesmo título podiam repetir ou faltar entre uma página e outra. O id agora desempata a ordem.
 
 **Alterado**
 - As vendas são carregadas em bloco. Com 3.000 vendas, em teste local, a lista de eventos caiu de 19 s para 0,3 s e o detalhe, de 3,3 s para 0,9 s.
