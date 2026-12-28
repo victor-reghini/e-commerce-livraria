@@ -20,9 +20,12 @@ public interface SpringDataFairEventRepository extends JpaRepository<FairEventJp
     @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND company_id = :companyId FOR SHARE", nativeQuery = true)
     Optional<UUID> lockForSale(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
 
-    /** Trava compartilhada: convive com vendas e outros extravios, mas não com a finalização nem com um fechamento do dia. */
+    /**
+     * Trava compartilhada: para mexer em estoque, vendas ou lançamentos do evento. Convive com as vendas, mas não com a finalização.
+     * Quem vai gravar a própria linha do evento usa {@link #lockForClosing}: subir de compartilhada para exclusiva daria deadlock.
+     */
     @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND id = :eventId FOR SHARE", nativeQuery = true)
-    Optional<UUID> lockForDeviation(@Param("tenantId") UUID tenantId, @Param("eventId") UUID eventId);
+    Optional<UUID> lockForChange(@Param("tenantId") UUID tenantId, @Param("eventId") UUID eventId);
 
     /** Trava exclusiva: espera as vendas em andamento terminarem e segura as próximas até o fim da transação. */
     @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND id = :eventId FOR UPDATE", nativeQuery = true)

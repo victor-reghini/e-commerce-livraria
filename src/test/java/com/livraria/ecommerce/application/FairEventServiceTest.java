@@ -36,6 +36,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InjectMocks;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -49,6 +51,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -257,32 +261,79 @@ class FairEventServiceTest {
                 eventId, new FairEventDto.CreateDeviationRequest(skuId, 2, "Sumiu"), userId));
 
         InOrder order = inOrder(eventRepository, stockRepository);
-        order.verify(eventRepository).lockForDeviation(tenantId, eventId);
+        order.verify(eventRepository).lockForChange(tenantId, eventId);
         order.verify(eventRepository).findByTenantIdAndId(tenantId, eventId);
         order.verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));
         order.verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 8);
     }
 
-    @Test
-    @DisplayName("Extravio que esperou a finalização: registrar ou estornar responde evento finalizado e não mexe no estoque")
-    void deviationAfterFinalizationIsRejected() {
+    private record EventChange(String name, boolean writesEventRow, BiConsumer<FairEventService, UUID> call) {
+        @Override
+        public String toString() {
+            return name;
+        }
+    }
+
+    static Stream<EventChange> eventChanges() {
+        UUID any = UUID.randomUUID();
+        FairEventDto.UpsertFinancialEntryRequest entry =
+                new FairEventDto.UpsertFinancialEntryRequest("EXPENSE", null, "Taxa", BigDecimal.TEN, null);
+        return Stream.of(
+                new EventChange("updateEvent", true, (s, id) -> s.updateEvent(id, new FairEventDto.UpdateFairEventRequest("Feira", null, null, null, null))),
+                new EventChange("updateStatus", true, (s, id) -> s.updateStatus(id, FairEventStatus.FECHAMENTO)),
+                new EventChange("addProducts", false, (s, id) -> s.addProducts(id, new FairEventDto.AddEventProductsRequest(any, List.of()), any)),
+                new EventChange("updateProduct", false, (s, id) -> s.updateProduct(id, any, new FairEventDto.UpdateEventProductRequest(null, 3, any), any)),
+                new EventChange("removeProduct", false, (s, id) -> s.removeProduct(id, any, any)),
+                new EventChange("addDeviation", false, (s, id) -> s.addDeviation(id, new FairEventDto.CreateDeviationRequest(any, 2, "Sumiu"), any)),
+                new EventChange("deleteDeviation", false, (s, id) -> s.deleteDeviation(id, any, any)),
+                new EventChange("createSale", false, (s, id) -> s.createSale(id, new FairEventDto.CreateEventSaleRequest(null, null, null, List.of(), List.of()), any)),
+                new EventChange("updateSale", false, (s, id) -> s.updateSale(id, any, new FairEventDto.UpdateEventSaleRequest(null, null, null, List.of(), List.of()), any)),
+                new EventChange("cancelSale", false, (s, id) -> s.cancelSale(id, any, null, any)),
+                new EventChange("createFinancialEntry", false, (s, id) -> s.createFinancialEntry(id, entry)),
+                new EventChange("updateFinancialEntry", false, (s, id) -> s.updateFinancialEntry(id, any, entry)),
+                new EventChange("deleteFinancialEntry", false, (s, id) -> s.deleteFinancialEntry(id, any)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("eventChanges")
+    @DisplayName("Alteração que esperou a finalização responde evento finalizado e não grava nada")
+    void changeAfterFinalizationIsRejected(EventChange change) {
         UUID eventId = UUID.randomUUID();
         FairEventJpaEntity ev = activeEvent(eventId);
         when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(ev));
-        when(eventRepository.lockForDeviation(tenantId, eventId)).thenAnswer(i -> {
-            ev.setStatus("FINALIZADO"); // a finalização terminou enquanto esta chamada esperava
-            return Optional.of(eventId);
-        });
+        // Quem grava a linha do evento precisa da trava exclusiva desde o início; os outros não podem segurar as vendas
+        when(change.writesEventRow() ? eventRepository.lockForClosing(tenantId, eventId) : eventRepository.lockForChange(tenantId, eventId))
+                .thenAnswer(i -> {
+                    ev.setStatus("FINALIZADO"); // a finalização terminou enquanto esta chamada esperava
+                    return Optional.of(eventId);
+                });
 
-        BusinessException add = assertThrows(BusinessException.class, () -> fairEventService.addDeviation(
-                eventId, new FairEventDto.CreateDeviationRequest(skuId, 2, "Sumiu"), userId));
-        ev.setStatus("ATIVO");
-        BusinessException delete = assertThrows(BusinessException.class,
-                () -> fairEventService.deleteDeviation(eventId, UUID.randomUUID(), userId));
+        BusinessException ex = assertThrows(BusinessException.class, () -> change.call().accept(fairEventService, eventId));
 
-        assertTrue(add.getMessage().contains("já foi finalizado"));
-        assertTrue(delete.getMessage().contains("já foi finalizado"));
-        verifyNoInteractions(stockRepository, movementRepository, deviationRepository);
+        assertTrue(ex.getMessage().contains("já foi finalizado"));
+        verify(eventRepository, never()).save(any());
+        verifyNoInteractions(stockRepository, movementRepository, deviationRepository, eventProductRepository,
+                financialRepository, companyRepository, posUseCase);
+    }
+
+    @Test
+    @DisplayName("Editar e cancelar venda reservam a venda antes do evento")
+    void saleIsLockedBeforeEvent() {
+        UUID eventId = UUID.randomUUID();
+        UUID saleId = UUID.randomUUID();
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(activeEvent(eventId)));
+
+        assertThrows(EntityNotFoundException.class, () -> fairEventService.updateSale(eventId, saleId,
+                new FairEventDto.UpdateEventSaleRequest(null, null, null, List.of(), List.of()), userId));
+        assertThrows(EntityNotFoundException.class, () -> fairEventService.cancelSale(eventId, saleId, null, userId));
+
+        InOrder order = inOrder(saleRepository, eventRepository);
+        for (int i = 0; i < 2; i++) {
+            order.verify(saleRepository).lock(tenantId, saleId);
+            order.verify(eventRepository).lockForChange(tenantId, eventId);
+            order.verify(eventRepository).findByTenantIdAndId(tenantId, eventId);
+            order.verify(saleRepository).findById(saleId);
+        }
     }
 
     @Test
@@ -299,7 +350,7 @@ class FairEventServiceTest {
         fairEventService.deleteDeviation(eventId, dev.getId(), userId);
 
         InOrder order = inOrder(eventRepository, deviationRepository, stockRepository);
-        order.verify(eventRepository).lockForDeviation(tenantId, eventId);
+        order.verify(eventRepository).lockForChange(tenantId, eventId);
         order.verify(eventRepository).findByTenantIdAndId(tenantId, eventId);
         order.verify(deviationRepository).lock(tenantId, dev.getId());
         order.verify(deviationRepository).findByIdAndEventId(dev.getId(), eventId);
