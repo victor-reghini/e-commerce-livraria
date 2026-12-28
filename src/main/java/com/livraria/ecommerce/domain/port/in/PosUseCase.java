@@ -30,6 +30,12 @@ public interface PosUseCase {
 
     PosSale cancelSale(UUID saleId, String reason, UUID operatorId);
 
+    /** Reserva o turno da venda, se ainda aberto. Chame antes de reservar o estoque dela. */
+    void lockShiftOf(PosSale sale);
+
+    /** Corrige o caixa depois de uma venda editada. Turno já fechado não muda. */
+    void recordSaleEdit(PosSale before, PosSale after, UUID operatorId);
+
     PosSale getSaleById(UUID saleId);
 
     List<PosSale> listSalesByShift(UUID shiftId);

@@ -59,11 +59,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -208,6 +210,7 @@ public class FairEventService {
                 throw new BusinessException("Selecione o estoque principal de origem para separar os produtos.");
             }
             BranchAccess.require(originCompanyId);
+            stockRepository.lockStock(tenantId, List.of(originCompanyId), physicalOriginDemand.keySet());
             for (Map.Entry<UUID, Integer> entry : physicalOriginDemand.entrySet()) {
                 int available = stockRepository.getAvailableStock(tenantId, originCompanyId, entry.getKey());
                 if (available < entry.getValue()) {
@@ -362,6 +365,7 @@ public class FairEventService {
             }
         }
 
+        stockRepository.lockStock(tenantId, List.of(originCompanyId, ev.getCompanyId()), physicalAddDemand.keySet());
         for (Map.Entry<UUID, Integer> entry : physicalAddDemand.entrySet()) {
             int available = stockRepository.getAvailableStock(tenantId, originCompanyId, entry.getKey());
             if (available < entry.getValue()) {
@@ -429,6 +433,7 @@ public class FairEventService {
             if (delta > 0) {
                 BranchAccess.require(originCompanyId);
                 Map<UUID, Integer> expanded = expandBundleStock(skuId, delta);
+                stockRepository.lockStock(tenantId, List.of(originCompanyId, ev.getCompanyId()), expanded.keySet());
                 for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
                     int available = stockRepository.getAvailableStock(tenantId, originCompanyId, exp.getKey());
                     if (available < exp.getValue()) {
@@ -444,6 +449,7 @@ public class FairEventService {
             } else {
                 int returnQty = Math.abs(delta);
                 Map<UUID, Integer> expanded = expandBundleStock(skuId, returnQty);
+                stockRepository.lockStock(tenantId, List.of(originCompanyId, ev.getCompanyId()), expanded.keySet());
                 for (Map.Entry<UUID, Integer> exp : expanded.entrySet()) {
                     int eventAvailable = stockRepository.getAvailableStock(tenantId, ev.getCompanyId(), exp.getKey());
                     if (eventAvailable < exp.getValue()) {
@@ -486,9 +492,11 @@ public class FairEventService {
             throw new BusinessException("Remova os extravios registrados deste SKU antes de retirá-lo do evento.");
         }
 
+        UUID originCompanyId = resolveOriginCompanyId(tenantId, ev.getOriginCompanyId());
+        stockRepository.lockStock(tenantId,
+                originCompanyId == null ? List.of(ev.getCompanyId()) : List.of(ev.getCompanyId(), originCompanyId), List.of(skuId));
         int currentEventStock = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
         if (currentEventStock > 0) {
-            UUID originCompanyId = resolveOriginCompanyId(tenantId, ev.getOriginCompanyId());
             if (originCompanyId == null) {
                 throw new BusinessException("Unidade de origem não localizada para estornar o saldo de " + currentEventStock + " un.");
             }
@@ -507,13 +515,14 @@ public class FairEventService {
         SkuJpaEntity sku = skuRepository.findById(request.skuId())
                 .orElseThrow(() -> new EntityNotFoundException("SKU não encontrado", request.skuId()));
 
+        stockRepository.lockStock(tenantId, List.of(ev.getCompanyId()), List.of(sku.getId()));
         int currentStock = stockRepository.getAvailableStock(tenantId, ev.getCompanyId(), sku.getId());
         if (currentStock < request.quantity()) {
             throw new BusinessException("Saldo insuficiente no evento para registrar extravio de '" + sku.getSkuCode()
                     + "'. Disponível: " + currentStock + ", Solicitado: " + request.quantity());
         }
 
-        int newStock = currentStock - request.quantity();
+        int newStock = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), sku.getId()) - request.quantity();
         stockRepository.setStockQuantity(tenantId, ev.getCompanyId(), sku.getId(), newStock);
         movementRepository.save(new StockMovement(
                 UUID.randomUUID(), tenantId, ev.getCompanyId(), sku.getId(),
@@ -541,6 +550,7 @@ public class FairEventService {
         FairEventDeviationJpaEntity dev = deviationRepository.findByIdAndEventId(deviationId, ev.getId())
                 .orElseThrow(() -> new EntityNotFoundException("Registro de extravio não encontrado", deviationId));
 
+        stockRepository.lockStock(tenantId, List.of(ev.getCompanyId()), List.of(dev.getSkuId()));
         int currentStock = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), dev.getSkuId());
         int restoredStock = currentStock + dev.getQuantity();
         stockRepository.setStockQuantity(tenantId, ev.getCompanyId(), dev.getSkuId(), restoredStock);
@@ -613,6 +623,7 @@ public class FairEventService {
             throw new BusinessException("Não é possível editar vendas enquanto o evento está em Preparação.");
         }
 
+        saleRepository.lock(tenantId, saleId);
         PosSale existing = saleRepository.findById(saleId)
                 .orElseThrow(() -> new EntityNotFoundException("Venda não encontrada", saleId));
         if (!existing.getCompanyId().equals(ev.getCompanyId())) {
@@ -650,6 +661,12 @@ public class FairEventService {
             }
         }
 
+        // Turno antes do estoque, na mesma ordem da venda no PDV
+        posUseCase.lockShiftOf(existing);
+        Set<UUID> changedSkus = new HashSet<>(oldPhysicalBySku.keySet());
+        changedSkus.addAll(newPhysicalBySku.keySet());
+        stockRepository.lockStock(tenantId, List.of(ev.getCompanyId()), changedSkus);
+
         for (Map.Entry<UUID, Integer> entry : newPhysicalBySku.entrySet()) {
             int delta = entry.getValue() - oldPhysicalBySku.getOrDefault(entry.getKey(), 0);
             if (delta > 0) {
@@ -659,36 +676,6 @@ public class FairEventService {
                     throw new BusinessException("Estoque disponível insuficiente no evento para o SKU '" + code
                             + "'. Disponível adicional: " + available + ", Solicitado: " + delta);
                 }
-            }
-        }
-
-        // Apply stock deltas (both additions back and further deductions)
-        for (Map.Entry<UUID, Integer> entry : oldPhysicalBySku.entrySet()) {
-            UUID skuId = entry.getKey();
-            if (!newPhysicalBySku.containsKey(skuId)) {
-                int returnQty = entry.getValue();
-                int current = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
-                int updatedStock = current + returnQty;
-                stockRepository.setStockQuantity(tenantId, ev.getCompanyId(), skuId, updatedStock);
-                movementRepository.save(new StockMovement(
-                        UUID.randomUUID(), tenantId, ev.getCompanyId(), skuId,
-                        MovementType.AJUSTE_AUDITORIA, returnQty, updatedStock,
-                        existing.getId(), "Edição da venda " + existing.getSaleNumber() + " (item removido)", userId, Instant.now()
-                ));
-            }
-        }
-        for (Map.Entry<UUID, Integer> entry : newPhysicalBySku.entrySet()) {
-            UUID skuId = entry.getKey();
-            int delta = entry.getValue() - oldPhysicalBySku.getOrDefault(skuId, 0);
-            if (delta != 0) {
-                int current = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
-                int updatedStock = Math.max(0, current - delta);
-                stockRepository.setStockQuantity(tenantId, ev.getCompanyId(), skuId, updatedStock);
-                movementRepository.save(new StockMovement(
-                        UUID.randomUUID(), tenantId, ev.getCompanyId(), skuId,
-                        MovementType.AJUSTE_AUDITORIA, -delta, updatedStock,
-                        existing.getId(), "Edição da venda " + existing.getSaleNumber(), userId, Instant.now()
-                ));
             }
         }
 
@@ -736,6 +723,38 @@ public class FairEventService {
                 existing.getCreatedAt(),
                 Instant.now()
         );
+        posUseCase.recordSaleEdit(existing, updated, userId);
+
+        // Apply stock deltas (both additions back and further deductions)
+        for (Map.Entry<UUID, Integer> entry : oldPhysicalBySku.entrySet()) {
+            UUID skuId = entry.getKey();
+            if (!newPhysicalBySku.containsKey(skuId)) {
+                int returnQty = entry.getValue();
+                int current = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
+                int updatedStock = current + returnQty;
+                stockRepository.setStockQuantity(tenantId, ev.getCompanyId(), skuId, updatedStock);
+                movementRepository.save(new StockMovement(
+                        UUID.randomUUID(), tenantId, ev.getCompanyId(), skuId,
+                        MovementType.AJUSTE_AUDITORIA, returnQty, updatedStock,
+                        existing.getId(), "Edição da venda " + existing.getSaleNumber() + " (item removido)", userId, Instant.now()
+                ));
+            }
+        }
+        for (Map.Entry<UUID, Integer> entry : newPhysicalBySku.entrySet()) {
+            UUID skuId = entry.getKey();
+            int delta = entry.getValue() - oldPhysicalBySku.getOrDefault(skuId, 0);
+            if (delta != 0) {
+                int current = stockRepository.getPhysicalStock(tenantId, ev.getCompanyId(), skuId);
+                int updatedStock = Math.max(0, current - delta);
+                stockRepository.setStockQuantity(tenantId, ev.getCompanyId(), skuId, updatedStock);
+                movementRepository.save(new StockMovement(
+                        UUID.randomUUID(), tenantId, ev.getCompanyId(), skuId,
+                        MovementType.AJUSTE_AUDITORIA, -delta, updatedStock,
+                        existing.getId(), "Edição da venda " + existing.getSaleNumber(), userId, Instant.now()
+                ));
+            }
+        }
+
         saleRepository.save(updated);
 
         if (FairEventStatus.FECHAMENTO.name().equals(ev.getStatus())) {
@@ -749,6 +768,7 @@ public class FairEventService {
         UUID tenantId = getTenantId();
         FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
 
+        saleRepository.lock(tenantId, saleId);
         PosSale existing = saleRepository.findById(saleId)
                 .orElseThrow(() -> new EntityNotFoundException("Venda não encontrada", saleId));
         if (!existing.getCompanyId().equals(ev.getCompanyId())) {
@@ -829,6 +849,9 @@ public class FairEventService {
         );
 
         List<StockItemJpaEntity> remainingItems = stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, ev.getCompanyId());
+        stockRepository.lockStock(tenantId,
+                destCompanyId == null ? List.of(ev.getCompanyId()) : List.of(ev.getCompanyId(), destCompanyId),
+                remainingItems.stream().map(StockItemJpaEntity::getSkuId).toList());
         Map<UUID, Integer> returnedBySku = new HashMap<>();
 
         for (StockItemJpaEntity item : remainingItems) {

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -53,6 +54,12 @@ public class StockPersistenceAdapter implements StockRepositoryPort {
         return stockItemRepository.findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, skuId)
                 .map(StockItemJpaEntity::getQuantity)
                 .orElse(0);
+    }
+
+    @Override
+    @Transactional
+    public void lockStock(UUID tenantId, Collection<UUID> companyIds, Collection<UUID> skuIds) {
+        stockItemRepository.lockForUpdate(tenantId, companyIds, skuIds);
     }
 
     @Override

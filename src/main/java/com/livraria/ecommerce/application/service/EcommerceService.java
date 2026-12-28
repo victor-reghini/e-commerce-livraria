@@ -997,12 +997,22 @@ public class EcommerceService implements EcommerceUseCase {
         return demands;
     }
 
+    private void lockStockOf(UUID tenantId, UUID companyId, Order order) {
+        stockItemRepository.lockForUpdate(tenantId, List.of(companyId), order.getItems().stream()
+                .flatMap(i -> expandStockDemands(i.getSkuId(), i.getQuantity(), i.getSkuCode(), i.getProductTitle()).stream())
+                .map(StockDemand::skuId).distinct().toList());
+    }
+
     private void decrementStockForOrder(UUID tenantId, UUID companyId, Order order) {
+        lockStockOf(tenantId, companyId, order);
         for (OrderItem item : order.getItems()) {
             for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
                 StockItemJpaEntity stock = stockItemRepository
                         .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
                         .orElseThrow(() -> new BusinessException("Estoque não localizado para SKU: " + item.getSkuCode()));
+                if (stock.getQuantity() - stock.getReservedQuantity() < demand.quantity()) {
+                    throw new BusinessException("Estoque insuficiente para o produto: " + demand.label());
+                }
                 stock.setQuantity(stock.getQuantity() - demand.quantity());
                 stock.setUpdatedAt(Instant.now());
                 stockItemRepository.save(stock);
@@ -1025,11 +1035,15 @@ public class EcommerceService implements EcommerceUseCase {
     }
 
     private void reserveStockForOrder(UUID tenantId, UUID companyId, Order order) {
+        lockStockOf(tenantId, companyId, order);
         for (OrderItem item : order.getItems()) {
             for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
                 StockItemJpaEntity stock = stockItemRepository
                         .findByTenantIdAndCompanyIdAndSkuId(tenantId, companyId, demand.skuId())
                         .orElseThrow(() -> new BusinessException("Estoque não localizado para SKU: " + item.getSkuCode()));
+                if (stock.getQuantity() - stock.getReservedQuantity() < demand.quantity()) {
+                    throw new BusinessException("Estoque insuficiente para o produto: " + demand.label());
+                }
                 stock.setReservedQuantity(stock.getReservedQuantity() + demand.quantity());
                 stock.setUpdatedAt(Instant.now());
                 stockItemRepository.save(stock);
@@ -1052,6 +1066,7 @@ public class EcommerceService implements EcommerceUseCase {
     }
 
     private void releaseReservationAndDecrementStock(UUID tenantId, UUID companyId, Order order) {
+        lockStockOf(tenantId, companyId, order);
         for (OrderItem item : order.getItems()) {
             for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
                 StockItemJpaEntity stock = stockItemRepository
@@ -1080,6 +1095,7 @@ public class EcommerceService implements EcommerceUseCase {
     }
 
     private void cancelReservationForOrder(UUID tenantId, UUID companyId, Order order) {
+        lockStockOf(tenantId, companyId, order);
         for (OrderItem item : order.getItems()) {
             for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
                 StockItemJpaEntity stock = stockItemRepository
@@ -1095,6 +1111,7 @@ public class EcommerceService implements EcommerceUseCase {
     }
 
     private void restockOrder(UUID tenantId, UUID companyId, Order order) {
+        lockStockOf(tenantId, companyId, order);
         for (OrderItem item : order.getItems()) {
             for (StockDemand demand : expandStockDemands(item.getSkuId(), item.getQuantity(), item.getSkuCode(), item.getProductTitle())) {
                 StockItemJpaEntity stock = stockItemRepository

@@ -30,6 +30,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +41,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -67,6 +70,8 @@ class PosServiceTest {
     private SpringDataUserRepository userRepository;
     @Mock
     private FairEventDayService eventDayService;
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
     @InjectMocks
     private PosService posService;
@@ -88,7 +93,7 @@ class PosServiceTest {
     }
 
     @Test
-    void shouldOpenShiftAndRegisterInitialSupply() {
+    void openingFloatIsCountedOnce() {
         CompanyJpaEntity company = CompanyJpaEntity.builder().id(companyId).tradeName("Livraria Centro").build();
         UserJpaEntity cashier = UserJpaEntity.builder().id(cashierId).name("Carlos Balcão").build();
 
@@ -103,7 +108,7 @@ class PosServiceTest {
         assertEquals(ShiftStatus.ABERTO, shift.getStatus());
         assertEquals(new BigDecimal("150.00"), shift.getOpeningBalance());
         assertEquals("Carlos Balcão", shift.getCashierName());
-        assertEquals(1, shift.getMovements().size());
+        assertEquals(new BigDecimal("150.00"), shift.calculateExpectedCashBalance());
         verify(shiftRepository).save(any(CashShift.class));
     }
 
@@ -258,6 +263,100 @@ class PosServiceTest {
         verify(movementRepository).save(any(StockMovement.class));
     }
 
+    private CashShift openShift(UUID shiftId, String number, String openingBalance) {
+        return new CashShift(shiftId, tenantId, companyId, cashierId, "Carlos", number,
+                ShiftStatus.ABERTO, new BigDecimal(openingBalance), null, null, null, null,
+                new ArrayList<>(), Instant.now(), null, Instant.now(), Instant.now());
+    }
+
+    private PosSale cashSale(UUID saleId, UUID shiftId, String price, String received) {
+        BigDecimal total = new BigDecimal(price);
+        return new PosSale(saleId, tenantId, companyId, shiftId, "VD-1", null, null, null,
+                total, BigDecimal.ZERO, total, total, BigDecimal.ZERO, SaleStatus.CONCLUIDA, "KEY", "XML", null,
+                List.of(new PosSaleItem(UUID.randomUUID(), tenantId, saleId, skuId, "SKU", "T", 1, total, BigDecimal.ZERO, total)),
+                List.of(new PosSalePayment(UUID.randomUUID(), tenantId, saleId, PaymentMethod.DINHEIRO, new BigDecimal(received))),
+                cashierId, Instant.now(), Instant.now());
+    }
+
+    @Test
+    @DisplayName("Fundo de 100, venda de 40 paga com 50 e outra de 40 cancelada: a gaveta tem 140")
+    void expectedCashDiscountsChangeAndCancelledSales() {
+        UUID shiftId = UUID.randomUUID();
+        CashShift shift = openShift(shiftId, "CX-01", "100.00");
+        when(shiftRepository.lockIfOpen(tenantId, shiftId)).thenReturn(true);
+        when(shiftRepository.findById(shiftId)).thenReturn(Optional.of(shift));
+        when(companyRepository.findById(companyId)).thenReturn(Optional.of(
+                CompanyJpaEntity.builder().id(companyId).tradeName("Livraria").cnpj("12.345.678/0001-95").build()));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(
+                SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("LIV-10").price(new BigDecimal("40.00")).build()));
+        when(stockRepository.getAvailableStock(tenantId, companyId, skuId)).thenReturn(10);
+        when(stockRepository.getPhysicalStock(tenantId, companyId, skuId)).thenReturn(10);
+        when(saleRepository.save(any(PosSale.class))).thenAnswer(i -> i.getArgument(0));
+
+        PosDto.CreateSaleRequest paidWithFifty = new PosDto.CreateSaleRequest(
+                companyId, shiftId, null, null, null, BigDecimal.ZERO,
+                List.of(new PosDto.SaleItemRequest(skuId, 1, new BigDecimal("40.00"), BigDecimal.ZERO)),
+                List.of(new PosDto.SalePaymentRequest(PaymentMethod.DINHEIRO, new BigDecimal("50.00"))));
+        posService.createSale(paidWithFifty, cashierId);
+        PosSale second = posService.createSale(paidWithFifty, cashierId);
+        when(saleRepository.findById(second.getId())).thenReturn(Optional.of(second));
+        posService.cancelSale(second.getId(), "Desistiu", cashierId);
+
+        assertEquals(new BigDecimal("140.00"), shift.calculateExpectedCashBalance());
+        assertEquals(new BigDecimal("40.00"), shift.calculateTotalByMethod(PaymentMethod.DINHEIRO));
+    }
+
+    @Test
+    void refundOfClosedShiftLeavesTheOperatorsOpenShift() {
+        UUID saleId = UUID.randomUUID();
+        UUID closedShiftId = UUID.randomUUID();
+        UUID currentShiftId = UUID.randomUUID();
+        CashShift current = openShift(currentShiftId, "CX-02", "100.00");
+        when(saleRepository.findById(saleId)).thenReturn(Optional.of(cashSale(saleId, closedShiftId, "40.00", "50.00")));
+        when(saleRepository.save(any(PosSale.class))).thenAnswer(i -> i.getArgument(0));
+        when(shiftRepository.lockIfOpen(tenantId, closedShiftId)).thenReturn(false);
+        when(shiftRepository.findCurrentOpenShift(tenantId, companyId, cashierId)).thenReturn(Optional.of(current));
+        when(shiftRepository.lockIfOpen(tenantId, currentShiftId)).thenReturn(true);
+
+        posService.cancelSale(saleId, "Troca", cashierId);
+
+        assertEquals(new BigDecimal("60.00"), current.calculateExpectedCashBalance());
+        verify(shiftRepository, never()).findById(closedShiftId);
+    }
+
+    @Test
+    void cancelsWithoutTouchingAnyDrawerWhenNoShiftIsOpen() {
+        UUID saleId = UUID.randomUUID();
+        when(saleRepository.findById(saleId)).thenReturn(Optional.of(cashSale(saleId, UUID.randomUUID(), "40.00", "40.00")));
+        when(saleRepository.save(any(PosSale.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertEquals(SaleStatus.CANCELADA, posService.cancelSale(saleId, null, cashierId).getStatus());
+
+        verify(shiftRepository, never()).save(any());
+    }
+
+    @Test
+    void editedSaleMovesTheMoneyBetweenPaymentMethods() {
+        UUID saleId = UUID.randomUUID();
+        UUID shiftId = UUID.randomUUID();
+        CashShift shift = openShift(shiftId, "CX-01", "100.00");
+        PosSale before = cashSale(saleId, shiftId, "40.00", "50.00");
+        shift.recordSalePayment(new BigDecimal("40.00"), PaymentMethod.DINHEIRO, cashierId);
+        BigDecimal newTotal = new BigDecimal("60.00");
+        PosSale after = new PosSale(saleId, tenantId, companyId, shiftId, "VD-1", null, null, null,
+                newTotal, BigDecimal.ZERO, newTotal, newTotal, BigDecimal.ZERO, SaleStatus.CONCLUIDA, "KEY", "XML", null,
+                List.of(new PosSaleItem(UUID.randomUUID(), tenantId, saleId, skuId, "SKU", "T", 1, newTotal, BigDecimal.ZERO, newTotal)),
+                List.of(new PosSalePayment(UUID.randomUUID(), tenantId, saleId, PaymentMethod.PIX, newTotal)),
+                cashierId, Instant.now(), Instant.now());
+        when(shiftRepository.lockIfOpen(tenantId, shiftId)).thenReturn(true);
+        when(shiftRepository.findById(shiftId)).thenReturn(Optional.of(shift));
+
+        posService.recordSaleEdit(before, after, cashierId);
+
+        assertEquals(new BigDecimal("100.00"), shift.calculateExpectedCashBalance());
+        assertEquals(newTotal, shift.calculateTotalByMethod(PaymentMethod.PIX));
+    }
+
     @Test
     void shouldSyncCatalogForOfflineMode() {
         SkuJpaEntity activeSku = SkuJpaEntity.builder()
@@ -320,6 +419,7 @@ class PosServiceTest {
                 new ArrayList<>(), Instant.now(), null, Instant.now(), Instant.now()
         );
         when(shiftRepository.findCurrentOpenShift(tenantId, companyId, cashierId)).thenReturn(Optional.of(shift));
+        when(shiftRepository.lockIfOpen(tenantId, shift.getId())).thenReturn(true);
         CompanyJpaEntity company = CompanyJpaEntity.builder().id(companyId).tradeName("Livraria").build();
         when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
         SkuJpaEntity sku = SkuJpaEntity.builder().id(skuId).productId(productId).skuCode("SKU-2").price(new BigDecimal("30.00")).build();
@@ -342,5 +442,12 @@ class PosServiceTest {
         assertEquals(1, result.successfullyProcessed());
         assertEquals(1, result.alreadyProcessedDuplicates());
         assertEquals(0, result.failures());
+
+        // Uma transação por venda, com o estoque reservado antes da leitura do saldo
+        verify(transactionManager).commit(any());
+        InOrder order = inOrder(shiftRepository, stockRepository);
+        order.verify(shiftRepository).lockIfOpen(tenantId, shift.getId());
+        order.verify(stockRepository).lockStock(tenantId, List.of(companyId), Set.of(skuId));
+        order.verify(stockRepository).getAvailableStock(tenantId, companyId, skuId);
     }
 }

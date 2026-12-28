@@ -51,6 +51,12 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
 
     @Override
     @Transactional
+    public void lock(UUID tenantId, UUID saleId) {
+        saleRepository.lock(tenantId, saleId);
+    }
+
+    @Override
+    @Transactional
     public PosSale save(PosSale sale) {
         PosSaleJpaEntity entity = saleRepository.findById(sale.getId()).orElse(null);
         if (entity == null) {

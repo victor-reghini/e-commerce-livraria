@@ -47,16 +47,17 @@ class BlindAuditTest {
         UUID skuId = UUID.randomUUID();
 
         // Primeira bipagem: 1 exemplar
-        audit.scanBarcode(skuId, "LIV-01", "Livro Teste", 1);
+        audit.scanBarcode(skuId, "LIV-01", "Livro Teste", 1, 5);
         assertEquals(AuditStatus.EM_BIPAGEM, audit.getStatus());
         assertEquals(1, audit.getItems().size());
         assertEquals(1, audit.getTotalScanned());
 
         // Segunda bipagem: +2 exemplares
-        audit.scanBarcode(skuId, "LIV-01", "Livro Teste", 2);
+        audit.scanBarcode(skuId, "LIV-01", "Livro Teste", 2, 4);
         assertEquals(1, audit.getItems().size());
         assertEquals(3, audit.getTotalScanned());
         assertEquals(3, audit.getItems().get(0).getQuantityScanned());
+        assertEquals(-2, audit.getTotalDivergence()); // esperado = saldo na primeira bipagem
     }
 
     @Test
@@ -75,9 +76,9 @@ class BlindAuditTest {
         );
 
         // Bipa 10 do SKU1 (bateu certinho: 0 divergência)
-        audit.scanBarcode(sku1, "SKU1", "T1", 10);
+        audit.scanBarcode(sku1, "SKU1", "T1", 10, 0);
         // Bipa 4 do SKU2 (faltou 1: divergência -1)
-        audit.scanBarcode(sku2, "SKU2", "T2", 4);
+        audit.scanBarcode(sku2, "SKU2", "T2", 4, 0);
 
         assertEquals(14, audit.getTotalScanned());
         assertEquals(15, audit.getTotalExpected());
@@ -92,14 +93,14 @@ class BlindAuditTest {
                 new ArrayList<>(), Instant.now(), null
         );
 
-        audit.scanBarcode(UUID.randomUUID(), "SKU", "Titulo", 5);
+        audit.scanBarcode(UUID.randomUUID(), "SKU", "Titulo", 5, 0);
         audit.finalizeAudit();
 
         assertEquals(AuditStatus.FINALIZADA, audit.getStatus());
         assertNotNull(audit.getCompletedAt());
 
         // Não permite mais bipar se finalizada
-        assertThrows(BusinessException.class, () -> audit.scanBarcode(UUID.randomUUID(), "SKU2", "Titulo2", 1));
+        assertThrows(BusinessException.class, () -> audit.scanBarcode(UUID.randomUUID(), "SKU2", "Titulo2", 1, 0));
 
         audit.reconcile();
         assertEquals(AuditStatus.CONCILIADA, audit.getStatus());

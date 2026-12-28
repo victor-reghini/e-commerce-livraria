@@ -26,6 +26,9 @@ public interface SpringDataPosSaleRepository extends JpaRepository<PosSaleJpaEnt
 
     List<PosSaleJpaEntity> findAllByTenantIdAndCompanyIdOrderByCreatedAtDesc(UUID tenantId, UUID companyId, Pageable pageable);
 
+    @Query(value = "SELECT id FROM pos_sales WHERE tenant_id = :tenantId AND id = :id FOR NO KEY UPDATE", nativeQuery = true)
+    Optional<UUID> lock(@Param("tenantId") UUID tenantId, @Param("id") UUID id);
+
     // Leituras enxutas para a conferência diária (sem limite de quantidade nem carga das vendas completas)
 
     interface SaleRow {

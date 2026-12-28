@@ -94,6 +94,12 @@ public class StockTransferPersistenceAdapter implements StockTransferRepositoryP
     }
 
     @Override
+    @Transactional
+    public void lock(UUID tenantId, UUID id) {
+        transferRepository.lock(tenantId, id);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Optional<StockTransfer> findById(UUID id) {
         UUID tenantId = TenantContext.getTenantId().orElse(null);

@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.domain.port.out;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -8,6 +9,8 @@ public interface StockRepositoryPort {
     Map<UUID, Integer> findAvailableStockBySkuIds(UUID tenantId, UUID companyId, List<UUID> skuIds);
     int getAvailableStock(UUID tenantId, UUID companyId, UUID skuId);
     int getPhysicalStock(UUID tenantId, UUID companyId, UUID skuId);
+    /** Reserva os saldos até o fim da transação. Chame uma vez, com todos os SKUs, antes de conferir ou alterar o estoque. */
+    void lockStock(UUID tenantId, Collection<UUID> companyIds, Collection<UUID> skuIds);
     int getTotalPhysicalStock(UUID tenantId, UUID companyId);
     void setStockQuantity(UUID tenantId, UUID companyId, UUID skuId, int quantity);
     void reserveStock(UUID tenantId, UUID companyId, UUID skuId, int quantity);

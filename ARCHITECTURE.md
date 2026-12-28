@@ -880,7 +880,7 @@ sequenceDiagram
     Note over Operador,MoveRepo: 1. Abertura da Conferência Cega vinculada à Remessa
     Operador->>Ctrl: POST /api/v1/audits (companyId: Feira, transferId: TRF-001)
     Ctrl->>Service: createBlindAudit(request)
-    Service->>AuditRepo: save(BlindAudit: ABERTA, expectedQuantities do Romaneio)
+    Service->>AuditRepo: save(BlindAudit: ABERTA, esperado = menor entre recebido e saldo da unidade)
     AuditRepo-->>Ctrl: 201 Created (AUD-100)
 
     Note over Operador,MoveRepo: 2. Bipagem Rápida de Códigos de Barras / ISBNs
@@ -915,7 +915,7 @@ sequenceDiagram
     Note over Caixa,ShiftRepo: 1. Abertura do Turno com Fundo de Troco
     Caixa->>Ctrl: POST /api/v1/pos/shifts/open (openingBalance: R$ 100,00)
     Ctrl->>Service: openShift(companyId, 100.00, cashierId)
-    Service->>ShiftRepo: save(CashShift: ABERTO, Suprimento Inicial: R$ 100,00)
+    Service->>ShiftRepo: save(CashShift: ABERTO, openingBalance: R$ 100,00)
     ShiftRepo-->>Ctrl: 201 Created (CX-2026-001)
 
     Note over Caixa,ShiftRepo: 2. Suprimento e Sangria com Trava de Saldo em Gaveta
@@ -955,7 +955,7 @@ sequenceDiagram
     Note over Service: Total: R$ 100,00 | Pago: R$ 110,00 | Troco: R$ 10,00
     Service->>StockRepo: setStockQuantity (Baixa física de 2 un na filial)
     Service->>MoveRepo: save(StockMovement: VENDA_PDV, -2 un, ref: saleId)
-    Service->>ShiftRepo: Registra recebimentos no turno do caixa
+    Service->>ShiftRepo: Registra no turno PIX R$ 60,00 e Dinheiro R$ 40,00 (sem o troco)
     Note over Service: Gera Chave de 44 dígitos (Modelo 65), XML e QR Code SEFAZ
     Service->>SaleRepo: save(PosSale: CONCLUIDA, nfceStatus: EMITIDA)
     SaleRepo-->>Ctrl: 201 Created (VD-500)
@@ -1556,6 +1556,28 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - O troco sai do dinheiro (`NetPayments`, usado também no fechamento final).
 - API: `GET /api/v1/fair-events/{id}/days`, `GET .../days/{data}`, `POST .../days/{data}/close`, `POST .../days/{data}/reopen`.
 - Auditoria: `EVENT_DAY_CLOSED` e `EVENT_DAY_REOPENED`.
+
+### 5.4.7. Valor esperado do turno de caixa (28/12/2026)
+- Esperado em dinheiro = fundo de abertura + suprimentos + vendas − sangrias − estornos. O fundo fica só em `cash_shifts.opening_balance`; antes também virava um suprimento e contava duas vezes.
+- `VENDA` grava o que ficou na loja, sem o troco (`PosSale.netPayments`), igual à conferência dos eventos.
+- Cancelar uma venda grava `ESTORNO` em cada forma de pagamento: no turno da venda ou, se ele já fechou, no turno aberto de quem cancela. Sem turno aberto, o cancelamento é aceito e a auditoria (`POS_SALE_CANCELLED`, campo `refundShift`) registra que a devolução foi fora do caixa. Turno fechado nunca muda.
+- Editar uma venda na gestão do evento grava só a diferença, e só se o turno dela ainda estiver aberto.
+- Concorrência: cada operação reserva a linha do turno (`FOR NO KEY UPDATE`, que não conflita com a chave estrangeira das vendas); cancelar e editar reservam antes a venda. Ordem das travas: venda, evento, turno, estoque. `cash_movements` só recebe linhas novas; antes, cada gravação apagava e regravava todas.
+- A API só devolve `expectedBalance` depois do fechamento, porque a contagem é às cegas. Quem valida a sangria é o backend.
+
+### 5.4.8. Estoque em operações simultâneas (28/12/2026)
+- Problema: cada fluxo lia o saldo, calculava e gravava. Duas vendas ao mesmo tempo liam o mesmo valor e uma das baixas se perdia.
+- Regra: antes de conferir ou alterar o estoque, reserve de uma vez todas as linhas da operação com `StockRepositoryPort.lockStock` (ou `SpringDataStockItemRepository.lockForUpdate`). A reserva (`SELECT … FOR UPDATE`) vale até o fim da transação e relê o saldo.
+- As linhas são reservadas sempre na ordem filial, SKU. Assim, duas vendas com os mesmos livros em ordem trocada não travam uma à outra. **Todo fluxo novo que mexe em estoque precisa seguir essa regra.**
+- Ordem das travas: venda, evento, turno, estoque. Pedido, transferência e conferência cega também são reservados antes do estoque; por isso o segundo clique em despachar ou conciliar é recusado.
+- `syncOfflineSales` abre uma transação por venda. Com o lote inteiro em uma só, dois aparelhos podiam travar um ao outro.
+- `StockItemJpaEntity` usa `@DynamicUpdate`: a importação de planilha, que grava um saldo absoluto, não desfaz uma reserva feita ao mesmo tempo. O saldo da planilha continua valendo sobre vendas feitas durante a importação.
+
+### 5.4.9. Conferência cega (28/12/2026)
+- **Sem transferência:** o esperado de cada livro é o saldo do sistema na primeira bipagem dele. Livro não bipado fica fora da conferência e o saldo não muda, para uma contagem parcial não zerar o resto da loja.
+- **Com transferência:** confere só a caixa. O esperado é o menor valor entre o recebido e o saldo atual da unidade; livro da lista não bipado conta como falta e livro fora da lista, como sobra. Só abre na unidade de destino e depois do recebimento.
+- A conciliação aplica a diferença sobre o saldo do momento, não o valor contado. Assim, vendas feitas entre a contagem e a conciliação continuam descontadas. Limite: um livro vendido enquanto os exemplares dele ainda estão sendo bipados pode sair como falta.
+- Bipar, finalizar e conciliar reservam a conferência (`BlindAuditRepositoryPort.lock`).
 
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid

@@ -21,5 +21,7 @@ public interface SpringDataStockTransferRepository extends JpaRepository<StockTr
     List<StockTransferJpaEntity> findAllByCompany(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
 
     List<StockTransferJpaEntity> findAllByTenantIdOrderByCreatedAtDesc(UUID tenantId);
-}
 
+    @Query(value = "SELECT id FROM stock_transfers WHERE tenant_id = :tenantId AND id = :id FOR NO KEY UPDATE", nativeQuery = true)
+    Optional<UUID> lock(@Param("tenantId") UUID tenantId, @Param("id") UUID id);
+}

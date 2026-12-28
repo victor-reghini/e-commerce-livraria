@@ -2024,7 +2024,7 @@ sequenceDiagram
     Note over Operador,MoveRepo: 1. Abertura da Conferência Cega vinculada à Remessa
     Operador->>Ctrl: POST /api/v1/audits (companyId: Feira, transferId: TRF-001)
     Ctrl->>Service: createBlindAudit(request)
-    Service->>AuditRepo: save(BlindAudit: ABERTA, expectedQuantities do Romaneio)
+    Service->>AuditRepo: save(BlindAudit: ABERTA, esperado = menor entre recebido e saldo da unidade)
     AuditRepo-->>Ctrl: 201 Created (AUD-100)
 
     Note over Operador,MoveRepo: 2. Bipagem Rápida de Códigos de Barras / ISBNs
@@ -2064,7 +2064,7 @@ sequenceDiagram
     Note over Caixa,ShiftRepo: 1. Abertura do Turno com Fundo de Troco
     Caixa->>Ctrl: POST /api/v1/pos/shifts/open (openingBalance: R$ 100,00)
     Ctrl->>Service: openShift(companyId, 100.00, cashierId)
-    Service->>ShiftRepo: save(CashShift: ABERTO, Suprimento Inicial: R$ 100,00)
+    Service->>ShiftRepo: save(CashShift: ABERTO, openingBalance: R$ 100,00)
     ShiftRepo-->>Ctrl: 201 Created (CX-2026-001)
 
     Note over Caixa,ShiftRepo: 2. Movimentações de Suprimento e Sangria
@@ -2104,6 +2104,7 @@ sequenceDiagram
     Cliente->>Caixa: Apresenta 2 Livros (EAN-13: 9788576082675, R$ 50,00 cada)
     Caixa->>Ctrl: POST /api/v1/pos/sales (Itens: [SKU-1: 2 un, R$ 100,00], Pagamentos: [PIX: R$ 60,00, Dinheiro: R$ 50,00])
     Ctrl->>Service: createSale(request, cashierId)
+    Service->>StockRepo: lockStock(Filial, [SKU-1]) reserva a linha até o fim da venda
     Service->>StockRepo: getAvailableStock(Filial, SKU-1)
     StockRepo-->>Service: Saldo disponível = 15 un (OK >= 2)
     Note over Service: Subtotal: R$ 100,00 | Total Pago: R$ 110,00 | Troco: R$ 10,00
@@ -2754,7 +2755,7 @@ sequenceDiagram
                             <td><span class="method-badge method-post">POST</span></td>
                             <td class="endpoint-path">/api/v1/pos/sales/{id}/cancel</td>
                             <td><span class="badge-auth">PDV_SELL</span></td>
-                            <td>Cancelar venda realizada e estornar automaticamente os produtos no estoque físico.</td>
+                            <td>Cancelar venda: devolve os produtos ao estoque e lança o estorno no turno da venda ou, se ele já fechou, no turno aberto de quem cancela.</td>
                         </tr>
                         <tr>
                             <td><span class="method-badge method-get">GET</span></td>
@@ -3013,7 +3014,7 @@ sequenceDiagram
                 <li><strong>Reserva Temporária para Remessas de Eventos:</strong> Ao criar uma transferência para feira ou evento acadêmico, o estoque disponível na filial de origem é imediatamente reservado (<code>RESERVADO</code>), impedindo faturamento duplo e cancelamentos involuntários na matriz.</li>
                 <li><strong>Emissão de Romaneio com Peso Cúbico e Fiscal:</strong> O romaneio de carga agrupa códigos SKU, ISBNs, títulos, quantidades, pesos unitários em gramas e totais monetários para respaldo no transporte rodoviário e conferência na montagem do stand.</li>
                 <li><strong>Conferência Cega de Retorno com Bipagem e Ledger Imutável:</strong> Na volta da feira, o operador efetua a bipagem sem visualização prévia da quantidade remanescente esperada (evitando vícios de contagem). Divergências apuradas geram conciliação automática no estoque e registro permanente na trilha de auditoria contábil (<code>stock_movements</code>).</li>
-                <li><strong>Fechamento Cego de Turno de Caixa:</strong> O operador digita o saldo em dinheiro contado sem conhecer o valor teórico apurado pelo sistema. O backend calcula a divergência (quebra ou sobra) mantendo registro indelével para auditoria financeira.</li>
+                <li><strong>Fechamento Cego de Turno de Caixa:</strong> O operador digita o saldo em dinheiro contado sem conhecer o valor teórico apurado pelo sistema. O backend calcula a divergência (quebra ou sobra) mantendo registro indelével para auditoria financeira. Esperado = fundo de abertura + suprimentos + vendas sem o troco − sangrias − vendas canceladas.</li>
                 <li><strong>Trava de Segurança na Sangria de Caixa:</strong> Uma sangria é sumariamente rejeitada pelo motor de domínio caso o valor solicitado exceda o montante em dinheiro em espécie efetivamente existente na gaveta do caixa.</li>
                 <li><strong>Idempotência Rigorosa de Vendas Offline:</strong> O PDV mobile em stands ou áreas remotas gera um <code>client_uuid</code> antes de enviar a venda. Caso a conexão oscile e retransmita o lote, o backend reconhece a chave prévia e não debita o estoque nem duplica faturamento.</li>
                 <li><strong>Chave de Acesso e Protocolo NFC-e (Modelo 65):</strong> Cada venda de balcão ou feira gera uma chave canônica de 44 dígitos com dígito verificador módulo 11, XML homologado com tag <code>&lt;mod&gt;65&lt;/mod&gt;</code> e QR Code para consulta direta pelo consumidor na SEFAZ.</li>
@@ -3652,6 +3653,8 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
                 <li><strong>Doações:</strong> marque a variação como "Para doação" no Catálogo e responda em Admin → Doações.</li>
                 <li><strong>Promoções:</strong> Central de Promoções, com início e fim, em lote ou por planilha. No evento vale o preço do evento.</li>
                 <li><strong>Conferência diária:</strong> feche cada dia da feira no PDV ou em Feiras &amp; Stands. Dia fechado não aceita mudar vendas; reabrir pede motivo.</li>
+                <li><strong>Turno do caixa:</strong> no fechamento, conte todo o dinheiro da gaveta, com o fundo de troco. Cancele a venda com o turno aberto, para a devolução sair do caixa.</li>
+                <li><strong>Estoque:</strong> importe planilhas de saldo com a loja sem vendas, porque o valor da planilha substitui o saldo. Na conferência cega, livro não bipado não muda de saldo; ao conferir uma transferência, livro da lista não bipado conta como falta.</li>
                 <li><strong>Planilhas:</strong> 1.234,56 e R$ 49,90 são aceitos; valor ilegível recusa a linha, com o motivo.</li>
             </ul>
 

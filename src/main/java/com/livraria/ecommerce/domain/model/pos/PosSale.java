@@ -6,7 +6,9 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public class PosSale {
@@ -95,6 +97,13 @@ public class PosSale {
         if (totalPaid.compareTo(total) < 0) {
             throw new BusinessException("O valor total pago (R$ " + totalPaid + ") é menor que o total da venda (R$ " + total + ").");
         }
+    }
+
+    /** Quanto ficou na loja por forma de pagamento, já sem o troco. */
+    public Map<PaymentMethod, BigDecimal> netPayments() {
+        Map<PaymentMethod, BigDecimal> paid = new EnumMap<>(PaymentMethod.class);
+        payments.forEach(p -> paid.merge(p.getPaymentMethod(), p.getAmount(), BigDecimal::add));
+        return NetPayments.of(total, paid);
     }
 
     public void cancel() {

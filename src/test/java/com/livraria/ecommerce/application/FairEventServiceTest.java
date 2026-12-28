@@ -237,4 +237,22 @@ class FairEventServiceTest {
         verify(stockRepository).setStockQuantity(tenantId, originCompanyId, skuId, 16);
         verify(companyUseCase).toggleCompanyStatus(eventCompanyId, false);
     }
+
+    @Test
+    @DisplayName("Extravio desconta do saldo físico: o que está reservado continua na conta")
+    void deviationKeepsReservedStock() {
+        UUID eventId = UUID.randomUUID();
+        when(eventRepository.findByTenantIdAndId(tenantId, eventId)).thenReturn(Optional.of(FairEventJpaEntity.builder()
+                .id(eventId).tenantId(tenantId).companyId(eventCompanyId).name("Feira").status("ATIVO").build()));
+        when(skuRepository.findById(skuId)).thenReturn(Optional.of(SkuJpaEntity.builder().id(skuId).skuCode("SKU-100").build()));
+        when(stockRepository.getAvailableStock(tenantId, eventCompanyId, skuId)).thenReturn(7);
+        when(stockRepository.getPhysicalStock(tenantId, eventCompanyId, skuId)).thenReturn(10);
+        when(movementRepository.save(any())).thenThrow(new IllegalStateException("fim do trecho testado"));
+
+        assertThrows(IllegalStateException.class, () -> fairEventService.addDeviation(
+                eventId, new FairEventDto.CreateDeviationRequest(skuId, 2, "Sumiu"), userId));
+
+        verify(stockRepository).lockStock(tenantId, List.of(eventCompanyId), List.of(skuId));
+        verify(stockRepository).setStockQuantity(tenantId, eventCompanyId, skuId, 8);
+    }
 }

@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity;
 
+import org.hibernate.annotations.DynamicUpdate;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -14,6 +15,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
+@DynamicUpdate // grava só a coluna alterada: a importação de saldo não desfaz uma reserva feita ao mesmo tempo
 @Table(name = "stock_items")
 @Getter
 @Setter
