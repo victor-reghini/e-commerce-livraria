@@ -974,7 +974,7 @@
         <section id="arquitetura" class="section-card">
             <h2 class="section-title">1. Visão Geral e Arquitetura do Sistema (3 Camadas)</h2>
             <p style="color: var(--text-muted); margin-bottom: 16px;">
-                A plataforma substitui o legado monolítico WordPress/WooCommerce por uma arquitetura distribuída, headless e multi-tenant com isolamento lógico via Row-Level Security no PostgreSQL 16. O backend adota a <strong>Arquitetura Hexagonal (Ports & Adapters)</strong> com <strong>Virtual Threads (Project Loom)</strong> no Java 21 LTS e Spring Boot 4.2.1.
+                A plataforma substitui o legado monolítico WordPress/WooCommerce por uma arquitetura distribuída, headless e multi-tenant com isolamento lógico via Row-Level Security no PostgreSQL 16. O backend adota a <strong>Arquitetura Hexagonal (Ports & Adapters)</strong> com <strong>Virtual Threads (Project Loom)</strong> no Java 25 LTS e Spring Boot 4.2.1.
             </p>
 
             <div class="diagram-container">
@@ -990,7 +990,7 @@ flowchart TB
         Trf["Traefik v3 (Let's Encrypt / Auto-SSL)"]
     end
 
-    subgraph Backend["2. Camada Backend (Java 21 LTS / Spring Boot 4.2.1)"]
+    subgraph Backend["2. Camada Backend (Java 25 LTS / Spring Boot 4.2.1)"]
         direction TB
         Filtros["Filtros HTTP (TenantFilter, MdcLoggingFilter, JwtFilter)"]
         API["REST Controllers (Inbound Adapters)"]

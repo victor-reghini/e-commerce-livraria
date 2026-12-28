@@ -9,7 +9,7 @@ Para a documentação web interativa e viva com renderização dinâmica e ferra
 
 ## 1. Visão Geral da Arquitetura & Diagramas UML
 
-O sistema adota o padrão **Clean Architecture / Arquitetura Hexagonal (Ports & Adapters)** com **Java 21 LTS** e **Project Loom (Virtual Threads)** ativadas nativamente para altíssima concorrência I/O:
+O sistema adota o padrão **Clean Architecture / Arquitetura Hexagonal (Ports & Adapters)** com **Java 25 LTS** e **Project Loom (Virtual Threads)** ativadas nativamente para altíssima concorrência I/O:
 
 ```
 src/main/java/com/livraria/ecommerce/
@@ -44,7 +44,7 @@ flowchart TB
         Trf["Traefik v3 (Let's Encrypt / Auto-SSL)"]
     end
 
-    subgraph Backend["2. Camada Backend (Java 21 LTS / Spring Boot 4.2.1)"]
+    subgraph Backend["2. Camada Backend (Java 25 LTS / Spring Boot 4.2.1)"]
         direction TB
         Filtros["Filtros HTTP (TenantFilter, MdcLoggingFilter, JwtFilter)"]
         API["REST Controllers (Inbound Adapters)"]
@@ -1372,7 +1372,7 @@ Com o **Frontend desacoplado e hospedado no Netlify**, 100% dos recursos da VPS 
 
 | Container / Serviço | Limite Memória | Reserva (Base) | Limite CPU | Otimizações Específicas Aplicadas |
 | :--- | :--- | :--- | :--- | :--- |
-| **Backend (Java 21 / Spring Boot 4)** | `1792 MB` | `1024 MB` | `1.8 vCPU` | G1GC (`MaxGCPauseMillis=100`), String Deduplication, Virtual Threads, Heap: `-Xms768m -Xmx1344m`, HikariCP: `max=10, min=4` |
+| **Backend (Java 25 / Spring Boot 4)** | `1792 MB` | `1024 MB` | `1.8 vCPU` | G1GC (`MaxGCPauseMillis=100`), String Deduplication, Virtual Threads, Heap: `-Xms768m -Xmx1344m`, HikariCP: `max=10, min=4` |
 | **PostgreSQL 16 (Alpine)** | `1536 MB` | `512 MB` | `1.5 vCPU` | `shared_buffers=384MB`, `effective_cache_size=1280MB`, `work_mem=8MB`, `random_page_cost=1.1` (NVMe), `max_conn=60` |
 | **Redis 7.2 (Alpine)** | `384 MB` | `128 MB` | `0.5 vCPU` | `--maxmemory 256mb`, política `allkeys-lru`, AOF persistente |
 | **RabbitMQ 3.13 (Alpine)** | `512 MB` | `256 MB` | `0.75 vCPU` | `RABBITMQ_VM_MEMORY_HIGH_WATERMARK=0.6`, thread pooling Erlang otimizado |
@@ -1659,6 +1659,8 @@ de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 ### 5.7. Decisões registradas
 | Decisão | Motivo |
 |---|---|
+| Java só em versão **LTS** (hoje 25); 26 e 27 descartados | recebem correções por poucos meses. O 25 também deixa de prender a thread do sistema quando uma thread virtual espera dentro de `synchronized` |
+| `--enable-native-access=ALL-UNNAMED` nas opções da JVM | o Netty (usado pelo cliente do Redis) carrega biblioteca nativa, e o Java avisa que vai bloquear isso em versão futura se não for autorizado |
 | Swagger/OpenAPI **público** | decisão do dono; mitigado exigindo autenticação em quase todos os endpoints e limitando tentativas de login |
 | Admin de desenvolvimento **temporário (45 dias)**, senha documentada | necessário para a configuração inicial; expira sozinho; login limitado a 5 falhas/15 min |
 | Senha do `root` do VPS **não** rotacionada | não é exposta e o CSV de credenciais só é acessível com ela |

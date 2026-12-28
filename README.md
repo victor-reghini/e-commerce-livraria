@@ -1,13 +1,13 @@
 # Plataforma de E-commerce, PDV e Gestão Multi-Tenant (Backend)
 
 [![CI - Build & Test](https://github.com/usuario/e-commerce-livraria/actions/workflows/ci.yml/badge.svg)](https://github.com/usuario/e-commerce-livraria/actions/workflows/ci.yml)
-[![Java 21 LTS](https://img.shields.io/badge/Java-21%20LTS-orange.svg)](https://openjdk.org/projects/jdk/21/)
+[![Java 25 LTS](https://img.shields.io/badge/Java-25%20LTS-orange.svg)](https://openjdk.org/projects/jdk/25/)
 [![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2.1-brightgreen.svg)](https://spring.io/projects/spring-boot)
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-v2-blue.svg)](https://docs.docker.com/compose/)
 [![Tests Passing](https://img.shields.io/badge/Tests-283%20passed-success.svg)](#8-executando-os-testes)
 [![Architecture](https://img.shields.io/badge/Architecture-Clean%20%2F%20Hexagonal-purple.svg)](ARCHITECTURE.md)
 
-Repositório central de **Backend e Infraestrutura Portátil** da nova plataforma de e-commerce, frente de caixa (PDV) e gestão para livrarias e varejo em geral, desenvolvida sob os princípios da **Clean Architecture (Hexagonal)** com **Java 21 LTS**, **Virtual Threads (Project Loom)** e isolamento de dados estrito por **PostgreSQL Row-Level Security (RLS)**.
+Repositório central de **Backend e Infraestrutura Portátil** da nova plataforma de e-commerce, frente de caixa (PDV) e gestão para livrarias e varejo em geral, desenvolvida sob os princípios da **Clean Architecture (Hexagonal)** com **Java 25 LTS**, **Virtual Threads (Project Loom)** e isolamento de dados estrito por **PostgreSQL Row-Level Security (RLS)**.
 
 > O **Frontend** (Next.js SSR para loja virtual e React PWA para PDV/Painel) é mantido em repositório dedicado desacoplado.
 
@@ -45,7 +45,7 @@ A plataforma foi projetada para unificar as operações digitais e presenciais d
 ## 3. Requisitos do Sistema
 
 - **Docker** (versão 24.0 ou superior) e **Docker Compose v2**
-- **Java OpenJDK 21 LTS** (para compilação e execução local)
+- **Java OpenJDK 25 LTS** (para compilação e execução local)
 - **Maven 3.8+** (para gerenciamento de dependências e testes)
 
 ---
