@@ -78,7 +78,7 @@ public class Sku {
             throw new IllegalArgumentException("O código SKU é obrigatório.");
         }
         if (price == null || price.compareTo(BigDecimal.ZERO) < 0) {
-            throw new IllegalArgumentException("O preço do SKU não pode ser negativo.");
+            throw new IllegalArgumentException("O Preço de Capa do SKU não pode ser negativo.");
         }
         if (isbn != null && !isbn.isBlank() && !IsbnValidator.isValid(isbn)) {
             throw new BusinessException("O ISBN informado (" + isbn + ") é inválido segundo a norma internacional.");

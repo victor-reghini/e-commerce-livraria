@@ -25,6 +25,7 @@ import org.apache.commons.csv.CSVRecord;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FormulaError;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -38,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -48,12 +50,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class BatchImportService implements BatchImportUseCase {
 
     private static final Logger log = LoggerFactory.getLogger(BatchImportService.class);
     private static final int CHUNK_SIZE = 500;
+
+    private static final List<String> PRICE_COLUMNS = List.of("preco_de_capa", "preco_capa", "preco", "price", "valor");
+    private static final List<String> COST_COLUMNS = List.of("custo", "cost", "preco_custo");
+
+    /** Chave interna (nunca gerada por normalizeKey) com o motivo de a linha inteira ser recusada. */
+    private static final String ROW_ERROR_KEY = "#erro";
+
+    // Milhar só vale em grupos exatos de 3 dígitos, sem zero à esquerda: "1.234" é 1234, "0.500" não é 500.
+    private static final Pattern BR_THOUSANDS = Pattern.compile("[1-9]\\d{0,2}(\\.\\d{3})+(,\\d{1,2})?");
+    private static final Pattern US_THOUSANDS = Pattern.compile("[1-9]\\d{0,2}(,\\d{3})+\\.\\d{1,2}|[1-9]\\d{0,2}(,\\d{3}){2,}");
+    // Três casas decimais ficam de fora por se confundirem com milhar.
+    private static final Pattern PLAIN_DECIMAL = Pattern.compile("\\d+([.,](\\d{1,2}|\\d{4,}))?");
 
     private final ProductRepositoryPort productRepository;
     private final SkuRepositoryPort skuRepository;
@@ -128,6 +143,10 @@ public class BatchImportService implements BatchImportUseCase {
     }
 
     private void importSingleRow(UUID tenantId, UUID companyId, Map<String, String> data) {
+        if (data.containsKey(ROW_ERROR_KEY)) {
+            throw new IllegalArgumentException(data.get(ROW_ERROR_KEY));
+        }
+
         String title = getRequiredField(data, "titulo", "title", "nome");
         String skuCode = getRequiredField(data, "sku", "codigo", "isbn");
 
@@ -135,8 +154,8 @@ public class BatchImportService implements BatchImportUseCase {
         String authorName = getOptionalField(data, "autor", "autores", "author");
         String publisherName = getOptionalField(data, "editora", "publisher");
         String categoryName = getOptionalField(data, "categoria", "category", "assunto");
-        String priceStr = getOptionalField(data, "preco", "price", "valor");
-        String costPriceStr = getOptionalField(data, "custo", "cost", "preco_custo");
+        String priceStr = getOptionalField(data, PRICE_COLUMNS.toArray(String[]::new));
+        String costPriceStr = getOptionalField(data, COST_COLUMNS.toArray(String[]::new));
         String yearStr = getOptionalField(data, "ano", "ano_edicao", "year");
         String pagesStr = getOptionalField(data, "paginas", "pages");
         String weightStr = getOptionalField(data, "peso", "peso_gramas", "weight");
@@ -150,12 +169,12 @@ public class BatchImportService implements BatchImportUseCase {
         // Parse price
         BigDecimal price = BigDecimal.ZERO;
         if (priceStr != null && !priceStr.isBlank()) {
-            price = parseBigDecimal(priceStr);
+            price = parseMoney("Preço de Capa", priceStr);
         }
 
         BigDecimal costPrice = BigDecimal.ZERO;
         if (costPriceStr != null && !costPriceStr.isBlank()) {
-            costPrice = parseBigDecimal(costPriceStr);
+            costPrice = parseMoney("Custo", costPriceStr);
         }
 
         // Category resolution
@@ -300,6 +319,14 @@ public class BatchImportService implements BatchImportUseCase {
                 for (String header : record.getParser().getHeaderNames()) {
                     row.put(normalizeKey(header), record.get(header));
                 }
+                // Preço 49,90 sem aspas vira duas colunas e desloca as seguintes.
+                for (int c = record.getParser().getHeaderNames().size(); c < record.size(); c++) {
+                    if (!record.get(c).isBlank()) {
+                        row.put(ROW_ERROR_KEY, "A linha tem mais colunas que o cabeçalho. "
+                                + "Valores com vírgula precisam de aspas no CSV: \"49,90\".");
+                        break;
+                    }
+                }
                 result.add(row);
             }
         } catch (Exception e) {
@@ -337,8 +364,12 @@ public class BatchImportService implements BatchImportUseCase {
                 for (Map.Entry<Integer, String> entry : headerMap.entrySet()) {
                     Cell cell = row.getCell(entry.getKey(), Row.MissingCellPolicy.RETURN_BLANK_AS_NULL);
                     String val = getCellValueAsString(cell);
+                    // Fórmula de preço arrastada até linhas vazias não faz a linha contar como preenchida.
+                    hasContent |= val != null && !val.isBlank();
+                    if (PRICE_COLUMNS.contains(entry.getValue()) || COST_COLUMNS.contains(entry.getValue())) {
+                        val = getMoneyCellValue(cell, val);
+                    }
                     if (val != null && !val.isBlank()) {
-                        hasContent = true;
                         rowData.put(entry.getValue(), val.trim());
                     }
                 }
@@ -351,6 +382,18 @@ public class BatchImportService implements BatchImportUseCase {
             throw new BusinessException("Erro ao processar planilha Excel: " + e.getMessage(), e);
         }
         return result;
+    }
+
+    /** Número do Excel já tem valor exato: sai com duas casas para "1.234" não ser lido como milhar. */
+    private String getMoneyCellValue(Cell cell, String text) {
+        if (cell == null) return null;
+        CellType type = cell.getCellType() == CellType.FORMULA ? cell.getCachedFormulaResultType() : cell.getCellType();
+        if (type == CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell)) {
+            return BigDecimal.valueOf(cell.getNumericCellValue()).setScale(2, RoundingMode.HALF_UP).toPlainString();
+        }
+        if (type == CellType.STRING) return cell.getStringCellValue();
+        if (type == CellType.ERROR) return FormulaError.forInt(cell.getErrorCellValue()).getString();
+        return text;
     }
 
     private String getCellValueAsString(Cell cell) {
@@ -397,13 +440,26 @@ public class BatchImportService implements BatchImportUseCase {
         return null;
     }
 
-    private BigDecimal parseBigDecimal(String val) {
-        try {
-            String cleaned = val.replaceAll("[^0-9,.]", "").replace(",", ".");
-            return new BigDecimal(cleaned);
-        } catch (Exception e) {
-            return BigDecimal.ZERO;
+    /**
+     * Lê um valor em reais. Aceita "1.234,56", "1234,56", "1,234.56", "1234.56" e "R$ 49,90".
+     * Só com ponto e três dígitos ("1.234"), vale o costume brasileiro: ponto é milhar (1234,00).
+     * O que não for claro é recusado, para a linha virar erro em vez de gravar um preço errado.
+     */
+    private BigDecimal parseMoney(String column, String val) {
+        String text = val.strip().replaceFirst("^R\\$[\\s\\u00A0]*", "");
+        String number = null;
+        if (BR_THOUSANDS.matcher(text).matches()) {
+            number = text.replace(".", "").replace(",", ".");
+        } else if (US_THOUSANDS.matcher(text).matches()) {
+            number = text.replace(",", "");
+        } else if (PLAIN_DECIMAL.matcher(text).matches()) {
+            number = text.replace(",", ".");
         }
+        if (number == null) {
+            throw new IllegalArgumentException(
+                    column + " inválido: \"" + val + "\". Use o formato 1234,56.");
+        }
+        return new BigDecimal(number).setScale(2, RoundingMode.HALF_UP);
     }
 
     private int parseIntSafe(String val) {
