@@ -21,6 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -35,6 +36,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -126,6 +128,91 @@ class BatchImportServiceTest {
         ArgumentCaptor<Sku> saved = ArgumentCaptor.forClass(Sku.class);
         verify(skuRepository).save(saved.capture());
         assertEquals(new BigDecimal("89.90"), saved.getValue().getPrice());
+    }
+
+    @ParameterizedTest(name = "{0} vira {1}")
+    @CsvSource(delimiter = '|', value = {
+            "1.234,56|1234.56", "1234,56|1234.56", "1,234.56|1234.56", "1234.56|1234.56",
+            "R$ 49,90|49.90", "R$49.90|49.90", "R$ 1.234,56|1234.56", "49,9|49.90", "120|120.00", "0|0.00",
+            "1.234.567,89|1234567.89", "1,234,567|1234567.00", "33.3333|33.33",
+            // Ambíguo: em planilha brasileira, ponto seguido de três dígitos é milhar
+            "1.234|1234.00", "R$ 1.234|1234.00"
+    })
+    void shouldParsePriceFormats(String typed, BigDecimal expected) {
+        CatalogDto.BatchImportResult result = importCsv("LIV-01,Clean Code,Autor,Editora,Geral,\"" + typed + "\"");
+
+        assertEquals(1, result.successCount());
+        ArgumentCaptor<Sku> saved = ArgumentCaptor.forClass(Sku.class);
+        verify(skuRepository).save(saved.capture());
+        assertEquals(expected, saved.getValue().getPrice());
+    }
+
+    @ParameterizedTest(name = "\"{0}\" é recusado")
+    @ValueSource(strings = {"consultar", "R$", "-15,00", "49,90 cada", "1,234", "0.500", "1.23.456", "12,34,56", "#N/D"})
+    void shouldRejectUnreadablePriceInsteadOfSavingZero(String typed) {
+        CatalogDto.BatchImportResult result = importCsv(
+                "LIV-01,Clean Code,Autor,Editora,Geral,\"" + typed + "\"",
+                "LIV-02,Refactoring,Autor,Editora,Geral,\"99,90\"");
+
+        assertEquals(1, result.successCount());
+        assertEquals(1, result.failureCount());
+        assertEquals(2, result.errors().get(0).rowNumber());
+        assertEquals("LIV-01", result.errors().get(0).skuCode());
+        assertTrue(result.errors().get(0).errorMessage().contains("Preço de Capa inválido: \"" + typed + "\""));
+
+        ArgumentCaptor<Sku> saved = ArgumentCaptor.forClass(Sku.class);
+        verify(skuRepository).save(saved.capture());
+        assertEquals("LIV-02", saved.getValue().getSkuCode());
+    }
+
+    @Test
+    void shouldRejectCsvRowShiftedByUnquotedDecimalComma() {
+        CatalogDto.BatchImportResult result = importCsv(
+                "LIV-01,Clean Code,Autor,Editora,Geral,49,90",
+                "LIV-02,Refactoring,Autor,Editora,Geral,99.90,,");
+
+        assertEquals(1, result.successCount());
+        assertEquals("LIV-01", result.errors().get(0).skuCode());
+        assertTrue(result.errors().get(0).errorMessage().contains("mais colunas que o cabeçalho"));
+    }
+
+    @Test
+    void shouldReadExcelPriceCellsByValue() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("Livros");
+            String[] headers = {"sku", "titulo", "autor", "editora", "categoria", "Preço de Capa", "custo"};
+            for (int r = 0; r <= 4; r++) {
+                Row row = sheet.createRow(r);
+                for (int c = 0; c < headers.length; c++) {
+                    row.createCell(c).setCellValue(r == 0 ? headers[c] : headers[c] + r);
+                }
+                if (r > 0) row.getCell(6).setCellValue(10.5);
+            }
+            sheet.getRow(1).getCell(5).setCellValue(1.234);
+            sheet.getRow(2).getCell(5).setCellValue("1.234,56");
+            sheet.getRow(3).getCell(5).setCellFormula("50*1.1");
+            sheet.getRow(4).getCell(5).setCellFormula("1/0");
+            workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            workbook.write(out);
+        }
+
+        CatalogDto.BatchImportResult result = batchImportService.importSpreadsheet(
+                tenantId, companyId, new ByteArrayInputStream(out.toByteArray()), "precos.xlsx");
+
+        ArgumentCaptor<Sku> saved = ArgumentCaptor.forClass(Sku.class);
+        verify(skuRepository, times(3)).save(saved.capture());
+        assertEquals(List.of(new BigDecimal("1.23"), new BigDecimal("1234.56"), new BigDecimal("55.00")),
+                saved.getAllValues().stream().map(Sku::getPrice).toList());
+        assertEquals(new BigDecimal("10.50"), saved.getAllValues().get(0).getCostPrice());
+        assertEquals(1, result.failureCount());
+        assertTrue(result.errors().get(0).errorMessage().contains("#DIV/0!"));
+    }
+
+    private CatalogDto.BatchImportResult importCsv(String... rows) {
+        String csv = "sku,titulo,autor,editora,categoria,preco\n" + String.join("\n", rows) + "\n";
+        return batchImportService.importSpreadsheet(tenantId, companyId,
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)), "livros.csv");
     }
 
     @Test
