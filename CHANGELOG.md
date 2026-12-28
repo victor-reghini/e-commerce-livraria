@@ -7,7 +7,21 @@ Cobertura: **448 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
-## [Não lançado] - 2026-12-28 (Vitrine rápida, número de pedido, limite de conexões e testes de carga)
+## [Não lançado] - 2026-12-28 (Java 25)
+
+> Sem migration e sem mudança na API. Não depende do frontend.
+
+**Alterado**
+- Java 21 → 25 LTS na compilação, no CI e na imagem. Imagens: `maven:3.9.16-eclipse-temurin-25-alpine` e `eclipse-temurin:25-jre-noble` (Ubuntu 24.04; antes, 22.04).
+- AWS SDK 2.61.6 → 2.61.7 (PR 31 do Dependabot).
+- A imagem aplica as atualizações de segurança do Ubuntu ao ser montada: a imagem base ainda não tem a correção do CVE-2026-150246 (`login`/`passwd`), e o CI bloquearia.
+- Para compilar localmente é preciso o JDK 25.
+
+**Medido** (local, mesma carga): tempo de resposta, memória e tempo de partida equivalentes aos do Java 21. `UseCompactObjectHeaders` foi testado e não trouxe ganho, então ficou desligado.
+
+---
+
+## [2026-12-28] (Vitrine rápida, número de pedido, limite de conexões e testes de carga)
 
 > Migration `V20` (tabela nova, compatível com a versão anterior). Não depende do frontend.
 

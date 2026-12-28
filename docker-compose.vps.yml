@@ -308,7 +308,7 @@ services:
       - app-network
 
   # ============================================================================
-  # 7. Backend Java 21 Spring Boot (Loom / Virtual Threads)
+  # 7. Backend Java 25 Spring Boot (Loom / Virtual Threads)
   # ============================================================================
   backend:
     build:
@@ -358,6 +358,7 @@ services:
         -XX:MaxMetaspaceSize=256m
         -XX:+ExitOnOutOfMemoryError
         -Djava.security.egd=file:/dev/./urandom
+        --enable-native-access=ALL-UNNAMED
         -Dspring.threads.virtual.enabled=true
     deploy:
       resources:

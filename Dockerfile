@@ -1,11 +1,11 @@
 # ==============================================================================
-# Multi-stage Dockerfile para E-commerce Backend (Java 21 LTS + Spring Boot 3)
+# Multi-stage Dockerfile para E-commerce Backend (Java 25 LTS + Spring Boot 4)
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
 # Stage 1: Build & Packaging
 # ------------------------------------------------------------------------------
-FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+FROM maven:3.9.16-eclipse-temurin-25-alpine AS builder
 
 WORKDIR /build
 
@@ -34,12 +34,14 @@ RUN java -Djarmode=tools -jar target/ecommerce-backend-*.jar extract --layers --
 # ------------------------------------------------------------------------------
 # Stage 2: Runtime Container Enxuto & Seguro
 # ------------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:25-jre-noble
 
 LABEL maintainer="Plataforma E-commerce Multi-Tenant"
 
-# Instalação de utilitários mínimos e criação de usuário não-root
+# Correções de segurança ainda não incluídas na imagem base (o scan do CI bloqueia sem elas), utilitários mínimos e
+# usuário não-root
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get install -y --no-install-recommends wget curl && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -r -g 10001 appgroup && useradd -r -u 10001 -g appgroup -s /sbin/nologin appuser
@@ -58,11 +60,13 @@ USER 10001:10001
 
 EXPOSE 8080
 
-# Flags otimizadas da JVM para containers e Project Loom Virtual Threads
+# Flags da JVM para containers e virtual threads. --enable-native-access: o Netty carrega uma biblioteca nativa, e o
+# Java avisa que vai bloquear isso em uma versão futura se não for autorizado.
 ENV JAVA_OPTS="-XX:+UseG1GC \
                -XX:MaxRAMPercentage=75.0 \
                -XX:+ExitOnOutOfMemoryError \
                -Djava.security.egd=file:/dev/./urandom \
+               --enable-native-access=ALL-UNNAMED \
                -Dspring.threads.virtual.enabled=true"
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \

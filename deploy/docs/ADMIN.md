@@ -291,7 +291,7 @@ Crie também o *Environment* `production` (recomendado: *required reviewers* par
 
 | Falha | O que fazer |
 |---|---|
-| **Trivy (dependências/imagem)** | Atualize a dependência (`pom.xml`, propriedades `*.version` sobrescrevem o BOM do Spring Boot). Só use `.trivyignore` com justificativa escrita (por que não se aplica) e plano de remoção. |
+| **Trivy (dependências/imagem)** | Pacote do Ubuntu (`login`, `openssl`…): o `Dockerfile` já aplica as atualizações, mas o CI pode reaproveitar uma camada antiga; apague o cache em Actions → Caches e rode de novo. Biblioteca Java: atualize a dependência (`pom.xml`, propriedades `*.version` sobrescrevem o BOM do Spring Boot). Só use `.trivyignore` com justificativa escrita (por que não se aplica) e plano de remoção. |
 | **Gitleaks** | Remova o segredo do código, **revogue/rotacione** a credencial (ela já vazou) e reescreva o commit se ainda não foi mergeado. |
 | **Migrations imutáveis** | Você alterou/apagou uma migration existente. Reverta e crie uma nova `V<n+1>__*.sql`. |
 | **Smoke test (Flyway/Hibernate)** | A aplicação não sobe com o banco real: veja o log do job (`app.log`). |
@@ -557,9 +557,9 @@ journalctl -u k3s -n 100 --no-pager                  # logs do próprio k3s
 - **Observabilidade:** Prometheus, Loki, Promtail e Grafana (§2.1) + **alertas** (Alertmanager → Telegram, §12),
   `node-exporter` (CPU/RAM/disco do servidor) e `kube-state-metrics` (pods/deployments). Ainda **faltam** os
   exporters de PostgreSQL, Redis, RabbitMQ e MinIO. Se o VPS inteiro cair, quem avisa é o **vigia externo** (§12.4).
-- **Capacidade medida em 28/12/2026:** a página do livro atende 40 acessos por segundo com folga; a vitrine inteira levava cerca de 3 s e foi
-  corrigida no mesmo dia (medir de novo depois de publicar). Números e roteiros em `load-tests/README.md`.
-- **Spring Boot 4.2 / Java 21** (migrado em 26/12/2026). O `.trivyignore` está vazio. Próximo passo possível: Java 25 LTS.
+- **Capacidade medida em 28/12/2026:** a página do livro atende 40 acessos por segundo com folga; a vitrine inteira leva cerca de
+  0,4 s (antes da correção do mesmo dia, 3 s). Números e roteiros em `load-tests/README.md`.
+- **Spring Boot 4.2** (migrado em 26/12/2026) **e Java 25 LTS** (28/12/2026). O `.trivyignore` está vazio. A versão do Java fica em três lugares, que mudam juntos: `pom.xml` (`java.version`), `Dockerfile` (as duas imagens) e `.github/workflows/ci.yml` (`java-version`).
 - `docker-compose.vps.yml` e `docker-compose.yml` continuam no repositório apenas para
   desenvolvimento local; **produção é Kubernetes**.
 

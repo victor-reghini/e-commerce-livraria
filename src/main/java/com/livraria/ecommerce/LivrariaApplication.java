@@ -15,7 +15,7 @@ public class LivrariaApplication {
     private static final Logger log = LoggerFactory.getLogger(LivrariaApplication.class);
 
     public static void main(String[] args) {
-        log.info("Iniciando Plataforma E-commerce & PDV Multi-Tenant (Java 21 LTS / Virtual Threads)...");
+        log.info("Iniciando Plataforma E-commerce & PDV Multi-Tenant (Java 25 LTS / Virtual Threads)...");
         SpringApplication.run(LivrariaApplication.class, args);
         log.info("Plataforma inicializada com sucesso e pronta para receber requisições.");
     }

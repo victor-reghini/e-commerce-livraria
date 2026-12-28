@@ -30,9 +30,9 @@ updates:
       docker-tudo:
         patterns: ["*"]
     ignore:
-      # Troca de versão do Java (21 LTS -> 25 LTS) é decisão planejada à parte.
+      # Troca de versão do Java (25 LTS -> próxima) é decisão planejada à parte.
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
-      # A imagem maven carrega a versão do Java na tag (…-temurin-21-alpine → …-temurin-26-alpine) e o Dependabot
+      # A imagem maven carrega a versão do Java na tag (…-temurin-25-alpine → …-temurin-26-alpine) e o Dependabot
       # não distingue isso de um patch; por isso a imagem é atualizada manualmente junto com a troca do Java.
       - dependency-name: "maven"
