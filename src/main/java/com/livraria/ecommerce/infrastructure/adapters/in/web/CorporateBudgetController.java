@@ -1,8 +1,12 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.livraria.ecommerce.application.dto.HistoryDto;
 import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.application.service.BudgetMailService;
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
+import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.port.in.CorporateBudgetUseCase;
@@ -64,7 +68,22 @@ public class CorporateBudgetController {
             @RequestParam(defaultValue = "20") int size) {
         UUID tenantId = getTenantId(tenantIdHeader);
         List<CorporateBudget> budgets = budgetUseCase.listBudgets(tenantId, page, size);
-        return ResponseEntity.ok(budgets.stream().map(this::toResponse).toList());
+        return ResponseEntity.ok(budgets.stream().map(CorporateBudgetController::toResponse).toList());
+    }
+
+    @GetMapping("/search")
+    @Operation(summary = "Pesquisar orçamentos por período, situação e texto, com o total e as somas por situação")
+    public ResponseEntity<HistoryDto.Page<CorporateBudgetDto.BudgetResponse, BudgetStatus>> searchBudgets(
+            @RequestHeader(value = "X-Tenant-ID", required = false) String tenantIdHeader,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to,
+            @RequestParam(required = false) String query,
+            @RequestParam(required = false) BudgetStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        PageSlice slice = new PageSlice(page, size);
+        return ResponseEntity.ok(HistoryDto.Page.of(budgetUseCase.searchBudgets(
+                getTenantId(tenantIdHeader), new DateRange(from, to), query, status, slice), slice, CorporateBudgetController::toResponse));
     }
 
     @GetMapping("/credit-status")
@@ -159,7 +178,7 @@ public class CorporateBudgetController {
 
     public record InvoiceBudgetRequest(Integer dueDays, LocalDate dueDate) {}
 
-    private CorporateBudgetDto.BudgetResponse toResponse(CorporateBudget budget) {
+    static CorporateBudgetDto.BudgetResponse toResponse(CorporateBudget budget) {
         List<CorporateBudgetDto.BudgetItemResponse> items = budget.getItems().stream().map(i ->
                 new CorporateBudgetDto.BudgetItemResponse(
                         i.getId(),

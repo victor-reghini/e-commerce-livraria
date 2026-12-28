@@ -41,6 +41,22 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderJpaEntity,
 
     Page<OrderJpaEntity> findAllByTenantIdOrderByCreatedAtDesc(UUID tenantId, Pageable pageable);
 
+    List<OrderJpaEntity> findAllByTenantIdAndIdIn(UUID tenantId, Collection<UUID> ids);
+
+    /** Pedidos não cancelados sem nota ativa: nenhuma foi emitida ou todas foram canceladas. */
+    @Query("""
+        SELECT o FROM OrderJpaEntity o
+        WHERE o.tenantId = :tenantId
+          AND o.status <> 'CANCELADO'
+          AND (:allCompanies = TRUE OR o.originCompanyId IN :companyIds)
+          AND NOT EXISTS (SELECT 1 FROM FiscalInvoiceJpaEntity i WHERE i.orderId = o.id AND i.status <> 'CANCELADA')
+        ORDER BY o.createdAt DESC, o.id DESC
+    """)
+    Page<OrderJpaEntity> findAwaitingInvoice(@Param("tenantId") UUID tenantId,
+                                             @Param("allCompanies") boolean allCompanies,
+                                             @Param("companyIds") Collection<UUID> companyIds,
+                                             Pageable pageable);
+
     List<OrderJpaEntity> findAllByTenantIdAndStatusOrderByCreatedAtDesc(UUID tenantId, String status);
 
     @Query("""

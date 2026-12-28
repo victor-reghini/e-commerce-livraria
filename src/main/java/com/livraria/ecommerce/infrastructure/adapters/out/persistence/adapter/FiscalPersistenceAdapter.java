@@ -1,5 +1,9 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
+import com.livraria.ecommerce.domain.model.common.Totals;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalInvoice;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalModel;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalStatus;
@@ -14,7 +18,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -56,13 +62,13 @@ public class FiscalPersistenceAdapter implements FiscalRepositoryPort {
     @Override
     @Transactional(readOnly = true)
     public Optional<FiscalInvoice> findByOrderId(UUID orderId) {
-        return invoiceRepository.findByOrderId(orderId).map(this::toDomain);
+        return invoiceRepository.findFirstByOrderIdOrderByCreatedAtDesc(orderId).map(this::toDomain);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<FiscalInvoice> findBySaleId(UUID saleId) {
-        return invoiceRepository.findBySaleId(saleId).map(this::toDomain);
+        return invoiceRepository.findFirstBySaleIdOrderByCreatedAtDesc(saleId).map(this::toDomain);
     }
 
     @Override
@@ -108,6 +114,36 @@ public class FiscalPersistenceAdapter implements FiscalRepositoryPort {
                 .stream()
                 .map(this::toDomain)
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<FiscalInvoice> findActiveByOrderIds(UUID tenantId, Collection<UUID> orderIds) {
+        return orderIds.isEmpty() ? List.of() : invoiceRepository
+                .findAllByTenantIdAndOrderIdInAndStatusNotOrderByCreatedAt(tenantId, orderIds, FiscalStatus.CANCELADA.name())
+                .stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HistoryPage<FiscalInvoice, FiscalStatus> search(UUID tenantId, DateRange period, FiscalModel model, FiscalStatus status,
+                                                           Collection<UUID> companyIds, PageSlice slice) {
+        boolean allCompanies = companyIds == null;
+        Collection<UUID> companies = allCompanies ? List.of() : companyIds;
+        List<FiscalInvoice> items = invoiceRepository.search(tenantId, period.start(), period.endExclusive(),
+                        model == null ? "" : model.getCode(), status == null ? "" : status.name(),
+                        allCompanies, companies, PageRequest.of(slice.page(), slice.size()))
+                .stream().map(this::toDomain).toList();
+        long matches = 0;
+        Map<FiscalStatus, Totals> totals = new EnumMap<>(FiscalStatus.class);
+        for (var row : invoiceRepository.totals(tenantId, period.start(), period.endExclusive(), allCompanies, companies)) {
+            FiscalStatus rowStatus = FiscalStatus.valueOf(row.getStatus());
+            totals.merge(rowStatus, new Totals(row.getQuantity(), row.getAmount()), Totals::plus);
+            if ((model == null || model.getCode().equals(row.getModel())) && (status == null || status == rowStatus)) {
+                matches += row.getQuantity();
+            }
+        }
+        return new HistoryPage<>(items, matches, totals);
     }
 
     private FiscalInvoiceJpaEntity toEntity(FiscalInvoice invoice) {

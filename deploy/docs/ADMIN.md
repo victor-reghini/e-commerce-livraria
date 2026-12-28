@@ -849,3 +849,11 @@ O fechamento não altera o estoque: se um livro sumiu, registre o extravio na ab
 - **Preços na planilha:** pode usar 1234,56 ou R$ 1.234,56. No CSV, valor com vírgula vai entre aspas: "49,90". "1.234" é lido como mil duzentos e trinta e quatro reais. Linha com preço ilegível não entra e aparece na lista de falhas.
 - **Planilha de produtos:** o título da coluna de preço é "Preço de Capa". Planilhas antigas, com "preco", continuam funcionando.
 - O CSV salvo pelo Excel em português (ponto e vírgula) é aceito sem ajustes; nele, valores com vírgula não precisam de aspas.
+
+### 16.6 Históricos: Pedidos, Fiscal e Orçamentos
+- As três telas alcançam todo o histórico, página por página. Use o **período** para fechar um mês: escolha um atalho ou **Escolher datas** (o último dia está incluído).
+- Os cartões do topo somam **todo o período**. Canal, situação e busca mudam só a lista.
+- A busca aceita CPF ou CNPJ com ou sem pontuação.
+- **Fiscal → Emissão Manual** lista todos os pedidos sem nota ativa, inclusive os antigos. **Selecionar página** marca só a página visível; a seleção continua ao mudar de página, para emitir tudo em um lote.
+- **Nota cancelada:** o pedido volta para a lista de pendentes. Emitir de novo gera outra nota, com outro número.
+- Um traço ("-") no lugar de um total quer dizer que a consulta falhou, não que o valor é zero. Clique em **Tentar novamente**.

@@ -4,6 +4,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.UUID;
 
 /**
@@ -31,6 +32,12 @@ public final class BranchAccess {
     public static UserPrincipal restrictedUser() {
         UserPrincipal user = currentUser();
         return user != null && user.isBranchRestricted() ? user : null;
+    }
+
+    /** Filiais do usuário limitado, para filtrar listas; nulo quando ele acessa todas. */
+    public static Collection<UUID> restrictedCompanyIds() {
+        UserPrincipal user = restrictedUser();
+        return user != null ? user.getCompanyIds() : null;
     }
 
     private static UserPrincipal currentUser() {

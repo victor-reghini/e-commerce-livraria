@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,8 @@ public interface SpringDataPosSaleRepository extends JpaRepository<PosSaleJpaEnt
     Optional<PosSaleJpaEntity> findByTenantIdAndClientUuid(UUID tenantId, UUID clientUuid);
 
     Optional<PosSaleJpaEntity> findByTenantIdAndSaleNumber(UUID tenantId, String saleNumber);
+
+    List<PosSaleJpaEntity> findAllByTenantIdAndIdIn(UUID tenantId, Collection<UUID> ids);
 
     List<PosSaleJpaEntity> findAllByTenantIdAndShiftIdOrderByCreatedAtDesc(UUID tenantId, UUID shiftId);
 

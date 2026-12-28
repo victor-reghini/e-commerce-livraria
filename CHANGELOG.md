@@ -3,11 +3,30 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **429 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **442 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Livro desativado ou sem saldo no PDV)
+## [Não lançado] - 2026-12-28 (Históricos completos em Pedidos, Fiscal e Orçamentos)
+
+> Sem migration. Publicar **antes** do frontend. As rotas antigas não mudaram, então a tela já publicada continua funcionando.
+
+**Novo**
+- `GET /sales-history`: pedidos da loja, orçamentos, balcão e eventos em uma lista só, paginada, com filtro por período, canal, envio, pagamento e texto, e totais do período. Respeita as permissões e as filiais do usuário.
+- `GET /budgets/search` e `GET /fiscal/invoices/search`: histórico completo, paginado, com período e totais por situação.
+- `GET /fiscal/pending-orders`: pedidos não cancelados sem nota ativa, em todo o histórico.
+
+**Corrigido**
+- As telas viam só os registros mais recentes (200 pedidos, 100 orçamentos, 100 notas e 100 vendas de balcão por filial) e somavam os totais em cima deles.
+- Emitir de novo a nota de um pedido ou venda cuja nota foi cancelada dava erro depois da autorização. Agora sai uma nota nova, com outro número, e a cancelada fica como estava.
+
+**Verificado**
+- 442 testes unitários e `smoke-api`. Em banco real, 15.820 vendas conferidas uma a uma com a regra da tela antiga.
+- Em teste local, a página de 20 leva 0,15 s com 15,8 mil vendas e 0,85 s com 116 mil.
+
+---
+
+## [2026-12-28] (Livro desativado ou sem saldo no PDV)
 
 > Sem migration. Publicar antes do frontend. Um caixa ainda na versão anterior mostra o desativado como sem estoque, sem conseguir vender.
 

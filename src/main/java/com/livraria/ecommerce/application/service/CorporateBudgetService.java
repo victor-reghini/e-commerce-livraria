@@ -4,6 +4,9 @@ import com.livraria.ecommerce.application.dto.ecommerce.CorporateBudgetDto;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
+import com.livraria.ecommerce.domain.model.common.DateRange;
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
 import com.livraria.ecommerce.domain.model.ecommerce.BudgetStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudget;
 import com.livraria.ecommerce.domain.model.ecommerce.CorporateBudgetItem;
@@ -55,6 +58,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -250,6 +254,15 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                     restricted.getCompanyIds().contains(headquartersId(tenantId)), page, size);
         }
         return budgetRepository.findAllByTenantId(tenantId, page, size);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public HistoryPage<CorporateBudget, BudgetStatus> searchBudgets(UUID tenantId, DateRange period, String text,
+                                                                    BudgetStatus status, PageSlice slice) {
+        Collection<UUID> companyIds = BranchAccess.restrictedCompanyIds();
+        return budgetRepository.search(tenantId, period, text, status, companyIds,
+                companyIds != null && companyIds.contains(headquartersId(tenantId)), slice);
     }
 
     @Override

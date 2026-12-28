@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.hibernate.annotations.BatchSize;
 
 @Entity
 @Table(name = "corporate_budgets")
@@ -92,6 +93,7 @@ public class CorporateBudgetJpaEntity {
     @Column(name = "invoiced_order_id")
     private UUID invoicedOrderId;
 
+    @BatchSize(size = 100)
     @OneToMany(mappedBy = "budget", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
     private List<CorporateBudgetItemJpaEntity> items = new ArrayList<>();

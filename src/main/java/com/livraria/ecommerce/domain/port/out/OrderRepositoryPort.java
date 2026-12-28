@@ -1,5 +1,7 @@
 package com.livraria.ecommerce.domain.port.out;
 
+import com.livraria.ecommerce.domain.model.common.HistoryPage;
+import com.livraria.ecommerce.domain.model.common.PageSlice;
 import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
@@ -22,6 +24,14 @@ public interface OrderRepositoryPort {
 
     List<Order> findAllByTenantIdAndCustomerId(UUID tenantId, UUID customerId);
     List<Order> findAllByTenantId(UUID tenantId, int page, int size);
+    List<Order> findAllByIds(UUID tenantId, Collection<UUID> ids);
+
+    /**
+     * Pedidos não cancelados sem nota ativa, do mais novo para o mais antigo.
+     *
+     * @param companyIds filiais permitidas; nulo = todas
+     */
+    HistoryPage<Order, OrderStatus> findAwaitingInvoice(UUID tenantId, Collection<UUID> companyIds, PageSlice slice);
     List<Order> findAllByTenantIdAndStatus(UUID tenantId, OrderStatus status);
     
     boolean hasPurchased(UUID tenantId, UUID customerId, UUID skuId);

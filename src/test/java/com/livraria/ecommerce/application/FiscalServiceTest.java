@@ -191,6 +191,44 @@ class FiscalServiceTest {
     }
 
     @Test
+    @DisplayName("Depois de cancelar a nota, o pedido ganha outra e a cancelada não muda")
+    void shouldIssueAnotherInvoiceAfterCancellation() {
+        UUID orderId = UUID.randomUUID();
+        Order order = new Order(
+                orderId, tenantId, "ORD-1", UUID.randomUUID(),
+                "Cliente", "c@c.com", "11122233344", "1199999",
+                companyId, OrderStatus.PAGO, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
+                null, null, null, null, null, List.of(), List.of(), null,
+                Instant.now(), Instant.now(), Instant.now(), null, null, null
+        );
+        FiscalInvoice canceled = FiscalInvoice.createForOrder(
+                tenantId, companyId, orderId, 1, 50L, "key44", BigDecimal.TEN, BigDecimal.ZERO, "VENDA"
+        );
+        canceled.authorize("135260000000001", "<xml></xml>");
+        canceled.cancel("135260000000002", "Erro no endereço do cliente");
+        Company company = Company.create(
+                tenantId, "MATRIZ", "Livraria Matriz", "Livraria", "12.345.678/0001-90",
+                "123456789", null, null, true,
+                new Address("Av. Paulista", "1000", null, "Bela Vista", "São Paulo", "SP", "01310100")
+        );
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(fiscalRepository.findByOrderId(orderId)).thenReturn(Optional.of(canceled));
+        when(companyRepository.findById(companyId)).thenReturn(Optional.of(company));
+        when(fiscalRepository.getNextInvoiceNumber(eq(tenantId), eq(company.getId()), eq("55"), eq(1))).thenReturn(51L);
+        when(sefazGateway.authorizeInvoice(anyString(), anyString(), eq("55"), anyString()))
+                .thenReturn(SefazAuthResult.success("135260000000003", "chave", "digest==", "<xml>nova</xml>"));
+        when(fiscalRepository.save(any(FiscalInvoice.class))).thenAnswer(i -> i.getArgument(0));
+
+        FiscalInvoice issued = fiscalService.emitNfeForOrder(orderId, 1);
+
+        assertNotSame(canceled, issued);
+        assertEquals(FiscalStatus.AUTORIZADA, issued.getStatus());
+        assertEquals(51L, issued.getInvoiceNumber());
+        assertEquals(FiscalStatus.CANCELADA, canceled.getStatus());
+        assertEquals(50L, canceled.getInvoiceNumber());
+    }
+
+    @Test
     @DisplayName("Deve emitir e autorizar NFC-e Modelo 65 para Venda PDV Balcão")
     void shouldEmitAndAuthorizeNfceForPosSale() {
         UUID saleId = UUID.randomUUID();
