@@ -2,6 +2,7 @@ package com.livraria.ecommerce.application.dto.ecommerce;
 
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
@@ -174,7 +175,10 @@ public class EcommerceDto {
             Instant paidAt,
             Instant shippedAt,
             Instant deliveredAt,
-            Instant canceledAt
+            Instant canceledAt,
+            OrderType orderType,
+            /** Só na resposta do despacho de venda a prazo: resultado do e-mail com o boleto. */
+            CorporateBudgetDto.EmailResponse boletoEmail
     ) {}
 
     public record ShipOrderRequest(
@@ -185,7 +189,10 @@ public class EcommerceDto {
 
     public record CancelOrderRequest(
             @NotBlank(message = "Motivo do cancelamento é obrigatório")
-            String reason
+            String reason,
+
+            /** A loja já devolveu o dinheiro por fora: cancela sem estornar no Pagar.me. Só a equipe pode usar. */
+            Boolean refundedOutside
     ) {}
 
     public record PagarmeWebhookPayload(

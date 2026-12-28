@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.Authentication;
@@ -193,6 +194,14 @@ public class ProductController {
         return ResponseEntity.noContent().build();
     }
 
+    @PatchMapping("/skus/{skuId}/distribution")
+    @PreAuthorize("hasAnyAuthority('CATALOG_WRITE', 'ROLE_TENANT_ADMIN', 'ROLE_SUPER_ADMIN')")
+    @Operation(summary = "Definir se a variação (SKU) é vendida, doada mediante aprovação ou baixada de graça")
+    public ResponseEntity<Void> setSkuDistribution(@PathVariable UUID skuId, @RequestParam SkuDistribution value) {
+        catalogUseCase.setSkuDistribution(skuId, value);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/skus/{skuId}")
     @Operation(summary = "Buscar SKU por ID")
     public ResponseEntity<CatalogDto.SkuResponse> getSkuById(
@@ -332,11 +341,18 @@ public class ProductController {
             @RequestHeader(value = "X-Tenant-ID", required = false) String tenantHeader,
             @AuthenticationPrincipal UserPrincipal principal) {
         UUID tenantId = TenantContext.resolve(tenantHeader);
-        if (!canManageCatalog() && !ecommerceUseCase.hasPurchased(tenantId, principal.getId(), skuId)) {
+        if (!canManageCatalog() && !isFreeDownload(tenantId, skuId)
+                && !ecommerceUseCase.hasPurchased(tenantId, principal.getId(), skuId)) {
             throw new AccessDeniedException("Download disponível só para quem comprou este e-book, após a confirmação do pagamento.");
         }
         String url = catalogUseCase.generateEbookDownloadUrl(tenantId, skuId, s3Key);
         return ResponseEntity.ok(url);
+    }
+
+    private boolean isFreeDownload(UUID tenantId, UUID skuId) {
+        Sku sku = catalogUseCase.getSkuById(skuId);
+        return sku.getTenantId().equals(tenantId) && sku.isActive() && sku.getDistribution() == SkuDistribution.DOWNLOAD_GRATUITO
+                && catalogUseCase.getProductById(sku.getProductId()).isActive();
     }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

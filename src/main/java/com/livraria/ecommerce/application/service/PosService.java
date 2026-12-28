@@ -3,7 +3,7 @@ package com.livraria.ecommerce.application.service;
 import com.livraria.ecommerce.application.dto.pos.PosDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
-import com.livraria.ecommerce.domain.model.catalog.Sku;
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.NfceGenerator;
 import com.livraria.ecommerce.domain.model.pos.NfceStatus;
@@ -51,9 +51,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -77,6 +79,7 @@ public class PosService implements PosUseCase {
     private final StockTransferRepositoryPort transferRepository;
     private final SpringDataFairEventRepository fairEventRepository;
     private final SpringDataFairEventProductRepository fairEventProductRepository;
+    private final FairEventDayService eventDayService;
 
     @Autowired(required = false)
     private SpringDataProductImageRepository productImageRepository;
@@ -96,7 +99,8 @@ public class PosService implements PosUseCase {
                       @Autowired(required = false) AuditUseCase auditUseCase,
                       @Autowired(required = false) StockTransferRepositoryPort transferRepository,
                       @Autowired(required = false) SpringDataFairEventRepository fairEventRepository,
-                      @Autowired(required = false) SpringDataFairEventProductRepository fairEventProductRepository) {
+                      @Autowired(required = false) SpringDataFairEventProductRepository fairEventProductRepository,
+                      FairEventDayService eventDayService) {
         this.shiftRepository = shiftRepository;
         this.saleRepository = saleRepository;
         this.stockRepository = stockRepository;
@@ -109,42 +113,7 @@ public class PosService implements PosUseCase {
         this.transferRepository = transferRepository;
         this.fairEventRepository = fairEventRepository;
         this.fairEventProductRepository = fairEventProductRepository;
-    }
-
-    public PosService(CashShiftRepositoryPort shiftRepository,
-                      PosSaleRepositoryPort saleRepository,
-                      StockRepositoryPort stockRepository,
-                      StockMovementRepositoryPort movementRepository,
-                      SpringDataCompanyRepository companyRepository,
-                      SpringDataSkuRepository skuRepository,
-                      SpringDataProductRepository productRepository,
-                      SpringDataUserRepository userRepository,
-                      AuditUseCase auditUseCase,
-                      StockTransferRepositoryPort transferRepository) {
-        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, auditUseCase, transferRepository, null, null);
-    }
-
-    public PosService(CashShiftRepositoryPort shiftRepository,
-                      PosSaleRepositoryPort saleRepository,
-                      StockRepositoryPort stockRepository,
-                      StockMovementRepositoryPort movementRepository,
-                      SpringDataCompanyRepository companyRepository,
-                      SpringDataSkuRepository skuRepository,
-                      SpringDataProductRepository productRepository,
-                      SpringDataUserRepository userRepository,
-                      AuditUseCase auditUseCase) {
-        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, auditUseCase, null, null, null);
-    }
-
-    public PosService(CashShiftRepositoryPort shiftRepository,
-                      PosSaleRepositoryPort saleRepository,
-                      StockRepositoryPort stockRepository,
-                      StockMovementRepositoryPort movementRepository,
-                      SpringDataCompanyRepository companyRepository,
-                      SpringDataSkuRepository skuRepository,
-                      SpringDataProductRepository productRepository,
-                      SpringDataUserRepository userRepository) {
-        this(shiftRepository, saleRepository, stockRepository, movementRepository, companyRepository, skuRepository, productRepository, userRepository, null, null, null, null);
+        this.eventDayService = eventDayService;
     }
 
     private UUID getTenantId() {
@@ -270,6 +239,8 @@ public class PosService implements PosUseCase {
             }
         }
 
+        Instant saleTime = eventDayService.requireDayOpen(tenantId, request.companyId(), null);
+
         // 2. Resolução do turno de caixa
         CashShift shift;
         if (request.shiftId() != null) {
@@ -350,7 +321,7 @@ public class PosService implements PosUseCase {
                 request.clientUuid(), request.customerName(), request.customerCpfCnpj(),
                 BigDecimal.ZERO, request.discount(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 SaleStatus.CONCLUIDA, accessKey, null, NfceStatus.EMITIDA,
-                items, payments, cashierId, Instant.now(), Instant.now()
+                items, payments, cashierId, saleTime, saleTime
         );
 
         String issuerName = (company.getTradeName() != null && !company.getTradeName().isBlank())
@@ -389,6 +360,7 @@ public class PosService implements PosUseCase {
     public PosSale cancelSale(UUID saleId, String reason, UUID operatorId) {
         UUID tenantId = getTenantId();
         PosSale sale = getSaleById(saleId);
+        eventDayService.requireDayOpen(tenantId, sale.getCompanyId(), sale.getCreatedAt());
 
         sale.cancel();
 
@@ -474,7 +446,7 @@ public class PosService implements PosUseCase {
         if (eventPriceBySku != null && eventPriceBySku.containsKey(sku.getId())) {
             return eventPriceBySku.get(sku.getId());
         }
-        return Sku.effectivePrice(sku.getPrice(), sku.getPromotionalPrice());
+        return sku.getCurrentPrice();
     }
 
     @Override
@@ -523,7 +495,9 @@ public class PosService implements PosUseCase {
             if (updatedSince != null
                     && sku.getUpdatedAt() != null
                     && sku.getUpdatedAt().isBefore(updatedSince)
-                    && !eventPriceBySku.containsKey(sku.getId())) {
+                    && !eventPriceBySku.containsKey(sku.getId())
+                    && sku.getCurrentPrice().compareTo(sku.getPromotion()
+                            .effectivePrice(sku.getPrice(), Promotion.dayOf(updatedSince))) == 0) {
                 continue;
             }
 
@@ -560,12 +534,15 @@ public class PosService implements PosUseCase {
                     sku.getIsbn(),
                     title,
                     effectivePrice,
-                    sku.getPromotionalPrice(),
+                    sku.getPromotion().activePrice(sku.getPrice()),
                     physicalStock,
                     availableStock,
                     sku.getPrice(),
                     eventPrice,
-                    coverUrl
+                    coverUrl,
+                    sku.getPromotionalPrice(),
+                    sku.getPromotionStartsOn(),
+                    sku.getPromotionEndsOn()
             ));
         }
 
@@ -582,6 +559,7 @@ public class PosService implements PosUseCase {
         int duplicates = 0;
         int failures = 0;
         List<PosDto.PosSaleResponse> processedResponses = new ArrayList<>();
+        Set<String> failureReasons = new LinkedHashSet<>();
 
         if (sales != null) {
             for (PosDto.CreateSaleRequest req : sales) {
@@ -595,11 +573,13 @@ public class PosService implements PosUseCase {
                     }
                 } catch (Exception e) {
                     failures++;
+                    failureReasons.add(e instanceof BusinessException ? e.getMessage() : "Erro inesperado ao gravar a venda.");
                 }
             }
         }
 
-        return new PosDto.OfflineBatchSyncResult(total, processed, duplicates, failures, processedResponses);
+        return new PosDto.OfflineBatchSyncResult(total, processed, duplicates, failures, processedResponses,
+                List.copyOf(failureReasons));
     }
 
     @Override

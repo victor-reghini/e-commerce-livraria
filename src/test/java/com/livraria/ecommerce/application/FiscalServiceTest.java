@@ -341,7 +341,7 @@ class FiscalServiceTest {
     }
 
     @Test
-    @DisplayName("Emissão automática ignora pedido cancelado ou que já tem nota, mesmo rejeitada")
+    @DisplayName("Emissão automática ignora doação, pedido cancelado ou que já tem nota, mesmo rejeitada")
     void automaticEmissionSkipsCancelledOrAlreadyInvoiced() {
         UUID orderId = UUID.randomUUID();
         Order order = org.mockito.Mockito.mock(Order.class);
@@ -351,6 +351,10 @@ class FiscalServiceTest {
         fiscalService.emitNfeForPaidOrder(orderId);
 
         when(order.getStatus()).thenReturn(OrderStatus.PAGO);
+        when(order.getOrderType()).thenReturn(com.livraria.ecommerce.domain.model.ecommerce.OrderType.DOACAO);
+        fiscalService.emitNfeForPaidOrder(orderId);
+
+        when(order.getOrderType()).thenReturn(com.livraria.ecommerce.domain.model.ecommerce.OrderType.LOJA_ONLINE);
         when(fiscalRepository.findByOrderId(orderId)).thenReturn(Optional.of(new FiscalInvoice()));
         fiscalService.emitNfeForPaidOrder(orderId);
 

@@ -3573,10 +3573,10 @@ systemctl --user start ecommerce-offsite.service     # copiar agora
 
 # backup manual no VPS
 /opt/ecommerce/scripts/backup-cluster.sh</code></pre>
-            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Restaurar:</strong> ver ADMIN.md §7 (Restore). <strong>Teste o restore periodicamente</strong> — backup que nunca foi restaurado não é backup.</p>
+            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Restaurar:</strong> <code>FORCE=1 /opt/ecommerce/scripts/restore-backup.sh /var/backups/ecommerce/&lt;data&gt;</code> (ADMIN.md §7). <strong>Teste de restauração:</strong> o servidor de casa restaura o último backup num ambiente descartável a cada 3 meses; o resultado fica em <code>RESTORE.txt</code>, e um alerta avisa se o teste ou a cópia atrasar.</p>
 
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.2 Alertas no Telegram</h3>
-            <p style="color: var(--text-muted); margin-bottom: 12px;">O Prometheus avalia 14 regras (módulo fora do ar, pod em loop, disco/memória/CPU do servidor, certificado vencendo, erros 5xx, JVM...). O Alertmanager envia as mensagens ao Telegram (🔴 problema, 🟢 resolvido).</p>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">O Prometheus avalia as regras (módulo fora do ar, pod em loop, disco/memória/CPU do servidor, certificado vencendo, erros 5xx, JVM, banco, filas, backup atrasado...). O Alertmanager envia as mensagens ao Telegram (🔴 problema, 🟢 resolvido).</p>
             <ol style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li>No Telegram, fale com <strong>@BotFather</strong> → <code>/newbot</code> → copie o <strong>token</strong>.</li>
                 <li>Abra o seu bot e envie <code>/start</code> (para grupo: adicione o bot ao grupo e mande uma mensagem).</li>
@@ -3590,11 +3590,16 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
 # token vazou? @BotFather → /revoke, atualize o arquivo e rode o script de novo</code></pre>
             <p style="color: var(--text-muted); margin-bottom: 12px;">Ver/silenciar alertas: Prometheus → <em>Alerts</em>; Alertmanager via <code>kubectl -n monitoring port-forward svc/alertmanager 9093</code> → <em>Silences</em>.</p>
 
+            <p style="color: var(--text-muted); margin-bottom: 12px;"><strong>Vigia externo:</strong> se o VPS inteiro cair, quem avisa é um timer no servidor de casa, que testa a API e a loja a cada minuto e fala direto com o Telegram. Avisa após 3 falhas seguidas, repete de hora em hora e avisa quando volta. Uma vez por semana envia ✅; <strong>se essa mensagem parar de chegar, o vigia parou</strong>. Trocou o token do bot? Atualize também o arquivo do vigia (ADMIN.md §12.4).</p>
+            <pre style="background: var(--code-bg); padding: 14px; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.85rem; overflow-x: auto; border: 1px solid var(--border-color); color: #e4e4e7;"><code># no servidor de casa (nuctuc-server)
+~/ecommerce-vigia/vigia.sh status
+systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code></pre>
+
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3 Segurança de acesso à API</h3>
             <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Limite de login:</strong> 5 falhas em 15 min por e-mail e tenant → resposta <code>429</code> com <code>Retry-After</code>. Liberar antes: <code>redis-cli DEL auth:login-fail:&lt;tenant&gt;:&lt;email&gt;</code>.</li>
                 <li><strong>Swagger público</strong>, mas quase todos os endpoints exigem autenticação (apenas catálogo, carrinho/checkout, frete e webhooks são públicos).</li>
-                <li><strong>Webhook do Pagar.me:</strong> só aceita chamadas que provem o segredo da loja. Cadastre-o em <em>Admin → Pagamentos → Segredo do Webhook</em> e use o mesmo valor no Pagar.me. Sem segredo cadastrado, todo webhook é recusado (<code>401</code>). O pedido só é marcado como pago se o id da transação e o valor conferirem.</li>
+                <li><strong>Webhook do Pagar.me:</strong> só aceita chamadas que provem o segredo da loja. Cadastre-o em <em>Admin → Pagamentos → Senha do Webhook</em> e use o mesmo valor no Pagar.me. Sem segredo cadastrado, todo webhook é recusado (<code>401</code>). O pedido só é marcado como pago se o id da transação e o valor conferirem.</li>
                 <li><strong>Lojas (<code>/api/v1/tenants</code>):</strong> listar, criar e consultar lojas é só do SUPER_ADMIN, e nenhuma resposta traz chaves ou segredos.</li>
                 <li><strong>Erros do cliente</strong> respondem 4xx (400/405/415/429), nunca 500.</li>
                 <li><strong>Meus Pedidos:</strong> o cliente só acessa os próprios pedidos; ações logísticas/financeiras são só da equipe.</li>
@@ -3635,6 +3640,21 @@ ssh root@189.11.187.240 'chmod 600 /root/.alerts-telegram.env &amp;&amp; /opt/ec
                 <li>Manutenção (desconectar uma pessoa ou todos): <code>deploy/docs/ADMIN.md</code> §13.</li>
             </ul>
 
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.6 Métricas de banco, filas e armazenamento</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">No Grafana: <strong>Livraria - Servidor e Kubernetes</strong> e <strong>Livraria - Bancos, Cache e Filas</strong>. O que fazer em cada alerta está em ADMIN.md §12.5.</p>
+
+            <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.3.7 Guias da equipe da loja</h3>
+            <p style="color: var(--text-muted); margin-bottom: 12px;">Texto completo em ADMIN.md §16.</p>
+            <ul style="margin: 0 0 14px 22px; color: var(--text-muted); line-height: 1.7;">
+                <li><strong>Pagamentos:</strong> Admin → Pagamentos mostra o modo da loja (simulado, teste ou cobrança real). Antes de vender de verdade, cadastre as chaves e o webhook e desligue a simulação.</li>
+                <li><strong>Venda a prazo:</strong> cliente com boleto a prazo em aberto não tem novo pedido até quitar; o financeiro pode liberar um orçamento, com motivo.</li>
+                <li><strong>Venda consignada:</strong> o comprador aprova por um link; o boleto segue por e-mail no envio.</li>
+                <li><strong>Doações:</strong> marque a variação como "Para doação" no Catálogo e responda em Admin → Doações.</li>
+                <li><strong>Promoções:</strong> Central de Promoções, com início e fim, em lote ou por planilha. No evento vale o preço do evento.</li>
+                <li><strong>Conferência diária:</strong> feche cada dia da feira no PDV ou em Feiras &amp; Stands. Dia fechado não aceita mudar vendas; reabrir pede motivo.</li>
+                <li><strong>Planilhas:</strong> 1.234,56 e R$ 49,90 são aceitos; valor ilegível recusa a linha, com o motivo.</li>
+            </ul>
+
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.4 Conta administrativa temporária (45 dias)</h3>
             <p style="color: var(--text-muted); margin-bottom: 12px;">O usuário inicial <code>admin@livrariamatriz.com.br</code> serve para a configuração do projeto e <strong>expira sozinho</strong>: em produção <code>APP_SECURITY_BOOTSTRAP_ADMIN_EXPIRY_DAYS=45</code> (0 desliga).
             O prazo começa na primeira subida com o valor ativo e <em>não</em> é renovado por reinícios. Depois dele o login é recusado e uma rotina diária (03:30) inutiliza a conta (desativa, invalida a senha e anonimiza os dados; a auditoria é preservada). Crie os administradores definitivos antes do prazo.</p>
@@ -3646,8 +3666,7 @@ UPDATE users SET expires_at = now() + interval '15 days'
             <h3 style="font-size: 1.15rem; margin: 24px 0 10px; color: var(--text-main);">10.5 Próximos passos em estudo</h3>
             <ul style="margin: 0 0 6px 22px; color: var(--text-muted); line-height: 1.7;">
                 <li><strong>Login único (SSO)</strong> para o site e para as ferramentas de monitoramento (Keycloak/Zitadel/Authentik; Grafana, MinIO, Headlamp, RabbitMQ e oauth2-proxy).</li>
-                <li><strong>App próprio de alertas</strong> (PWA/ntfy/SMS) hospedado fora do VPS, e <strong>vigia externo</strong> para avisar se o próprio servidor cair.</li>
-                <li>Exporters de PostgreSQL, Redis, RabbitMQ e MinIO; limite por IP na borda (Traefik).</li>
+                <li><strong>App próprio de alertas</strong> (PWA/ntfy/SMS) hospedado fora do VPS.</li>
             </ul>
         </section>
 

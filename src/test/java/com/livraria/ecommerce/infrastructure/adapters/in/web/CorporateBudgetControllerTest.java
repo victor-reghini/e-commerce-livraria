@@ -64,7 +64,7 @@ class CorporateBudgetControllerTest {
         CorporateBudgetDto.CreateBudgetRequest req = new CorporateBudgetDto.CreateBudgetRequest(
                 null, "Universidade Federal", "UF", "12.345.678/0001-99", "ISENTO",
                 "Diretor", "compras@uf.edu.br", null, 30, BigDecimal.ZERO, BigDecimal.ZERO,
-                List.of(itemReq), "Orçamento acadêmico");
+                List.of(itemReq), "Orçamento acadêmico", null, null, null);
 
         mockMvc.perform(post("/api/v1/budgets")
                         .header("X-Tenant-ID", tenantId.toString())

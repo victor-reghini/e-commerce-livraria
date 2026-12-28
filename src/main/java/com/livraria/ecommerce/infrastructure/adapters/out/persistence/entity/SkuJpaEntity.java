@@ -1,7 +1,11 @@
 package com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity;
 
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import jakarta.persistence.Column;
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
@@ -14,6 +18,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -67,6 +72,12 @@ public class SkuJpaEntity {
     @Column(name = "promotional_price", precision = 15, scale = 2)
     private BigDecimal promotionalPrice;
 
+    @Column(name = "promotion_starts_on")
+    private LocalDate promotionStartsOn;
+
+    @Column(name = "promotion_ends_on")
+    private LocalDate promotionEndsOn;
+
     @Column(name = "cost_price", nullable = false, precision = 15, scale = 2)
     private BigDecimal costPrice;
 
@@ -77,10 +88,23 @@ public class SkuJpaEntity {
     @Column(nullable = false)
     private boolean active;
 
+    /** Nulo: à venda. */
+    @Enumerated(EnumType.STRING)
+    private SkuDistribution distribution;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    public Promotion getPromotion() {
+        return new Promotion(promotionalPrice, promotionStartsOn, promotionEndsOn);
+    }
+
+    /** Preço cobrado hoje: o promocional, se estiver em vigor, ou o de capa. */
+    public BigDecimal getCurrentPrice() {
+        return getPromotion().effectivePrice(price, Promotion.today());
+    }
 }
 

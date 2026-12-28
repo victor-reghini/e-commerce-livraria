@@ -3,6 +3,7 @@ package com.livraria.ecommerce.infrastructure.adapters.in.web.exception;
 import com.livraria.ecommerce.domain.exception.AuthenticationFailedException;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
+import com.livraria.ecommerce.domain.exception.ItemValidationException;
 import com.livraria.ecommerce.domain.exception.TooManyRequestsException;
 import com.livraria.ecommerce.infrastructure.adapters.in.web.filter.MdcLoggingFilter;
 import com.livraria.ecommerce.infrastructure.security.BranchAccessDeniedException;
@@ -59,6 +60,19 @@ public class GlobalExceptionHandler {
                 ex.getMessage(),
                 request.getRequestURI(),
                 getCorrelationId()
+        ));
+    }
+
+    @ExceptionHandler(ItemValidationException.class)
+    public ResponseEntity<ApiErrorResponse> handleItemValidation(ItemValidationException ex, HttpServletRequest request) {
+        log.warn("Operação em lote recusada: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(ApiErrorResponse.ofValidation(
+                HttpStatus.UNPROCESSABLE_ENTITY.value(),
+                "Validation Failed",
+                ex.getMessage(),
+                request.getRequestURI(),
+                getCorrelationId(),
+                ex.getErrors()
         ));
     }
 

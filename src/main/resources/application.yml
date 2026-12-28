@@ -57,6 +57,10 @@ spring:
     username: ${SPRING_RABBITMQ_USERNAME:rabbit_user}
     password: ${SPRING_RABBITMQ_PASSWORD:rabbit_secret_password}
     virtual-host: /
+    connection-timeout: 5s
+    # O broker confirma cada mensagem recebida e devolve a que não caiu em nenhuma fila (ver NfeOutboxRelay)
+    publisher-confirm-type: correlated
+    publisher-returns: true
     listener:
       simple:
         concurrency: 2
@@ -67,6 +71,23 @@ spring:
           initial-interval: 1000ms
           max-retries: 2 # 3 tentativas no total (Boot 4 conta só as repetições)
           multiplier: 2.0
+
+  # E-mail (opcional): sem MAIL_HOST nada é enviado e a tela mostra o texto para copiar
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${MAIL_SMTP_STARTTLS:true}
+            required: ${MAIL_SMTP_STARTTLS:true}
+          connectiontimeout: 5000
+          timeout: 10000
+          writetimeout: 10000
 
 server:
   port: ${SERVER_PORT:8080}
@@ -79,6 +100,9 @@ server:
 # Observabilidade, Métricas e Actuator
 # ==============================================================================
 management:
+  health:
+    mail:
+      enabled: false # e-mail fora do ar não pode derrubar a API
   endpoints:
     web:
       exposure:
@@ -112,12 +136,23 @@ springdoc:
 # ==============================================================================
 app:
   environment: ${ENVIRONMENT:development}
+  mail:
+    from: ${MAIL_FROM:}
+  store:
+    # Endereço do site, usado nos links enviados ao cliente; vazio usa a primeira origem de CORS_ALLOWED_ORIGINS
+    public-url: ${STORE_PUBLIC_URL:}
   security:
     jwt:
       secret: ${JWT_SECRET:super-secret-jwt-signing-key-ecommerce-platform-2026-production-ready-key}
       expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}
     cors:
       allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:5173}
+  payments:
+    # true: loja SEM chave do Pagar.me aprova pagamento de mentira. Desligue antes de vender de verdade.
+    simulated: ${APP_PAYMENTS_SIMULATED:true}
+    pagarme:
+      base-url: ${PAGARME_BASE_URL:https://api.pagar.me/core/v5}
+      timeout: ${PAGARME_TIMEOUT:15s}
   storage:
     region: ${AWS_REGION:us-east-1}
     access-key: ${AWS_ACCESS_KEY_ID:minio_admin_user}

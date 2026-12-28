@@ -6,6 +6,7 @@ import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
 import com.livraria.ecommerce.domain.model.company.Company;
 import com.livraria.ecommerce.domain.model.company.TaxRegime;
+import com.livraria.ecommerce.domain.model.pos.NetPayments;
 import com.livraria.ecommerce.domain.model.pos.PaymentMethod;
 import com.livraria.ecommerce.domain.model.pos.PosSale;
 import com.livraria.ecommerce.domain.model.pos.PosSaleItem;
@@ -91,6 +92,7 @@ public class FairEventService {
     private final CompanyUseCase companyUseCase;
     private final PosUseCase posUseCase;
     private final UserRepositoryPort userRepository;
+    private final FairEventDayService dayService;
 
     @Autowired(required = false)
     private SpringDataBundleItemRepository bundleItemRepository;
@@ -109,7 +111,8 @@ public class FairEventService {
                             PosSaleRepositoryPort saleRepository,
                             CompanyUseCase companyUseCase,
                             PosUseCase posUseCase,
-                            UserRepositoryPort userRepository) {
+                            UserRepositoryPort userRepository,
+                            FairEventDayService dayService) {
         this.eventRepository = eventRepository;
         this.eventProductRepository = eventProductRepository;
         this.deviationRepository = deviationRepository;
@@ -125,6 +128,7 @@ public class FairEventService {
         this.companyUseCase = companyUseCase;
         this.posUseCase = posUseCase;
         this.userRepository = userRepository;
+        this.dayService = dayService;
     }
 
     private UUID getTenantId() {
@@ -617,6 +621,7 @@ public class FairEventService {
         if (existing.getStatus() == SaleStatus.CANCELADA) {
             throw new BusinessException("Não é possível editar uma venda já cancelada.");
         }
+        dayService.requireDayOpen(tenantId, ev.getCompanyId(), existing.getCreatedAt());
 
         // Compute stock quantity deltas per physical SKU (expanding kits to components)
         Map<UUID, Integer> oldPhysicalBySku = new LinkedHashMap<>();
@@ -813,6 +818,7 @@ public class FairEventService {
 
     public FairEventDto.FairEventDetailResponse finalizeEvent(UUID eventId, FairEventDto.FinalizeFairEventRequest request, UUID userId) {
         UUID tenantId = getTenantId();
+        eventRepository.lockForClosing(tenantId, eventId); // nenhuma venda nem fechamento de dia no meio da finalização
         FairEventJpaEntity ev = requireEditableEvent(tenantId, eventId);
 
         UUID destCompanyId = resolveOriginCompanyId(
@@ -1031,7 +1037,7 @@ public class FairEventService {
                         .eventId(ev.getId())
                         .entryType("INCOME")
                         .paymentMethod(pm.name())
-                        .description("Vendas - " + paymentMethodLabel(pm))
+                        .description("Vendas - " + pm.getLabel())
                         .value(sysTotal)
                         .verifiedValue(sysTotal)
                         .createdAt(now)
@@ -1045,12 +1051,11 @@ public class FairEventService {
         Map<PaymentMethod, BigDecimal> totals = new EnumMap<>(PaymentMethod.class);
         for (PosSale sale : sales) {
             if (sale.getStatus() == SaleStatus.CANCELADA) continue;
-            BigDecimal remainingToAllocate = sale.getTotal();
+            Map<PaymentMethod, BigDecimal> paid = new EnumMap<>(PaymentMethod.class);
             for (PosSalePayment payment : sale.getPayments()) {
-                BigDecimal amt = payment.getAmount().min(remainingToAllocate.max(BigDecimal.ZERO));
-                totals.merge(payment.getPaymentMethod(), amt, BigDecimal::add);
-                remainingToAllocate = remainingToAllocate.subtract(amt);
+                paid.merge(payment.getPaymentMethod(), payment.getAmount(), BigDecimal::add);
             }
+            NetPayments.of(sale.getTotal(), paid).forEach((method, amount) -> totals.merge(method, amount, BigDecimal::add));
         }
         return totals;
     }
@@ -1326,7 +1331,7 @@ public class FairEventService {
             BigDecimal ver = verifiedByMethod.getOrDefault(pm, sys);
             paymentBreakdown.add(new FairEventDto.PaymentMethodSummaryResponse(
                     pm,
-                    paymentMethodLabel(pm),
+                    pm.getLabel(),
                     cnt,
                     sys,
                     ver,
@@ -1426,15 +1431,5 @@ public class FairEventService {
             min = Math.min(min, avail / Math.max(1, bi.getQuantity()));
         }
         return min == Integer.MAX_VALUE ? 0 : Math.max(0, min);
-    }
-
-    private String paymentMethodLabel(PaymentMethod pm) {
-        return switch (pm) {
-            case PIX -> "PIX";
-            case DINHEIRO -> "Dinheiro";
-            case CARTAO_CREDITO -> "Cartão de Crédito";
-            case CARTAO_DEBITO -> "Cartão de Débito";
-            case OUTRO -> "Outros / Convênio";
-        };
     }
 }

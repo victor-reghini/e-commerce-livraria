@@ -7,6 +7,7 @@ import com.livraria.ecommerce.domain.model.catalog.BundleType;
 import com.livraria.ecommerce.domain.model.catalog.Dimensions;
 import com.livraria.ecommerce.domain.model.catalog.EbookMetadata;
 import com.livraria.ecommerce.domain.model.catalog.FiscalDecompositionItem;
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -222,5 +223,36 @@ class SkuTest {
             assertEquals(new BigDecimal("6.25"), fi.proportionalTotal());
         }
     }
-}
 
+    private Sku skuWithPromotion(Promotion promotion) {
+        Sku sku = new Sku(
+                UUID.randomUUID(), tenantId, productId, "LIV-001", null, null, BindingType.BROCHURA, null, null, null,
+                null, 0, null, new BigDecimal("50.00"), null, null, null, null, true, null, null, null, null, null);
+        sku.setPromotion(promotion);
+        return sku;
+    }
+
+    private static Promotion promotionAfterEdit(Sku sku, String promotionalPrice) {
+        sku.updateDetails(null, null, null, null, null, null, null, 0, null, new BigDecimal("50.00"),
+                promotionalPrice != null ? new BigDecimal(promotionalPrice) : null, null, null, null, true);
+        return sku.getPromotion();
+    }
+
+    @Test
+    @DisplayName("Editar a variação sem mexer no Preço Promocional preserva a promoção e o período")
+    void editingKeepsPromotion() {
+        Promotion scheduled = new Promotion(new BigDecimal("30.00"), Promotion.today().plusDays(2), null);
+        assertEquals(scheduled, promotionAfterEdit(skuWithPromotion(scheduled), null));
+        assertEquals(scheduled, promotionAfterEdit(skuWithPromotion(scheduled), "30"));
+        assertNull(skuWithPromotion(scheduled).getActivePromotionalPrice());
+        assertEquals(new BigDecimal("50.00"), skuWithPromotion(scheduled).getEffectivePrice());
+    }
+
+    @Test
+    @DisplayName("Outro Preço Promocional pelo Catálogo vira promoção sem prazo, e zero encerra")
+    void editingReplacesPromotion() {
+        Promotion ended = new Promotion(new BigDecimal("30.00"), null, Promotion.today().minusDays(1));
+        assertEquals(Promotion.withoutDeadline(new BigDecimal("25.00")), promotionAfterEdit(skuWithPromotion(ended), "25.00"));
+        assertEquals(Promotion.NONE, promotionAfterEdit(skuWithPromotion(ended), "0"));
+    }
+}

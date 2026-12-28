@@ -105,6 +105,88 @@ data:
             labels: {severity: warning}
             annotations:
               summary: "Há requisições esperando conexão com o banco ({{ $labels.pod }})"
+      - name: dados
+        rules:
+          - alert: ColetaDeMetricasParada
+            expr: up{job=~"postgres|redis|rabbitmq|rabbitmq-filas|minio|minio-buckets|node-exporter|kube-state-metrics"} == 0
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Sem métricas de {{ $labels.job }} há 10 min"
+              description: "Os alertas que dependem delas não funcionam enquanto isso. Veja o pod do exporter e as NetworkPolicies."
+          - alert: PostgresSemConexao
+            expr: pg_up == 0
+            for: 3m
+            labels: {severity: critical}
+            annotations:
+              summary: "O coletor não consegue entrar no Postgres"
+          - alert: PostgresConexoesQuaseEsgotadas
+            expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Postgres com {{ $value | humanizePercentage }} das conexões em uso"
+          - alert: PostgresTransacaoLonga
+            expr: max(pg_stat_activity_max_tx_duration{datname="ecommerce_db", state!~"idle|disabled"}) > 600
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: "Transação aberta no Postgres há {{ $value | humanizeDuration }}"
+              description: "Pode segurar travas e impedir a limpeza das tabelas. Veja pg_stat_activity."
+          - alert: PostgresDeadlock
+            expr: increase(pg_stat_database_deadlocks{datname="ecommerce_db"}[15m]) > 0
+            labels: {severity: warning}
+            annotations:
+              summary: "Deadlock no Postgres nos últimos 15 min"
+          - alert: RedisMemoriaAlta
+            # Com allkeys-lru, encher significa descartar cache e também sessões/limites de login guardados no Redis.
+            expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.9 and redis_memory_max_bytes > 0
+            for: 15m
+            labels: {severity: warning}
+            annotations:
+              summary: "Redis usando {{ $value | humanizePercentage }} da memória reservada"
+          - alert: FilaDeFalhasComMensagens
+            expr: sum by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~".*dlq.*"}) > 0
+            for: 1m
+            labels: {severity: critical}
+            annotations:
+              summary: "{{ $value }} mensagem(ns) na fila de falhas {{ $labels.queue }}"
+              description: "Algo não foi processado depois de todas as tentativas (ex.: nota fiscal não emitida). Veja a fila no RabbitMQ e os logs do backend. Guia: ADMIN.md §12.5."
+          - alert: FilaAcumulando
+            expr: sum by (queue) (rabbitmq_detailed_queue_messages_ready{queue!~".*dlq.*"}) > 100
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Fila {{ $labels.queue }} com {{ $value }} mensagens esperando há 10 min"
+          - alert: FilaSemConsumidor
+            expr: sum by (queue) (rabbitmq_detailed_queue_consumers{queue!~".*dlq.*"}) == 0 and sum by (queue) (rabbitmq_detailed_queue_messages_ready) > 0
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "Fila {{ $labels.queue }} tem mensagens e ninguém consumindo"
+      - name: backup
+        rules:
+          - alert: BackupAtrasado
+            expr: time() - ecommerce_backup_last_success_timestamp_seconds > 30 * 3600
+            for: 10m
+            labels: {severity: critical}
+            annotations:
+              summary: "Nenhum backup completo há {{ $value | humanizeDuration }}"
+              description: "O backup roda todo dia às 03:10. Veja /var/log/ecommerce-backup.log no servidor."
+          - alert: CopiaExternaAtrasada
+            expr: time() - ecommerce_offsite_last_success_timestamp_seconds > 54 * 3600
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Backup sem cópia externa verificada há {{ $value | humanizeDuration }}"
+              description: "O home-server está desligado ou a cópia falhou na verificação. Veja STATUS.txt e offsite.log (ADMIN.md §7)."
+          - alert: TesteDeRestoreAtrasado
+            expr: time() - ecommerce_restore_drill_last_success_timestamp_seconds > 100 * 86400
+            for: 1h
+            labels: {severity: warning}
+            annotations:
+              summary: "Restauração do backup sem teste com sucesso há {{ $value | humanizeDuration }}"
+              description: "O teste é trimestral. Rode restore-drill.sh no home-server (ADMIN.md §7)."
       - name: vigia
         rules:
           # Sempre ativo, de propósito: prova que Prometheus -> Alertmanager está funcionando.
@@ -179,6 +261,8 @@ spec:
             - --path.procfs=/host/proc
             - --path.sysfs=/host/sys
             - --path.rootfs=/host/root
+            # Datas de backup, cópia externa e teste de restore, gravadas por deploy/scripts/backup-*.sh.
+            - --collector.textfile.directory=/host/root/var/lib/ecommerce-metrics
             - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/kubelet/.+|var/lib/rancher/.+|run/.+)($|/)
           ports:
             - {name: metrics, containerPort: 9100}

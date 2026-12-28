@@ -1,7 +1,9 @@
 package com.livraria.ecommerce.application;
 
 import com.livraria.ecommerce.application.dto.pos.PosDto;
+import com.livraria.ecommerce.application.service.FairEventDayService;
 import com.livraria.ecommerce.application.service.PosService;
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.pos.CashShift;
 import com.livraria.ecommerce.domain.model.pos.PaymentMethod;
 import com.livraria.ecommerce.domain.model.pos.PosSale;
@@ -63,6 +65,8 @@ class PosServiceTest {
     private SpringDataProductRepository productRepository;
     @Mock
     private SpringDataUserRepository userRepository;
+    @Mock
+    private FairEventDayService eventDayService;
 
     @InjectMocks
     private PosService posService;
@@ -273,6 +277,31 @@ class PosServiceTest {
         assertEquals("Livro Offline", sync.items().get(0).title());
         assertEquals(25, sync.items().get(0).physicalStock());
         assertEquals(20, sync.items().get(0).availableStock());
+    }
+
+    @Test
+    @DisplayName("Sincronização do PDV: preço do dia, período da promoção e aviso de promoção que virou desde a última vez")
+    void syncCatalogFollowsPromotionPeriod() {
+        Instant yesterday = Instant.now().minus(java.time.Duration.ofDays(1));
+        SkuJpaEntity endedYesterday = SkuJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId).productId(productId)
+                .skuCode("SKU-FIM").price(new BigDecimal("50.00")).promotionalPrice(new BigDecimal("30.00"))
+                .promotionEndsOn(Promotion.dayOf(yesterday)).active(true)
+                .updatedAt(yesterday.minusSeconds(3600)).build();
+        SkuJpaEntity untouched = SkuJpaEntity.builder().id(UUID.randomUUID()).tenantId(tenantId).productId(productId)
+                .skuCode("SKU-IGUAL").price(new BigDecimal("50.00")).promotionalPrice(new BigDecimal("30.00")).active(true)
+                .updatedAt(yesterday.minusSeconds(3600)).build();
+        when(skuRepository.findAll()).thenReturn(List.of(endedYesterday, untouched));
+        when(productRepository.findById(productId)).thenReturn(Optional.of(ProductJpaEntity.builder().title("T").build()));
+
+        PosDto.OfflineCatalogSyncResponse sync = posService.syncCatalog(companyId, yesterday);
+
+        assertEquals(1, sync.totalItems());
+        PosDto.OfflineCatalogItem item = sync.items().getFirst();
+        assertEquals("SKU-FIM", item.skuCode());
+        assertEquals(new BigDecimal("50.00"), item.price());
+        assertNull(item.promotionalPrice());
+        assertEquals(new BigDecimal("30.00"), item.registeredPromotionalPrice());
+        assertEquals(Promotion.dayOf(yesterday), item.promotionEndsOn());
     }
 
     @Test

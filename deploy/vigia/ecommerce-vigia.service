@@ -1,0 +1,7 @@
+[Unit]
+Description=Vigia externo da livraria (avisa no Telegram se o VPS ou o site cair)
+
+[Service]
+Type=oneshot
+ExecStart=%h/ecommerce-vigia/vigia.sh
+TimeoutStartSec=120

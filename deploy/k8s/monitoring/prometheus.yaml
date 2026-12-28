@@ -41,6 +41,30 @@ data:
       - job_name: kube-state-metrics
         static_configs:
           - targets: [kube-state-metrics:8080]
+      # Bancos e fila, por dentro (deploy/k8s/infra/exporters.yaml).
+      - job_name: postgres
+        static_configs:
+          - targets: [postgres-exporter.ecommerce:9187]
+      - job_name: redis
+        static_configs:
+          - targets: [redis-exporter.ecommerce:9121]
+      - job_name: rabbitmq
+        static_configs:
+          - targets: [rabbitmq.ecommerce:15692]
+      # Por fila (o /metrics padrão só traz os totais).
+      - job_name: rabbitmq-filas
+        metrics_path: /metrics/detailed
+        params: {family: [queue_coarse_metrics, queue_consumer_count]}
+        static_configs:
+          - targets: [rabbitmq.ecommerce:15692]
+      - job_name: minio
+        metrics_path: /minio/v2/metrics/cluster
+        static_configs:
+          - targets: [minio.ecommerce:9000]
+      - job_name: minio-buckets
+        metrics_path: /minio/v2/metrics/bucket
+        static_configs:
+          - targets: [minio.ecommerce:9000]
       - job_name: alertmanager
         static_configs:
           - targets: [alertmanager:9093]

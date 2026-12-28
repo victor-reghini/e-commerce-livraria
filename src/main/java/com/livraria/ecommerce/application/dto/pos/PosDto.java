@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotNull;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -138,7 +139,11 @@ public class PosDto {
             int availableStock,
             BigDecimal catalogPrice,
             BigDecimal eventPrice,
-            String coverUrl
+            String coverUrl,
+            /** Promoção cadastrada, mesmo agendada: sem internet, o PDV decide pelo dia da venda. */
+            BigDecimal registeredPromotionalPrice,
+            LocalDate promotionStartsOn,
+            LocalDate promotionEndsOn
     ) {}
 
     public record OfflineCatalogSyncResponse(
@@ -153,7 +158,8 @@ public class PosDto {
             int successfullyProcessed,
             int alreadyProcessedDuplicates,
             int failures,
-            List<PosSaleResponse> processedSales
+            List<PosSaleResponse> processedSales,
+            List<String> failureReasons
     ) {}
 
     public record ThermalReceiptResponse(

@@ -1,5 +1,6 @@
 package com.livraria.ecommerce.application.service;
 
+import com.livraria.ecommerce.domain.model.catalog.SkuDistribution;
 import com.livraria.ecommerce.application.dto.catalog.CatalogDto;
 import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.exception.EntityNotFoundException;
@@ -15,6 +16,7 @@ import com.livraria.ecommerce.domain.model.catalog.IsbnValidator;
 import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.model.catalog.ProductAuthor;
 import com.livraria.ecommerce.domain.model.catalog.ProductImage;
+import com.livraria.ecommerce.domain.model.catalog.Promotion;
 import com.livraria.ecommerce.domain.model.catalog.Publisher;
 import com.livraria.ecommerce.domain.model.catalog.ProductType;
 import com.livraria.ecommerce.domain.model.catalog.Sku;
@@ -349,7 +351,7 @@ public class CatalogService implements CatalogUseCase {
         Sku sku = getSkuById(skuId);
 
         BigDecimal oldPrice = sku.getPrice();
-        BigDecimal oldPromo = sku.getPromotionalPrice();
+        Promotion oldPromotion = sku.getPromotion();
         BigDecimal oldCost = sku.getCostPrice();
 
         BindingType effectiveBinding = request.bindingType() != null ? request.bindingType() : sku.getBindingType();
@@ -416,7 +418,7 @@ public class CatalogService implements CatalogUseCase {
 
         if (auditUseCase != null) {
             boolean priceChanged = (request.price() != null && !request.price().equals(oldPrice));
-            boolean promoChanged = (request.promotionalPrice() != null && !request.promotionalPrice().equals(oldPromo));
+            boolean promoChanged = !saved.getPromotion().sameAs(oldPromotion);
             boolean costChanged = (request.costPrice() != null && !request.costPrice().equals(oldCost));
 
             if (priceChanged || promoChanged || costChanged) {
@@ -428,8 +430,8 @@ public class CatalogService implements CatalogUseCase {
                     diff.put("newPrice", saved.getPrice());
                 }
                 if (promoChanged) {
-                    diff.put("oldPromotionalPrice", oldPromo);
-                    diff.put("newPromotionalPrice", saved.getPromotionalPrice());
+                    diff.put("oldPromotionalPrice", oldPromotion.price());
+                    diff.put("newPromotionalPrice", saved.getPromotion().price());
                 }
                 if (costChanged) {
                     diff.put("oldCostPrice", oldCost);
@@ -456,6 +458,26 @@ public class CatalogService implements CatalogUseCase {
             auditUseCase.recordEvent("SKU_UPDATE", "SKU", skuId.toString(), Map.of(
                     "skuCode", sku.getSkuCode(),
                     "active", active
+            ));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void setSkuDistribution(UUID skuId, SkuDistribution distribution) {
+        Sku sku = getSkuById(skuId);
+        if (distribution == SkuDistribution.DOWNLOAD_GRATUITO
+                && (sku.getBindingType() != BindingType.DIGITAL_EBOOK || sku.getEbookMetadata() == null)) {
+            throw new BusinessException("Para liberar o download gratuito, a variação precisa ser digital e já ter o arquivo enviado.");
+        }
+        if (distribution != SkuDistribution.VENDA && sku.isBundle()) {
+            throw new BusinessException("Kit não pode ser doado nem baixado. Marque os livros separadamente.");
+        }
+        skuRepository.setDistribution(skuId, distribution);
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent("SKU_UPDATE", "SKU", skuId.toString(), Map.of(
+                    "skuCode", sku.getSkuCode(),
+                    "distribution", distribution.name()
             ));
         }
     }

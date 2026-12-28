@@ -82,5 +82,5 @@ O Alertmanager já entrega por *webhook*, então qualquer opção abaixo entra c
 1. Manter o **Telegram agora** (ver `ADMIN.md` §12.2).
 2. Construir o **alert-hub** próprio no servidor de casa: recebe o webhook do Alertmanager, guarda o histórico, mostra uma página (PWA) com alertas ativos
    e envia push (Web Push) + e-mail + SMS (se houver modem). Hospedar **fora do VPS** é o ponto central: se o VPS cair, o alerta ainda sai.
-3. **Vigia externo (prioridade)**: independente de qual canal, um processo fora do VPS precisa testar a API e o `Watchdog` e avisar sozinho.
-   Sem isso, "VPS inteiro fora do ar" é exatamente o caso em que ninguém é avisado.
+3. **Vigia externo**: feito em `deploy/vigia/` (ver `ADMIN.md` §12.4). Testa a API e a loja de fora do VPS. O `Watchdog` ainda não é verificado de fora:
+   o alert-hub do item 2 pode assumir isso, ao receber o `Watchdog` e avisar quando ele parar de chegar.

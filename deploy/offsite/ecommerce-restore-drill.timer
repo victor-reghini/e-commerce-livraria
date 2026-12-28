@@ -1,0 +1,9 @@
+[Unit]
+Description=Teste trimestral de restauração do backup da livraria
+
+[Timer]
+OnCalendar=*-01,04,07,10-05 05:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

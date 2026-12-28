@@ -2,6 +2,7 @@ package com.livraria.ecommerce.infrastructure.adapters.out.persistence.repositor
 
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.OrderJpaEntity;
 import jakarta.persistence.LockModeType;
+import com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -10,7 +11,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -30,7 +30,8 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderJpaEntity,
         SELECT o FROM OrderJpaEntity o
         WHERE o.tenantId = :tenantId
           AND o.id IN (SELECT p.order.id FROM OrderPaymentJpaEntity p
-                       WHERE p.tenantId = :tenantId AND p.gatewayTransactionId IN :gatewayTransactionIds)
+                       WHERE p.tenantId = :tenantId
+                         AND (p.gatewayTransactionId IN :gatewayTransactionIds OR p.gatewayChargeId IN :gatewayTransactionIds))
     """)
     Optional<OrderJpaEntity> findByGatewayTransactionIdsForUpdate(
             @Param("tenantId") UUID tenantId,
@@ -57,22 +58,20 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderJpaEntity,
                          @Param("customerId") UUID customerId,
                          @Param("skuId") UUID skuId);
 
-    /**
-     * Trava de Inadimplência:
-     * Retorna true se houver qualquer parcela/boleto não pago cuja data de vencimento seja anterior a hoje.
-     */
+    /** Trava de inadimplência: boletos de venda a prazo do cliente que ainda não foram quitados. */
     @Query("""
-        SELECT COUNT(p) > 0
+        SELECT new com.livraria.ecommerce.domain.model.ecommerce.OpenInvoice(o.id, o.orderNumber, p.amount, p.boletoDueDate)
         FROM OrderPaymentJpaEntity p
         JOIN p.order o
         WHERE o.tenantId = :tenantId
           AND o.customerDocument = :document
-          AND p.status != 'PAGO'
-          AND p.boletoDueDate IS NOT NULL
-          AND p.boletoDueDate < :today
+          AND o.status <> 'CANCELADO'
+          AND p.paymentMethod = 'FATURAMENTO_A_PRAZO'
+          AND p.status NOT IN ('PAGO', 'CANCELADO', 'ESTORNADO')
+        ORDER BY p.boletoDueDate
     """)
-    boolean hasOverdueInvoices(@Param("tenantId") UUID tenantId,
-                               @Param("document") String document,
-                               @Param("today") LocalDate today);
-}
+    List<OpenInvoice> findOpenTermInvoices(@Param("tenantId") UUID tenantId, @Param("document") String document);
 
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))) AS trava", nativeQuery = true)
+    Integer lockByKey(@Param("key") String key);
+}

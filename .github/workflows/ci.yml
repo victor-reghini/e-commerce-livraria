@@ -155,6 +155,11 @@ jobs:
           export API_HOST S3_HOST BASE_HOST
           kubectl kustomize deploy/k8s | envsubst '${API_HOST} ${S3_HOST} ${BASE_HOST}' \
             | ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 -
+      - name: Scripts de backup e vigia externo (shellcheck e teste com servidor falso)
+        run: |
+          shellcheck -S warning deploy/scripts/{backup-cluster,backup-serve,ops-metric,restore-backup}.sh deploy/offsite/*.sh
+          shellcheck deploy/vigia/*.sh
+          deploy/vigia/testar.sh
 
   # ------------------------------------------------------------------- imagem
   image:

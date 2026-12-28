@@ -4,7 +4,7 @@ resources: [namespace.yaml, rbac.yaml, prometheus.yaml, loki.yaml, promtail.yaml
 configMapGenerator:
   - name: grafana-dashboards
     namespace: monitoring
-    files: [dashboards/livraria-overview.json]
+    files: [dashboards/livraria-overview.json, dashboards/livraria-infra.json, dashboards/livraria-dados.json]
   - name: portal-site
     namespace: monitoring
     files: [portal/index.html]

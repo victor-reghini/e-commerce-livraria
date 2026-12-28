@@ -2,6 +2,8 @@ package com.livraria.ecommerce.infrastructure.adapters.out.persistence.repositor
 
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.FairEventJpaEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -13,4 +15,12 @@ public interface SpringDataFairEventRepository extends JpaRepository<FairEventJp
     List<FairEventJpaEntity> findAllByTenantIdOrderByCreatedAtDesc(UUID tenantId);
     Optional<FairEventJpaEntity> findByTenantIdAndId(UUID tenantId, UUID id);
     Optional<FairEventJpaEntity> findByTenantIdAndCompanyId(UUID tenantId, UUID companyId);
+
+    /** Trava compartilhada: várias vendas ao mesmo tempo, mas nenhuma durante um fechamento do dia. Vazio se a filial não é evento. */
+    @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND company_id = :companyId FOR SHARE", nativeQuery = true)
+    Optional<UUID> lockForSale(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
+
+    /** Trava exclusiva: espera as vendas em andamento terminarem e segura as próximas até o fim da transação. */
+    @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND id = :eventId FOR UPDATE", nativeQuery = true)
+    Optional<UUID> lockForClosing(@Param("tenantId") UUID tenantId, @Param("eventId") UUID eventId);
 }

@@ -1,0 +1,8 @@
+[Unit]
+Description=Teste de restauração do backup da livraria (ambiente descartável)
+
+[Service]
+Type=oneshot
+ExecStart=%h/ecommerce-offsite/restore-drill.sh
+TimeoutStartSec=3600
+Nice=10

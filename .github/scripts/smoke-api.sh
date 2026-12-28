@@ -68,8 +68,10 @@ expect "métricas do negócio exigem login" 403 "$(code "$BASE/api/v1/observabil
 for path in store/products products; do
   expect "preço de custo não é público em /$path" 0 "$(curl -s "$BASE/api/v1/$path" -H "X-Tenant-ID: $TENANT" | jq '[.. | .costPrice? // empty] | length')"
 done
-expect "e-book exige login" 403 "$(code "$BASE/api/v1/products/skus/$TENANT/download-ebook-url" -H "X-Tenant-ID: $TENANT")"
-expect "e-book exige compra" 403 "$(code "$BASE/api/v1/products/skus/$TENANT/download-ebook-url" "${CH[@]}")"
+EBOOK="$(curl -s -X POST "$BASE/api/v1/products" "${H[@]}" -d "{\"tenantId\":\"$TENANT\",\"title\":\"E-book $RUN\",\"slug\":\"ebook-$RUN\",\"productType\":\"BOOK\",
+  \"initialSkus\":[{\"tenantId\":\"$TENANT\",\"skuCode\":\"EBK$RUN\",\"bindingType\":\"DIGITAL_EBOOK\",\"weightGrams\":0,\"price\":19.9,\"costPrice\":5}]}" | jq -r '.skus[0].id')"
+expect "e-book exige login" 403 "$(code "$BASE/api/v1/products/skus/$EBOOK/download-ebook-url" -H "X-Tenant-ID: $TENANT")"
+expect "e-book exige compra" 403 "$(code "$BASE/api/v1/products/skus/$EBOOK/download-ebook-url" "${CH[@]}")"
 
 echo "== isolamento entre lojas"
 OTHER=99999999-9999-4999-8999-999999999999

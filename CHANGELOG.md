@@ -3,7 +3,77 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **283 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **400 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+
+---
+
+## [Não lançado] - 2026-12-28 (Pagamentos reais, venda a prazo, promoções, doações e observabilidade)
+
+> **Ordem de publicação:** backend antes do frontend. Migrations **V13 a V19**, só com acréscimos: a versão anterior da API funciona com o banco já migrado (testado com as duas no ar).
+> **Antes de vender de verdade:** cadastre as chaves do Pagar.me e desligue a simulação (`ADMIN.md` §16). A NF-e continua **simulada**.
+
+### Pagamentos: Pagar.me v5 (V16)
+**Adicionado**
+- Cobrança real pelo Pagar.me v5: PIX, cartão e boleto no checkout, boleto gerado pela equipe e boleto da venda a prazo.
+- Estorno no Pagar.me ao cancelar um pedido pago.
+- Conferência automática dos pagamentos em que o Pagar.me não respondeu.
+- Aviso de modo simulado ou de teste em Admin > Pagamentos e no checkout; botão "Remover chave".
+- Métricas `nfe_outbox_pending` e `nfe_outbox_oldest_age_seconds`.
+
+**Alterado**
+- O número do cartão vai do navegador direto para o Pagar.me; a nossa API recusa qualquer coisa parecida com número de cartão.
+- O endereço do webhook passou a levar o id da loja: `/api/v1/webhooks/pagarme/{id da loja}`. O endereço antigo continua valendo para a loja padrão.
+- O cliente só cancela sozinho pedido que ainda não pagou. Pedido pago é cancelado pela equipe.
+- O checkout respeita as formas de pagamento e o máximo de parcelas configurados.
+- O vencimento padrão do boleto (dias corridos) agora vem de Admin > Pagamentos; antes era sempre 3 dias.
+
+**Corrigido**
+- O aviso para emitir a NF-e não se perde mais quando o RabbitMQ está fora do ar.
+- Dois cliques em "Confirmar Pedido" não criam dois pedidos.
+
+### Venda a prazo, tipos de pedido, doações e download gratuito (V17, V18, V19)
+- **Venda a prazo com trava de inadimplência.** O orçamento valida CNPJ/CPF, preço, vencimento e endereço. Cliente com boleto a prazo não quitado não tem novo orçamento aprovado nem faturado e não compra na loja online. O financeiro pode liberar um orçamento, com motivo e registro na auditoria.
+- **Baixa do boleto a prazo.** Pelo webhook do Pagar.me, mesmo depois do envio, ou manual pelo financeiro. A segunda baixa é recusada.
+- **Aprovação pelo comprador.** O orçamento vai com um link de uso único, válido por 15 dias. O comprador vê o espelho e aprova ou recusa, sem login.
+- **Venda consignada.** Aprovada pelo comprador, vira pedido pronto para envio. No despacho, o boleto segue por e-mail.
+- **Tipo do pedido.** Loja online, venda a prazo, consignada ou doação, visível em Pedidos.
+- **Etiqueta de endereço** para imprimir no detalhe do pedido. Não é a etiqueta de postagem dos Correios.
+- **Doações.** Uma variação pode ser marcada "Para doação". O cliente solicita, a equipe aprova ou recusa e o pedido nasce na aprovação.
+- **Download gratuito** de livro digital para quem tem conta, por link assinado que vence em 15 minutos.
+- **E-mail (SMTP) opcional.** Sem configuração, a tela avisa que o e-mail não saiu e mostra o texto para copiar.
+
+### Central de Promoções (V13)
+- **Central de Promoções** (`/api/v1/promotions`, permissão `CATALOG_WRITE`): lista com filtros e paginação, gravação em lote (tudo ou nada, com erro por item), exportação CSV/XLSX e prévia de importação.
+- Promoção com início e fim opcionais (migration `V13`, duas colunas de data em `skus`). Sem datas = sem prazo, como antes.
+- Fora do período, loja, carrinho, checkout, PDV e orçamentos usam o Preço de Capa automaticamente.
+- `GET /pos/sync/catalog` também devolve a promoção cadastrada e o período, para o caixa sem internet trocar de preço no dia certo.
+- `PUT /products/skus/{id}`: `promotionalPrice` ausente agora **mantém** a promoção (antes apagava, por exemplo ao editar um kit); `0` encerra; valor diferente grava promoção sem prazo.
+
+### Conferência diária dos eventos (V14)
+- **Conferência diária dos eventos**: cada dia da feira pode ser fechado separadamente, com o valor contado por forma de pagamento, contagem opcional do estoque, justificativa obrigatória quando há diferença e observações. Disponível em Feiras & Stands e no PDV do evento.
+- Dia fechado não aceita incluir, editar ou cancelar vendas, nem pelo painel, nem pelo PDV, nem pela fila offline. A reabertura exige motivo e fica na auditoria.
+- O fechamento final do evento mostra a soma das conferências e avisa os dias com vendas ainda não conferidos, sem bloquear.
+- Impressão e CSV da conferência do dia.
+- PDV: ao sincronizar a fila offline manualmente, a tela passa a dizer por que uma venda foi recusada.
+
+### Importação de planilhas
+- **Novo:** a importação de planilhas aceita a coluna "Preço de Capa" (antes o livro entrava com preço zero, sem aviso). "preco", "price" e "valor" continuam valendo.
+- **Corrigido:** a importação entende "1.234,56", "1234,56", "1,234.56", "1234.56" e "R$ 49,90". Preço ou custo preenchido e ilegível (ou negativo) recusa a linha, com o motivo; antes virava 0,00 ou outro valor.
+- **Corrigido:** no CSV, 49,90 sem aspas recusa a linha (antes gravava 49 e deslocava as colunas seguintes). No Excel, preço calculado por fórmula é lido.
+- **Corrigido:** estoque, ano, páginas e peso ilegíveis recusam a linha. Antes viravam 0, e um estoque "abc" zerava o saldo do livro.
+- **Novo:** aceita o CSV do Excel em português (ponto e vírgula, acentos em Windows-1252).
+
+### Operação
+- **Métricas e painéis** de PostgreSQL, Redis, RabbitMQ e MinIO (`postgres-exporter` com usuário próprio de privilégio mínimo, `redis-exporter`), painéis "Servidor e Kubernetes" e "Bancos, Cache e Filas" no Grafana e 12 alertas novos: banco, fila de falhas, backup atrasado, cópia externa atrasada e teste de restauração atrasado.
+- **Restauração:** `restore-backup.sh` passa a aceitar o backup diário, confere o SHA256 do arquivo **antes** de apagar qualquer coisa, guarda as imagens antigas e compara a contagem das 45 tabelas.
+- **Teste de restauração trimestral** no `home-server` (`deploy/offsite/restore-drill.sh`), em banco e armazenamento descartáveis.
+- **Cópia externa:** refaz a transferência inteira (até 6 vezes) quando a gravação sai corrompida, e avisa o VPS quando termina bem. Motivo: a cópia de 28/12 falhou sem ninguém ser avisado.
+- **Backup:** o dump é gerado e conferido por SHA256 dentro do pod, porque `kubectl exec` pode cortar a transferência sem erro. Inclui a contagem de linhas por tabela.
+- O endereço público do MinIO passa a expor só os dois buckets da loja.
+- Arquivo `dump.rdb` (cache local do Redis) removido do repositório.
+
+### Testes
+- 400 testes unitários; `smoke-api.sh` usa um e-book real não comprado. Roteiros de API e de navegador com banco real para cada item acima.
 
 ---
 
@@ -87,6 +157,10 @@ Cobertura: **283 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - **Frete grátis:** o limite anunciado e o aplicado têm uma única fonte (`Tenant.freeShippingThreshold`). Loja sem configuração anunciava R$ 150 mas nunca dava o frete grátis; agora dá. Para desligar, salve 0 em Admin → Frete.
 - **`expectedTotal`** (opcional no checkout): a API recusa com 400, sem cobrar, se o total atual for diferente do que o cliente viu.
 - Frontend: o frete é recalculado quando o carrinho ou o CEP muda, mantendo a opção escolhida; a simulação na página do produto não altera o carrinho.
+
+### Vigia externo (27/12)
+- `deploy/vigia/`: verificação fora do VPS, a cada minuto, da API e da loja, com aviso próprio no Telegram (queda após 3 falhas, repetição de hora em hora, volta e sinal semanal). Antes, se o VPS inteiro caísse, ninguém era avisado.
+- CI: o job de lint passa a rodar `shellcheck` e o teste do vigia contra um servidor falso.
 
 ### Desativar e reativar pelo Catálogo (26/12)
 - Botão na lista do Catálogo para desativar e reativar livros, kits e variações, com a situação visível e filtro "Desativados". Antes a tela só fazia isso com kits.

@@ -40,6 +40,7 @@ public class Order {
     private Instant shippedAt;
     private Instant deliveredAt;
     private Instant canceledAt;
+    private OrderType orderType;
 
     public Order(UUID id, UUID tenantId, String orderNumber, UUID customerId,
                  String customerName, String customerEmail, String customerDocument, String customerPhone,
@@ -138,6 +139,28 @@ public class Order {
         }
     }
 
+    /** Venda a prazo com boleto ainda não quitado. */
+    public boolean hasOpenTermInvoice() {
+        return status != OrderStatus.CANCELADO && payments.stream().anyMatch(p ->
+                p.getPaymentMethod() == EcommercePaymentMethod.FATURAMENTO_A_PRAZO && p.getStatus() == PaymentStatus.PENDENTE);
+    }
+
+    public void classifyAs(OrderType orderType) {
+        this.orderType = orderType;
+    }
+
+    /** Pedido sem tipo gravado é anterior à classificação: vale a forma de pagamento. */
+    public OrderType getOrderType() {
+        if (orderType != null) {
+            return orderType;
+        }
+        return isTermSale() ? OrderType.VENDA_A_PRAZO : OrderType.LOJA_ONLINE;
+    }
+
+    public boolean isTermSale() {
+        return payments.stream().anyMatch(p -> p.getPaymentMethod() == EcommercePaymentMethod.FATURAMENTO_A_PRAZO);
+    }
+
     public void markAsInvoiced(LocalDate dueDate) {
         if (this.status == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível faturar um pedido cancelado.");
@@ -174,10 +197,14 @@ public class Order {
         this.updatedAt = Instant.now();
     }
 
-    public void cancel(String reason) {
+    public void requireCancelable() {
         if (this.status == OrderStatus.ENTREGUE) {
             throw new BusinessException("Não é possível cancelar um pedido já entregue.");
         }
+    }
+
+    public void cancel(String reason) {
+        requireCancelable();
         this.status = OrderStatus.CANCELADO;
         this.canceledAt = Instant.now();
         this.updatedAt = Instant.now();
