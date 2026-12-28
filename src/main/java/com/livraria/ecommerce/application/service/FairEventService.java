@@ -478,11 +478,7 @@ public class FairEventService {
                 .orElseThrow(() -> new EntityNotFoundException("Produto não alocado neste evento", skuId));
 
         // Block removal if sales/donations or deviations already exist for this SKU
-        List<PosSale> sales = saleRepository.findAllByCompanyId(tenantId, ev.getCompanyId(), 0, 500);
-        boolean hasSale = sales.stream()
-                .filter(s -> s.getStatus() != SaleStatus.CANCELADA)
-                .anyMatch(s -> s.getItems().stream().anyMatch(i -> i.getSkuId().equals(skuId)));
-        if (hasSale) {
+        if (saleRepository.existsNotCancelledWithSku(tenantId, ev.getCompanyId(), skuId)) {
             throw new BusinessException("Não é possível remover um produto que já possui vendas/doações registradas no evento.");
         }
 
@@ -1029,7 +1025,7 @@ public class FairEventService {
             return;
         }
 
-        List<PosSale> sales = saleRepository.findAllByCompanyId(tenantId, ev.getCompanyId(), 0, 500);
+        List<PosSale> sales = saleRepository.findAllByCompanyId(tenantId, ev.getCompanyId());
         Map<PaymentMethod, BigDecimal> methodTotals = computePaymentTotals(sales);
 
         Map<PaymentMethod, FairEventFinancialEntryJpaEntity> byMethod = new EnumMap<>(PaymentMethod.class);
@@ -1092,28 +1088,13 @@ public class FairEventService {
         stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, ev.getCompanyId())
                 .forEach(s -> currentStockBySku.put(s.getSkuId(), Math.max(0, s.getQuantity())));
 
-        List<PosSale> sales = saleRepository.findAllByCompanyId(tenantId, ev.getCompanyId(), 0, 500);
+        PosSaleRepositoryPort.SalesSum sales = saleRepository.sumByCompanyId(tenantId, ev.getCompanyId());
 
         int totalInitial = 0;
         int totalCurrent = 0;
         for (FairEventProductJpaEntity fp : fpList) {
             totalInitial += fp.getInitialQuantity();
             totalCurrent += currentStockBySku.getOrDefault(fp.getSkuId(), 0);
-        }
-
-        int totalSold = 0;
-        int totalDonated = 0;
-        BigDecimal totalSalesRevenue = BigDecimal.ZERO;
-        for (PosSale s : sales) {
-            if (s.getStatus() == SaleStatus.CANCELADA) continue;
-            totalSalesRevenue = totalSalesRevenue.add(s.getTotal());
-            for (PosSaleItem item : s.getItems()) {
-                if (item.getUnitPrice().compareTo(BigDecimal.ZERO) > 0) {
-                    totalSold += item.getQuantity();
-                } else {
-                    totalDonated += item.getQuantity();
-                }
-            }
         }
 
         return new FairEventDto.FairEventSummaryResponse(
@@ -1132,9 +1113,9 @@ public class FairEventService {
                 fpList.size(),
                 totalInitial,
                 totalCurrent,
-                totalSold,
-                totalDonated,
-                totalSalesRevenue,
+                sales.soldQuantity(),
+                sales.donatedQuantity(),
+                sales.revenue(),
                 ev.getFinishedAt(),
                 ev.getCreatedAt(),
                 ev.getUpdatedAt()
@@ -1149,7 +1130,7 @@ public class FairEventService {
         List<FairEventProductJpaEntity> fpList = eventProductRepository.findAllByEventId(ev.getId());
         List<FairEventDeviationJpaEntity> devEntities = deviationRepository.findAllByEventIdOrderByCreatedAtDesc(ev.getId());
         List<FairEventFinancialEntryJpaEntity> finEntities = financialRepository.findAllByEventIdOrderByCreatedAtAsc(ev.getId());
-        List<PosSale> posSales = saleRepository.findAllByCompanyId(tenantId, ev.getCompanyId(), 0, 500);
+        List<PosSale> posSales = saleRepository.findAllByCompanyId(tenantId, ev.getCompanyId());
 
         Map<UUID, Integer> eventStockBySku = new HashMap<>();
         stockItemRepository.findAllByTenantIdAndCompanyId(tenantId, ev.getCompanyId())

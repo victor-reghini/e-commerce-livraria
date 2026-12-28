@@ -31,6 +31,8 @@ import java.util.UUID;
 @Component
 public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
 
+    private static final int LOAD_CHUNK = 1000;
+
     private final SpringDataPosSaleRepository saleRepository;
     private final SpringDataPosSaleItemRepository itemRepository;
     private final SpringDataPosSalePaymentRepository paymentRepository;
@@ -148,7 +150,7 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
     public List<PosSale> findAllByShiftId(UUID shiftId) {
         UUID tenantId = TenantContext.getTenantId().orElse(null);
         List<PosSaleJpaEntity> entities = saleRepository.findAllByTenantIdAndShiftIdOrderByCreatedAtDesc(tenantId, shiftId);
-        return entities.stream().map(this::toDomain).toList();
+        return toDomain(entities);
     }
 
     @Override
@@ -157,28 +159,67 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
         List<PosSaleJpaEntity> entities = saleRepository.findAllByTenantIdAndCompanyIdOrderByCreatedAtDesc(
                 tenantId, companyId, PageRequest.of(Math.max(0, page), Math.max(1, size))
         );
-        return entities.stream().map(this::toDomain).toList();
+        return toDomain(entities);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PosSale> findAllByCompanyId(UUID tenantId, UUID companyId) {
+        return toDomain(saleRepository.findAllByTenantIdAndCompanyIdOrderByCreatedAtDesc(tenantId, companyId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SalesSum sumByCompanyId(UUID tenantId, UUID companyId) {
+        SpringDataPosSaleRepository.UnitsRow units = saleRepository.sumUnits(tenantId, companyId);
+        return new SalesSum(saleRepository.sumRevenue(tenantId, companyId),
+                Math.toIntExact(units.getSold()), Math.toIntExact(units.getDonated()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsNotCancelledWithSku(UUID tenantId, UUID companyId, UUID skuId) {
+        return saleRepository.existsNotCancelledWithSku(tenantId, companyId, skuId);
     }
 
     private PosSale toDomain(PosSaleJpaEntity entity) {
-        List<PosSaleItemJpaEntity> itemEntities = itemRepository.findAllBySaleId(entity.getId());
-        List<UUID> skuIds = itemEntities.stream().map(PosSaleItemJpaEntity::getSkuId).toList();
+        return toDomain(List.of(entity)).getFirst();
+    }
 
-        Map<UUID, SkuJpaEntity> skuMap = new HashMap<>();
-        Map<UUID, String> productTitleMap = new HashMap<>();
-        if (!skuIds.isEmpty()) {
-            List<SkuJpaEntity> skus = skuRepository.findAllByIdIn(skuIds);
-            for (SkuJpaEntity sku : skus) {
-                skuMap.put(sku.getId(), sku);
-                productRepository.findById(sku.getProductId())
-                        .ifPresent(p -> productTitleMap.put(sku.getId(), p.getTitle()));
-            }
+    /** Busca itens, pagamentos e títulos em bloco: uma consulta por venda deixaria um evento grande lento. */
+    private List<PosSale> toDomain(List<PosSaleJpaEntity> entities) {
+        Map<UUID, List<PosSaleItemJpaEntity>> itemsBySale = new HashMap<>();
+        Map<UUID, List<PosSalePaymentJpaEntity>> paymentsBySale = new HashMap<>();
+        for (int from = 0; from < entities.size(); from += LOAD_CHUNK) {
+            List<UUID> saleIds = entities.subList(from, Math.min(from + LOAD_CHUNK, entities.size())).stream()
+                    .map(PosSaleJpaEntity::getId).toList();
+            itemRepository.findAllBySaleIdIn(saleIds)
+                    .forEach(i -> itemsBySale.computeIfAbsent(i.getSale().getId(), k -> new ArrayList<>()).add(i));
+            paymentRepository.findAllBySaleIdIn(saleIds)
+                    .forEach(p -> paymentsBySale.computeIfAbsent(p.getSale().getId(), k -> new ArrayList<>()).add(p));
         }
 
+        List<UUID> skuIds = itemsBySale.values().stream().flatMap(List::stream)
+                .map(PosSaleItemJpaEntity::getSkuId).distinct().toList();
+        Map<UUID, SkuJpaEntity> skuMap = new HashMap<>();
+        Map<UUID, String> titleByProductId = new HashMap<>();
+        if (!skuIds.isEmpty()) {
+            skuRepository.findAllByIdIn(skuIds).forEach(sku -> skuMap.put(sku.getId(), sku));
+            productRepository.findAllById(skuMap.values().stream().map(SkuJpaEntity::getProductId).distinct().toList())
+                    .forEach(p -> titleByProductId.put(p.getId(), p.getTitle()));
+        }
+
+        return entities.stream().map(entity -> toDomain(entity, itemsBySale.getOrDefault(entity.getId(), List.of()),
+                paymentsBySale.getOrDefault(entity.getId(), List.of()), skuMap, titleByProductId)).toList();
+    }
+
+    private PosSale toDomain(PosSaleJpaEntity entity, List<PosSaleItemJpaEntity> itemEntities,
+                             List<PosSalePaymentJpaEntity> paymentEntities,
+                             Map<UUID, SkuJpaEntity> skuMap, Map<UUID, String> titleByProductId) {
         List<PosSaleItem> items = itemEntities.stream().map(i -> {
             SkuJpaEntity sku = skuMap.get(i.getSkuId());
             String skuCode = sku != null ? sku.getSkuCode() : i.getSkuId().toString();
-            String title = productTitleMap.getOrDefault(i.getSkuId(), skuCode);
+            String title = sku != null ? titleByProductId.getOrDefault(sku.getProductId(), skuCode) : skuCode;
 
             return new PosSaleItem(
                     i.getId(),
@@ -194,7 +235,6 @@ public class PosSalePersistenceAdapter implements PosSaleRepositoryPort {
             );
         }).toList();
 
-        List<PosSalePaymentJpaEntity> paymentEntities = paymentRepository.findAllBySaleId(entity.getId());
         List<PosSalePayment> payments = paymentEntities.stream().map(p -> new PosSalePayment(
                 p.getId(),
                 p.getTenantId(),

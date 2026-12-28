@@ -3,11 +3,32 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **408 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **409 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Turno do caixa, estoque em vendas simultâneas e conferência cega)
+## [Não lançado] - 2026-12-28 (Eventos com mais de 500 vendas)
+
+> Sem migration e sem mudança no frontend.
+
+**Corrigido**
+- A lista de eventos, o detalhe e o fechamento final somavam só as 500 vendas mais recentes. Agora somam todas.
+- Um livro vendido antes dessas 500 podia ser removido do evento. Agora é recusado, como os demais.
+- O painel da feira (`/events/{companyId}/dashboard`) contava só os últimos 1.000 movimentos de estoque.
+
+**Alterado**
+- As vendas são carregadas em bloco. Com 3.000 vendas, em teste local, a lista de eventos caiu de 19 s para 0,3 s e o detalhe, de 3,3 s para 0,9 s.
+
+**Verificado**
+- 409 testes unitários. Eventos de 3.000 e 10.000 vendas em banco real, comparados com a soma calculada à parte; na versão anterior, o fechamento de 3.000 vendas gravava R$ 38.640 em vez de R$ 232.080. Regressão de estoque, turno, conferência diária, `smoke-api` e `smoke-pagamento`.
+
+**Conhecido**
+- O detalhe do evento devolve todas as vendas de uma vez: com 10.000, são 5 MB antes da compressão e cerca de 2 s.
+- Eventos finalizados na versão anterior com mais de 500 vendas mantêm as receitas gravadas a menos.
+
+---
+
+## [2026-12-28] (Turno do caixa, estoque em vendas simultâneas e conferência cega)
 
 > Sem migration. **Antes de publicar, feche os turnos abertos com fundo de troco:** os abertos na versão anterior continuam contando o fundo duas vezes.
 
