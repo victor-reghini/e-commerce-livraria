@@ -3,7 +3,10 @@ package com.livraria.ecommerce.infrastructure.adapters.out.persistence.adapter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class LikePatternTest {
 
@@ -22,5 +25,14 @@ class LikePatternTest {
         assertThat(LikePattern.document("Escola 2")).isEmpty();
         assertThat(LikePattern.document("")).isEmpty();
         assertThat(LikePattern.document(null)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Texto enorme só com números e uma letra no fim é recusado sem demora")
+    void rejectsHugeInputQuickly() {
+        String text = "9" + "0".repeat(200_000) + "x";
+
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> assertThat(LikePattern.document(text)).isEmpty());
+        assertThat(LikePattern.document("./- ")).isEmpty();
     }
 }

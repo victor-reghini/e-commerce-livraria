@@ -3,7 +3,7 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **442 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **443 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
@@ -21,7 +21,7 @@ Cobertura: **442 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 - Emitir de novo a nota de um pedido ou venda cuja nota foi cancelada dava erro depois da autorização. Agora sai uma nota nova, com outro número, e a cancelada fica como estava.
 
 **Verificado**
-- 442 testes unitários e `smoke-api`. Em banco real, 15.820 vendas conferidas uma a uma com a regra da tela antiga.
+- 443 testes unitários e `smoke-api`. Em banco real, 15.820 vendas conferidas uma a uma com a regra da tela antiga.
 - Em teste local, a página de 20 leva 0,15 s com 15,8 mil vendas e 0,85 s com 116 mil.
 
 ---
