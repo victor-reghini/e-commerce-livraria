@@ -122,15 +122,20 @@ public class FairEventDayService {
     }
 
     /**
-     * Impede mexer em venda de um dia já conferido e devolve a hora a ser gravada numa venda nova, lida só depois
-     * da trava, para que a venda não caia num dia fechado enquanto ela esperava. Filial que não é evento passa direto.
+     * Impede mexer em venda de um dia já conferido ou de um evento finalizado e devolve a hora a ser gravada numa venda
+     * nova, lida só depois da trava, para que a venda não caia num dia fechado enquanto ela esperava. Filial que não é
+     * evento passa direto.
      *
-     * @param saleTime hora da venda existente; nulo para venda nova
+     * @param saleTime hora da venda existente; nulo para venda nova, que em evento finalizado só é barrada pela falta de saldo
      */
     // Sem marcar a transação: na sincronização offline, uma venda recusada não pode derrubar as outras do lote
     @Transactional(noRollbackFor = BusinessException.class)
     public Instant requireDayOpen(UUID tenantId, UUID companyId, Instant saleTime) {
         UUID eventId = eventRepository.lockForSale(tenantId, companyId).orElse(null);
+        if (eventId != null && saleTime != null
+                && eventRepository.existsByIdAndStatus(eventId, FairEventStatus.FINALIZADO.name())) {
+            throw new BusinessException(FairEventService.EVENT_FINISHED);
+        }
         Instant time = saleTime != null ? saleTime : Instant.now();
         LocalDate day = dayOf(time);
         if (eventId != null && closingRepository.existsByEventIdAndClosingDateAndReopenedAtIsNull(eventId, day)) {

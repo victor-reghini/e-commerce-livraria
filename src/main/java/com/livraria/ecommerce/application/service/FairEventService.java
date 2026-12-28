@@ -73,6 +73,7 @@ import java.util.UUID;
 public class FairEventService {
 
     private static final UUID DEFAULT_TENANT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    static final String EVENT_FINISHED = "Este evento já foi finalizado e está bloqueado apenas para leitura e relatório.";
     private static final Collator PT_BR_COLLATOR = Collator.getInstance(new Locale("pt", "BR"));
 
     static {
@@ -978,7 +979,7 @@ public class FairEventService {
     private FairEventJpaEntity requireEditableEvent(UUID tenantId, UUID eventId) {
         FairEventJpaEntity ev = requireEvent(tenantId, eventId);
         if (FairEventStatus.FINALIZADO.name().equals(ev.getStatus())) {
-            throw new BusinessException("Este evento já foi finalizado e está bloqueado apenas para leitura e relatório.");
+            throw new BusinessException(EVENT_FINISHED);
         }
         return ev;
     }

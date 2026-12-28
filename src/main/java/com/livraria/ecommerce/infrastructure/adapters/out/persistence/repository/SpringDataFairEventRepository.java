@@ -16,6 +16,9 @@ public interface SpringDataFairEventRepository extends JpaRepository<FairEventJp
     Optional<FairEventJpaEntity> findByTenantIdAndId(UUID tenantId, UUID id);
     Optional<FairEventJpaEntity> findByTenantIdAndCompanyId(UUID tenantId, UUID companyId);
 
+    /** Consulta o banco, e não o evento já carregado: depois de uma trava, vale o status de quem terminou antes. */
+    boolean existsByIdAndStatus(UUID id, String status);
+
     /** Trava compartilhada: várias vendas ao mesmo tempo, mas nenhuma durante um fechamento do dia. Vazio se a filial não é evento. */
     @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND company_id = :companyId FOR SHARE", nativeQuery = true)
     Optional<UUID> lockForSale(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
