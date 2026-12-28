@@ -331,40 +331,19 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
                 null
         );
 
-        String txId = "fat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        String barcode = "34191" + String.format("%010d", System.currentTimeMillis() % 10000000000L) + "9876543210";
-        String boletoUrl = "https://sistema.livraria.com/faturas/" + order.getId() + "/boleto.pdf";
-        PaymentGateway gateway = PaymentGateway.FATURAMENTO_INTERNO;
-
-        if (pagarmeGateway != null) {
-            PaymentTransactionResult txResult = pagarmeGateway.processBoleto(
-                    tenantId,
-                    orderNumber,
-                    budget.getTotalAmount(),
-                    effectiveDueDays,
-                    budget.getCorporateName(),
-                    budget.getContactEmail(),
-                    budget.getCnpj()
-            );
-            txId = txResult.gatewayTransactionId();
-            barcode = txResult.boletoBarcode();
-            boletoUrl = txResult.boletoUrl();
-            gateway = PaymentGateway.PAGARME;
-        }
-
         // Criar Pagamento Faturado a Prazo (com data de vencimento editável e status PENDENTE)
         OrderPayment payment = new OrderPayment(
                 UUID.randomUUID(),
                 EcommercePaymentMethod.FATURAMENTO_A_PRAZO,
-                gateway,
-                txId,
+                PaymentGateway.PAGARME,
+                null,
                 PaymentStatus.PENDENTE,
                 budget.getTotalAmount(),
                 1,
                 null,
                 null,
-                barcode,
-                boletoUrl,
+                null,
+                null,
                 effectiveDueDate,
                 null,
                 null,
@@ -374,10 +353,20 @@ public class CorporateBudgetService implements CorporateBudgetUseCase {
         );
         order.addPayment(payment);
 
-        orderRepository.save(order);
-
         // Atualizar orçamento para FATURADO
         budget.markAsInvoiced(order.getId());
+
+        // Por último, com tudo já conferido: emitido o boleto, nada mais deveria desfazer esta transação. Se o Pagar.me
+        // não responder, a venda fica faturada e a conferência automática completa o boleto (PaymentReconciliationJob).
+        if (pagarmeGateway != null) {
+            pagarmeGateway.validate(order, payment, null);
+            PaymentTransactionResult boleto = pagarmeGateway.charge(order, payment, null);
+            if (boleto.status() == PaymentStatus.RECUSADO) {
+                throw new BusinessException("O boleto não foi emitido e o orçamento continua aprovado. " + boleto.errorMessage());
+            }
+            payment.applyGatewayData(boleto);
+        }
+        orderRepository.save(order);
         budgetRepository.save(budget);
 
         log.info("Orçamento {} faturado com sucesso em pedido {}. Vencimento: {}",

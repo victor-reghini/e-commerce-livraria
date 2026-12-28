@@ -346,6 +346,7 @@ services:
       AWS_S3_PATH_STYLE_ACCESS_ENABLED: "true"
       AWS_S3_BUCKET_MEDIA: ${AWS_S3_BUCKET_MEDIA:-ecommerce-media}
       AWS_S3_BUCKET_EBOOKS: ${AWS_S3_BUCKET_EBOOKS:-ecommerce-ebooks}
+      APP_PAYMENTS_SIMULATED: ${APP_PAYMENTS_SIMULATED:-true}
       JWT_SECRET: ${JWT_SECRET}
       JAVA_OPTS: >-
         -XX:+UseG1GC

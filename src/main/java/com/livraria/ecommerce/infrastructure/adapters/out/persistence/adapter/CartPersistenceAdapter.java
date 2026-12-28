@@ -59,6 +59,12 @@ public class CartPersistenceAdapter implements CartRepositoryPort {
 
     @Override
     @Transactional
+    public void lockForCheckout(UUID tenantId, String sessionId, UUID customerId) {
+        cartRepository.lockCarts(tenantId, sessionId, customerId);
+    }
+
+    @Override
+    @Transactional
     public Cart save(Cart cart) {
         CartJpaEntity entity = CartJpaEntity.builder()
                 .id(cart.getId())

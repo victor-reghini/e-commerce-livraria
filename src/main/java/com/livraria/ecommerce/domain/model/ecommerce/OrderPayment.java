@@ -24,6 +24,7 @@ public class OrderPayment {
     private Instant createdAt;
     private Instant updatedAt;
     private Instant paidAt;
+    private String gatewayChargeId;
 
     public OrderPayment(UUID id, EcommercePaymentMethod paymentMethod, PaymentGateway gateway,
                         String gatewayTransactionId, PaymentStatus status, BigDecimal amount,
@@ -69,6 +70,41 @@ public class OrderPayment {
         this.updatedAt = Instant.now();
     }
 
+    public void markAsRefunded() {
+        this.status = PaymentStatus.ESTORNADO;
+        this.updatedAt = Instant.now();
+    }
+
+    /** Grava os ids, o PIX, o boleto ou o cartão devolvidos pelo gateway. A situação do pagamento não muda aqui. */
+    public void applyGatewayData(PaymentTransactionResult result) {
+        linkGateway(result.gatewayTransactionId(), result.gatewayChargeId());
+        if (result.pixCopiaCola() != null) {
+            this.pixQrCode = result.pixQrCode();
+            this.pixCopiaCola = result.pixCopiaCola();
+        }
+        if (result.cardLastFour() != null) {
+            this.cardBrand = result.cardBrand();
+            this.cardLastFour = result.cardLastFour();
+        }
+        updateBoleto(result.boletoBarcode(), result.boletoUrl(), result.boletoDueDate(), null);
+    }
+
+    /** @param chargeId cobrança (ch_...) do pagamento; por ela se cancela ou estorna. */
+    public void linkGateway(String transactionId, String chargeId) {
+        if (transactionId != null) {
+            this.gatewayTransactionId = transactionId;
+            this.updatedAt = Instant.now();
+        }
+        if (chargeId != null) {
+            this.gatewayChargeId = chargeId;
+        }
+    }
+
+    /** Pendente e sem id do gateway: a cobrança pode ou não ter sido criada (ver PaymentReconciliationJob). */
+    public boolean isUnconfirmed() {
+        return gateway == PaymentGateway.PAGARME && status == PaymentStatus.PENDENTE && gatewayTransactionId == null;
+    }
+
     public void updateBoleto(String boletoBarcode, String boletoUrl, LocalDate boletoDueDate, String gatewayTransactionId) {
         if (boletoBarcode != null && !boletoBarcode.isBlank()) {
             this.boletoBarcode = boletoBarcode;
@@ -102,5 +138,6 @@ public class OrderPayment {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public Instant getPaidAt() { return paidAt; }
+    public String getGatewayChargeId() { return gatewayChargeId; }
 }
 

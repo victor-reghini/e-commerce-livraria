@@ -57,6 +57,10 @@ spring:
     username: ${SPRING_RABBITMQ_USERNAME:rabbit_user}
     password: ${SPRING_RABBITMQ_PASSWORD:rabbit_secret_password}
     virtual-host: /
+    connection-timeout: 5s
+    # O broker confirma cada mensagem recebida e devolve a que não caiu em nenhuma fila (ver NfeOutboxRelay)
+    publisher-confirm-type: correlated
+    publisher-returns: true
     listener:
       simple:
         concurrency: 2
@@ -118,6 +122,12 @@ app:
       expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}
     cors:
       allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:5173}
+  payments:
+    # true: loja SEM chave do Pagar.me aprova pagamento de mentira. Desligue antes de vender de verdade.
+    simulated: ${APP_PAYMENTS_SIMULATED:true}
+    pagarme:
+      base-url: ${PAGARME_BASE_URL:https://api.pagar.me/core/v5}
+      timeout: ${PAGARME_TIMEOUT:15s}
   storage:
     region: ${AWS_REGION:us-east-1}
     access-key: ${AWS_ACCESS_KEY_ID:minio_admin_user}

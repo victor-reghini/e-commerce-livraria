@@ -133,6 +133,11 @@ public class TenantService implements TenantUseCase {
         Map<String, Object> existingSettings = tenant.getSettings() != null ? tenant.getSettings() : Map.of();
         Map<String, Object> mergedSettings = mergeSettingsSafely(existingSettings, command.settings());
 
+        if (command.settings() != null && command.settings().containsKey("pagarme")
+                && mergedSettings.get("pagarme") instanceof Map<?, ?> pagarme) {
+            requireConsistentPagarmeKeys(pagarme);
+        }
+
         String nextName = (command.name() != null && !command.name().isBlank())
                 ? command.name().trim()
                 : tenant.getName();
@@ -154,6 +159,35 @@ public class TenantService implements TenantUseCase {
         }
 
         return saved;
+    }
+
+    /** Chave errada só apareceria quando o primeiro cliente tentasse pagar. */
+    private static void requireConsistentPagarmeKeys(Map<?, ?> pagarme) {
+        String secretKey = settingText(pagarme, "apiKey");
+        String publicKey = settingText(pagarme, "publicKey");
+        if (!secretKey.isEmpty() && !secretKey.startsWith("sk_")) {
+            throw new BusinessException("A chave secreta do Pagar.me começa com sk_. Confira se não trocou pela chave pública.");
+        }
+        if (!publicKey.isEmpty() && !publicKey.startsWith("pk_")) {
+            throw new BusinessException("A chave pública do Pagar.me começa com pk_. Nunca coloque ali a chave secreta: ela aparece na loja.");
+        }
+        if (secretKey.isEmpty()) {
+            return;
+        }
+        boolean test = secretKey.startsWith("sk_test_");
+        if (!publicKey.isEmpty() && publicKey.startsWith("pk_test_") != test) {
+            throw new BusinessException("Uma chave do Pagar.me é de teste e a outra é de produção. Use as duas do mesmo ambiente.");
+        }
+        if (test == "production".equals(settingText(pagarme, "environment"))) {
+            throw new BusinessException(test
+                    ? "A chave cadastrada é de teste (sk_test_). Para o ambiente Produção, use as chaves de produção."
+                    : "A chave cadastrada é de produção. Escolha o ambiente Produção.");
+        }
+    }
+
+    private static String settingText(Map<?, ?> settings, String key) {
+        Object value = settings.get(key);
+        return value != null ? value.toString().trim() : "";
     }
 
     @Override
@@ -265,6 +299,12 @@ public class TenantService implements TenantUseCase {
                             || "hasCorreiosAccessCode".equals(subKey)
                             || "hasMelhorEnvioToken".equals(subKey);
                     if (isMaskedHelper) {
+                        return;
+                    }
+                    if ("removeApiKey".equals(subKey)) {
+                        if (Boolean.TRUE.equals(sv)) {
+                            mergedSub.remove("apiKey"); // chave em branco significa "manter"; remover precisa ser explícito
+                        }
                         return;
                     }
                     if (sv == null || (sv instanceof String str && str.isBlank())) {

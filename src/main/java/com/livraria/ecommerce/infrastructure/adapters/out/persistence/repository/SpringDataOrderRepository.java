@@ -30,7 +30,8 @@ public interface SpringDataOrderRepository extends JpaRepository<OrderJpaEntity,
         SELECT o FROM OrderJpaEntity o
         WHERE o.tenantId = :tenantId
           AND o.id IN (SELECT p.order.id FROM OrderPaymentJpaEntity p
-                       WHERE p.tenantId = :tenantId AND p.gatewayTransactionId IN :gatewayTransactionIds)
+                       WHERE p.tenantId = :tenantId
+                         AND (p.gatewayTransactionId IN :gatewayTransactionIds OR p.gatewayChargeId IN :gatewayTransactionIds))
     """)
     Optional<OrderJpaEntity> findByGatewayTransactionIdsForUpdate(
             @Param("tenantId") UUID tenantId,

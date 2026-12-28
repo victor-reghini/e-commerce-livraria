@@ -6,6 +6,7 @@ import com.livraria.ecommerce.domain.model.catalog.Product;
 import com.livraria.ecommerce.domain.model.tenant.Tenant;
 import com.livraria.ecommerce.domain.port.in.CatalogUseCase;
 import com.livraria.ecommerce.domain.port.in.TenantUseCase;
+import com.livraria.ecommerce.domain.port.out.PagarmeGatewayPort;
 import com.livraria.ecommerce.domain.port.out.StockRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.repository.SpringDataCompanyRepository;
@@ -40,6 +41,9 @@ public class StorefrontController {
 
     @Autowired(required = false)
     private TenantUseCase tenantUseCase;
+
+    @Autowired(required = false)
+    private PagarmeGatewayPort pagarmeGateway;
 
     public StorefrontController(CatalogUseCase catalogUseCase,
                                 StockRepositoryPort stockRepository,
@@ -145,6 +149,10 @@ public class StorefrontController {
             paymentPublic.put("maxInstallments", 12);
             paymentPublic.put("interestFreeInstallments", 3);
             paymentPublic.put("boletoEnabled", true);
+        }
+        if (pagarmeGateway != null) {
+            // SIMULADO, SANDBOX, PRODUCAO ou INDISPONIVEL: a tela de compra avisa quando nada é cobrado de verdade
+            paymentPublic.put("mode", pagarmeGateway.mode(tenantId).name());
         }
         result.put("paymentOptions", paymentPublic);
         result.put("banners", extractActiveBanners(settings));

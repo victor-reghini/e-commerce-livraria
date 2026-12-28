@@ -174,10 +174,14 @@ public class Order {
         this.updatedAt = Instant.now();
     }
 
-    public void cancel(String reason) {
+    public void requireCancelable() {
         if (this.status == OrderStatus.ENTREGUE) {
             throw new BusinessException("Não é possível cancelar um pedido já entregue.");
         }
+    }
+
+    public void cancel(String reason) {
+        requireCancelable();
         this.status = OrderStatus.CANCELADO;
         this.canceledAt = Instant.now();
         this.updatedAt = Instant.now();

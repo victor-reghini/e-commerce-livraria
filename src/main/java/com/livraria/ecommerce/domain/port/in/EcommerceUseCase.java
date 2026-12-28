@@ -26,6 +26,9 @@ public interface EcommerceUseCase {
     /** @param customerId usuário logado que está comprando; null para visitante. */
     Order checkout(UUID tenantId, UUID customerId, EcommerceDto.CheckoutRequest request);
 
+    /** Confere no gateway os pagamentos do pedido que ficaram sem resposta. */
+    void reconcilePayment(UUID tenantId, UUID orderId);
+
     void processPagarmeWebhook(UUID tenantId, String eventId, String eventType, String payload);
 
     Order getOrder(UUID tenantId, UUID orderId);
@@ -42,7 +45,8 @@ public interface EcommerceUseCase {
 
     Order deliverOrder(UUID tenantId, UUID orderId);
 
-    Order cancelOrder(UUID tenantId, UUID orderId, String reason);
+    /** @param refundedOutside a loja já devolveu o dinheiro por fora: cancela sem estornar no gateway. */
+    Order cancelOrder(UUID tenantId, UUID orderId, String reason, boolean refundedOutside);
 
     Order generateOrderBoleto(UUID tenantId, UUID orderId, Integer dueDays, LocalDate dueDate);
 

@@ -46,6 +46,9 @@ public class OrderPaymentJpaEntity {
     @Column(name = "gateway_transaction_id", length = 100)
     private String gatewayTransactionId;
 
+    @Column(name = "gateway_charge_id", length = 100)
+    private String gatewayChargeId;
+
     @Column(nullable = false, length = 50)
     private String status;
 

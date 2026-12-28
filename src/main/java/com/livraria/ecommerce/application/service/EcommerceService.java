@@ -9,6 +9,8 @@ import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.CartItem;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
+import com.livraria.ecommerce.domain.model.ecommerce.ChargeCancellation;
+import com.livraria.ecommerce.domain.model.ecommerce.PaymentMode;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
@@ -45,9 +47,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -67,6 +72,12 @@ import java.util.concurrent.ThreadLocalRandom;
 public class EcommerceService implements EcommerceUseCase {
 
     private static final Set<String> PAYMENT_CONFIRMED_EVENTS = Set.of("order.paid", "charge.paid");
+    private static final Set<EcommercePaymentMethod> CHECKOUT_METHODS =
+            Set.of(EcommercePaymentMethod.PIX, EcommercePaymentMethod.CREDIT_CARD, EcommercePaymentMethod.BOLETO);
+    private static final Set<String> PAYMENT_FAILED_EVENTS = Set.of("order.payment_failed", "charge.payment_failed");
+
+    /** Tempo para uma cobrança sem resposta aparecer no Pagar.me antes de ser dada como inexistente. */
+    private static final Duration UNCONFIRMED_GRACE = Duration.ofMinutes(5);
 
     private static final Logger log = LoggerFactory.getLogger(EcommerceService.class);
 
@@ -82,6 +93,7 @@ public class EcommerceService implements EcommerceUseCase {
     private final SpringDataCompanyRepository companyRepository;
     private final PaymentEventPublisherPort paymentEventPublisher;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate tx;
     private final AuditUseCase auditUseCase;
 
     @Autowired(required = false)
@@ -100,6 +112,7 @@ public class EcommerceService implements EcommerceUseCase {
                             SpringDataCompanyRepository companyRepository,
                             PaymentEventPublisherPort paymentEventPublisher,
                             ObjectMapper objectMapper,
+                            TransactionTemplate tx,
                             @Autowired(required = false) AuditUseCase auditUseCase) {
         this.cartRepository = cartRepository;
         this.orderRepository = orderRepository;
@@ -113,6 +126,7 @@ public class EcommerceService implements EcommerceUseCase {
         this.companyRepository = companyRepository;
         this.paymentEventPublisher = paymentEventPublisher;
         this.objectMapper = objectMapper;
+        this.tx = tx;
         this.auditUseCase = auditUseCase;
     }
 
@@ -127,8 +141,9 @@ public class EcommerceService implements EcommerceUseCase {
                             SpringDataStockMovementRepository stockMovementRepository,
                             SpringDataCompanyRepository companyRepository,
                             PaymentEventPublisherPort paymentEventPublisher,
-                            ObjectMapper objectMapper) {
-        this(cartRepository, orderRepository, webhookRepository, pagarmeGateway, shippingCalculator, skuRepository, productRepository, stockItemRepository, stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper, null);
+                            ObjectMapper objectMapper,
+                            TransactionTemplate tx) {
+        this(cartRepository, orderRepository, webhookRepository, pagarmeGateway, shippingCalculator, skuRepository, productRepository, stockItemRepository, stockMovementRepository, companyRepository, paymentEventPublisher, objectMapper, tx, null);
     }
 
     @Override
@@ -279,12 +294,47 @@ public class EcommerceService implements EcommerceUseCase {
                 totalWeight, maxHeight, maxWidth, totalDepth, cart.calculateSubtotal());
     }
 
+    /**
+     * O pedido é gravado, com o estoque reservado, antes de cobrar; a cobrança acontece fora de transação, para não
+     * prender conexão com o banco enquanto o Pagar.me responde; e o resultado é gravado em outra transação. Se a API
+     * cair no meio, {@link #reconcilePayment} termina o trabalho.
+     */
     @Override
-    @Transactional
     public Order checkout(UUID tenantId, UUID customerId, EcommerceDto.CheckoutRequest request) {
+        Order order = tx.execute(status -> placeOrder(tenantId, customerId, request));
+        OrderPayment payment = order.getPayments().getFirst();
+        PaymentTransactionResult result = pagarmeGateway.charge(order, payment, request.cardToken());
+        Order settled = tx.execute(status -> {
+            Order current = settle(tenantId, order.getId(), payment.getId(), result);
+            if (result.status() == PaymentStatus.RECUSADO && current.getStatus() == OrderStatus.CANCELADO) {
+                restoreCart(tenantId, customerId, request.sessionId(), current);
+            }
+            return current;
+        });
+        if (result.status() == PaymentStatus.RECUSADO) {
+            throw new BusinessException(result.errorMessage());
+        }
+        log.info("Checkout concluído: order={}, status={}, total={}",
+                settled.getOrderNumber(), settled.getStatus(), settled.getTotalAmount());
+        return settled;
+    }
+
+    /** Pagamento recusado não faz o cliente montar o carrinho de novo. */
+    private void restoreCart(UUID tenantId, UUID customerId, String sessionId, Order order) {
+        Cart cart = loadCart(tenantId, sessionId, customerId);
+        for (OrderItem item : order.getItems()) {
+            if (cart.getItems().stream().noneMatch(i -> i.getSkuId().equals(item.getSkuId()))) {
+                cart.addItem(item.getSkuId(), item.getSkuCode(), item.getProductTitle(), item.getQuantity(), item.getUnitPrice());
+            }
+        }
+        cartRepository.save(cart);
+    }
+
+    private Order placeOrder(UUID tenantId, UUID customerId, EcommerceDto.CheckoutRequest request) {
+        cartRepository.lockForCheckout(tenantId, request.sessionId(), customerId);
         Cart cart = getOrCreateCart(tenantId, request.sessionId(), customerId);
         if (cart.isEmpty()) {
-            throw new BusinessException("Não é possível realizar checkout de um carrinho vazio.");
+            throw new BusinessException("O carrinho está vazio. Se você acabou de confirmar uma compra, confira em Meus Pedidos antes de tentar de novo.");
         }
         requireSellable(cart);
 
@@ -368,56 +418,19 @@ public class EcommerceService implements EcommerceUseCase {
                     + ". Confira o resumo e confirme novamente.");
         }
 
-        // Processar Pagamento via Gateway Pagar.me V5
-        PaymentTransactionResult txResult;
-        switch (request.paymentMethod()) {
-            case PIX -> txResult = pagarmeGateway.processPix(tenantId, orderNumber, order.getTotalAmount(),
-                    request.customerName(), request.customerEmail(), request.customerDocument());
-            case CREDIT_CARD -> {
-                int installments = request.installments() != null && request.installments() > 0 ? request.installments() : 1;
-                txResult = pagarmeGateway.processCreditCard(tenantId, orderNumber, order.getTotalAmount(),
-                        installments, request.cardToken(), request.customerName(),
-                        request.customerEmail(), request.customerDocument());
-            }
-            case BOLETO -> txResult = pagarmeGateway.processBoleto(tenantId, orderNumber, order.getTotalAmount(),
-                    3, request.customerName(), request.customerEmail(), request.customerDocument());
-            default -> throw new BusinessException("Método de pagamento não suportado para checkout e-commerce: " + request.paymentMethod());
+        if (!CHECKOUT_METHODS.contains(request.paymentMethod())) {
+            throw new BusinessException("Método de pagamento não suportado para checkout e-commerce: " + request.paymentMethod());
         }
-
-        OrderPayment payment = new OrderPayment(
-                UUID.randomUUID(),
-                request.paymentMethod(),
-                PaymentGateway.PAGARME,
-                txResult.gatewayTransactionId(),
-                txResult.status(),
-                txResult.amount(),
-                txResult.installments(),
-                txResult.pixQrCode(),
-                txResult.pixCopiaCola(),
-                txResult.boletoBarcode(),
-                txResult.boletoUrl(),
-                txResult.boletoDueDate(),
-                txResult.cardBrand(),
-                txResult.cardLastFour(),
-                Instant.now(),
-                Instant.now(),
-                txResult.status() == PaymentStatus.PAGO ? Instant.now() : null
-        );
+        int installments = request.paymentMethod() == EcommercePaymentMethod.CREDIT_CARD && request.installments() != null
+                ? request.installments() : 1;
+        OrderPayment payment = new OrderPayment(UUID.randomUUID(), request.paymentMethod(), PaymentGateway.PAGARME, null,
+                PaymentStatus.PENDENTE, order.getTotalAmount(), installments, null, null, null, null, null, null, null,
+                Instant.now(), Instant.now(), null);
         order.addPayment(payment);
+        pagarmeGateway.validate(order, payment, request.cardToken());
 
-        // Se pago imediatamente (ex: cartão aprovado), atualiza status e dá baixa no estoque
-        if (payment.getStatus() == PaymentStatus.PAGO) {
-            order.markAsPaid(txResult.gatewayTransactionId());
-            decrementStockForOrder(tenantId, fulfillmentCompany.getId(), order);
-        } else {
-            // Reserva temporária de estoque para PIX/Boleto
-            reserveStockForOrder(tenantId, fulfillmentCompany.getId(), order);
-        }
-
+        reserveStockForOrder(tenantId, fulfillmentCompany.getId(), order);
         orderRepository.save(order);
-        if (order.getStatus() == OrderStatus.PAGO) {
-            paymentEventPublisher.publishPaymentApproved(tenantId, order.getId());
-        }
 
         if (auditUseCase != null) {
             auditUseCase.recordEvent("ORDER_CREATED", "ORDER", order.getId().toString(), Map.of(
@@ -428,13 +441,99 @@ public class EcommerceService implements EcommerceUseCase {
             ));
         }
 
-        // Limpar carrinho após checkout bem-sucedido
+        // Volta se o pagamento for recusado (restoreCart)
         cart.clear();
         cartRepository.save(cart);
-
-        log.info("Checkout concluído com sucesso: order={}, status={}, total={}",
-                order.getOrderNumber(), order.getStatus(), order.getTotalAmount());
         return order;
+    }
+
+    /** Grava no pedido o que o gateway respondeu. Não faz nada se um webhook ou outra réplica já resolveu o pagamento. */
+    private Order settle(UUID tenantId, UUID orderId, UUID paymentId, PaymentTransactionResult result) {
+        Order order = findForUpdate(tenantId, orderId);
+        OrderPayment payment = order.getPayments().stream().filter(p -> p.getId().equals(paymentId)).findFirst().orElseThrow();
+        if (payment.getStatus() != PaymentStatus.PENDENTE || result.isUnconfirmed()) {
+            return order;
+        }
+        payment.applyGatewayData(result);
+        switch (result.status()) {
+            case PAGO -> approve(order, payment, "checkout");
+            case RECUSADO -> refuse(order, payment);
+            default -> orderRepository.save(order);
+        }
+        return order;
+    }
+
+    private Order findForUpdate(UUID tenantId, UUID orderId) {
+        return orderRepository.findByIdForUpdate(orderId)
+                .filter(o -> o.getTenantId().equals(tenantId))
+                .orElseThrow(() -> new BusinessException("Pedido não encontrado com ID: " + orderId));
+    }
+
+    /** Pagamento confirmado pelo gateway de um pedido que esperava por ele. */
+    private void approve(Order order, OrderPayment payment, String source) {
+        boolean stockReserved = order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO; // na venda a prazo já foi baixado
+        order.markAsPaid(payment.getGatewayTransactionId());
+        if (stockReserved) {
+            // Liberar reserva e debitar do saldo real
+            releaseReservationAndDecrementStock(order.getTenantId(), order.getOriginCompanyId(), order);
+        }
+        orderRepository.save(order);
+        log.info("Pedido {} marcado como PAGO pelo Pagar.me ({})", order.getOrderNumber(), source);
+        auditGateway("ORDER_STATUS_GATEWAY_PAID", order, payment, source);
+        paymentEventPublisher.publishPaymentApproved(order.getTenantId(), order.getId());
+    }
+
+    /** Cobrança recusada: o pedido não vale mais e o estoque reservado volta à venda. */
+    private void refuse(Order order, OrderPayment payment) {
+        payment.markAsFailed();
+        if (order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO) {
+            order.cancel("pagamento não aprovado");
+            cancelReservationForOrder(order.getTenantId(), order.getOriginCompanyId(), order);
+        }
+        orderRepository.save(order);
+        log.info("Pedido {} cancelado: pagamento não aprovado", order.getOrderNumber());
+        auditGateway("ORDER_PAYMENT_REFUSED", order, payment, "gateway");
+    }
+
+    private void auditGateway(String action, Order order, OrderPayment payment, String source) {
+        if (auditUseCase != null) {
+            auditUseCase.recordEvent(null, "webhook@pagar.me", "INTEGRATION_GATEWAY", "127.0.0.1", action, "ORDER",
+                    order.getId().toString(), Map.of(
+                            "orderNumber", order.getOrderNumber(),
+                            "gatewayTxId", String.valueOf(payment.getGatewayTransactionId()),
+                            "eventType", source,
+                            "totalAmount", order.getTotalAmount()
+                    ));
+        }
+    }
+
+    /** Resolve o pagamento cuja cobrança ficou sem resposta (API caiu no meio, ou o Pagar.me não respondeu a tempo). */
+    @Override
+    public void reconcilePayment(UUID tenantId, UUID orderId) {
+        Order order = getOrder(tenantId, orderId);
+        for (OrderPayment payment : order.getPayments()) {
+            if (!payment.isUnconfirmed()) {
+                continue;
+            }
+            Optional<PaymentTransactionResult> found = pagarmeGateway.find(order, payment);
+            PaymentTransactionResult result;
+            if (found.isPresent()) {
+                result = found.get();
+            } else if (payment.getCreatedAt().plus(UNCONFIRMED_GRACE).isAfter(Instant.now())) {
+                continue; // ainda pode aparecer
+            } else if (order.getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO) {
+                result = PaymentTransactionResult.failed(payment.getPaymentMethod(), payment.getAmount(), "cobrança não criada");
+            } else {
+                result = pagarmeGateway.charge(order, payment, null); // boleto de venda já faturada: emite de novo
+                if (result.status() == PaymentStatus.RECUSADO) {
+                    log.error("Pedido {} faturado sem boleto: {}", order.getOrderNumber(), result.errorMessage());
+                    continue;
+                }
+            }
+            PaymentTransactionResult outcome = result;
+            tx.executeWithoutResult(status -> settle(tenantId, orderId, payment.getId(), outcome));
+            log.info("Pagamento sem resposta do pedido {} conferido: {}", order.getOrderNumber(), outcome.status());
+        }
     }
 
     @Override
@@ -448,9 +547,13 @@ public class EcommerceService implements EcommerceUseCase {
             return;
         }
 
-        // 2. Só eventos de pagamento confirmam pedido
+        // 2. Só estes eventos mudam o pedido
         if (PAYMENT_CONFIRMED_EVENTS.contains(eventType)) {
             confirmPayment(tenantId, eventId, eventType, readWebhookData(payload));
+        } else if (PAYMENT_FAILED_EVENTS.contains(eventType)) {
+            failPayment(tenantId, eventId, eventType, readWebhookData(payload));
+        } else if ("charge.refunded".equals(eventType)) {
+            registerRefund(tenantId, readWebhookData(payload));
         }
 
         // 3. Registrar como processado
@@ -467,21 +570,24 @@ public class EcommerceService implements EcommerceUseCase {
 
     /** Marca como pago o pedido dono da transação, se o valor conferir. */
     private void confirmPayment(UUID tenantId, String eventId, String eventType, JsonNode data) {
-        Set<String> gatewayIds = extractGatewayIds(data);
         // A trava evita baixa dupla de estoque: order.paid e charge.paid chegam quase juntos, com ids diferentes.
-        Order order = gatewayIds.isEmpty() ? null
-                : orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, gatewayIds).orElse(null);
-        if (order == null) {
+        PaymentMatch match = findPayment(tenantId, data).orElse(null);
+        if (match == null) {
             log.warn("Webhook {} ({}) não corresponde a nenhum pedido da loja {}", eventId, eventType, tenantId);
+            return;
+        }
+        Order order = match.order();
+        OrderPayment payment = match.payment();
+        if (order.getStatus() == OrderStatus.CANCELADO
+                && (payment.getStatus() == PaymentStatus.CANCELADO || payment.getStatus() == PaymentStatus.RECUSADO)) {
+            log.error("Pedido {} foi pago no Pagar.me depois de cancelado. Confira no painel do Pagar.me se o valor foi devolvido.",
+                    order.getOrderNumber());
             return;
         }
         if (order.getStatus() != OrderStatus.AGUARDANDO_PAGAMENTO) {
             log.info("Webhook {} ({}) ignorado: pedido {} está {}", eventId, eventType, order.getOrderNumber(), order.getStatus());
             return;
         }
-        OrderPayment payment = order.getPayments().stream()
-                .filter(p -> gatewayIds.contains(p.getGatewayTransactionId()))
-                .findFirst().orElseThrow();
         // O Pagar.me informa valores em centavos
         JsonNode amount = data.path("amount");
         if (!amount.isNumber() || payment.getAmount().movePointRight(2).compareTo(amount.decimalValue()) != 0) {
@@ -490,30 +596,66 @@ public class EcommerceService implements EcommerceUseCase {
             return;
         }
 
-        order.markAsPaid(payment.getGatewayTransactionId());
-        // Liberar reserva e debitar do saldo real
-        releaseReservationAndDecrementStock(tenantId, order.getOriginCompanyId(), order);
-        orderRepository.save(order);
-        log.info("Pedido {} marcado como PAGO via webhook Pagar.me", order.getOrderNumber());
+        approve(order, payment, eventType);
+    }
 
-        if (auditUseCase != null) {
-            auditUseCase.recordEvent(
-                    null,
-                    "webhook@pagar.me",
-                    "INTEGRATION_GATEWAY",
-                    "127.0.0.1",
-                    "ORDER_STATUS_GATEWAY_PAID",
-                    "ORDER",
-                    order.getId().toString(),
-                    Map.of(
-                            "orderNumber", order.getOrderNumber(),
-                            "gatewayTxId", payment.getGatewayTransactionId(),
-                            "eventType", eventType,
-                            "totalAmount", order.getTotalAmount()
-                    )
-            );
+    /** Cartão recusado depois da análise, PIX que venceu: o pedido é cancelado e o estoque, liberado. */
+    private void failPayment(UUID tenantId, String eventId, String eventType, JsonNode data) {
+        findPayment(tenantId, data).ifPresent(match -> {
+            if (match.payment().getStatus() == PaymentStatus.PENDENTE
+                    && match.order().getStatus() == OrderStatus.AGUARDANDO_PAGAMENTO) {
+                log.info("Webhook {} ({}): pagamento não concluído", eventId, eventType);
+                refuse(match.order(), match.payment());
+            }
+        });
+    }
+
+    /** Estorno concluído, pedido aqui ou no painel do Pagar.me. O pedido em si não muda. */
+    private void registerRefund(UUID tenantId, JsonNode data) {
+        findPayment(tenantId, data).ifPresent(match -> {
+            if (match.payment().getStatus() == PaymentStatus.PAGO) {
+                match.payment().markAsRefunded();
+                orderRepository.save(match.order());
+                auditGateway("ORDER_PAYMENT_REFUNDED", match.order(), match.payment(), "charge.refunded");
+            }
+        });
+    }
+
+    private record PaymentMatch(Order order, OrderPayment payment) {}
+
+    /** Pedido (travado) e pagamento a que o evento se refere. */
+    private Optional<PaymentMatch> findPayment(UUID tenantId, JsonNode data) {
+        Set<String> gatewayIds = extractGatewayIds(data);
+        if (gatewayIds.isEmpty()) {
+            return Optional.empty();
         }
-        paymentEventPublisher.publishPaymentApproved(tenantId, order.getId());
+        Optional<PaymentMatch> byId = orderRepository.findByGatewayTransactionIdsForUpdate(tenantId, gatewayIds)
+                .flatMap(order -> order.getPayments().stream()
+                        .filter(p -> gatewayIds.contains(p.getGatewayTransactionId())
+                                || (p.getGatewayChargeId() != null && gatewayIds.contains(p.getGatewayChargeId())))
+                        .findFirst().map(p -> new PaymentMatch(order, p)));
+        return byId.isPresent() ? byId : findUnconfirmedByCode(tenantId, data);
+    }
+
+    /** O aviso chegou antes de o id do Pagar.me ser gravado aqui: acha pelo código que enviamos (número do pedido-pagamento). */
+    private Optional<PaymentMatch> findUnconfirmedByCode(UUID tenantId, JsonNode data) {
+        String code = data.path("order").path("code").asString(data.path("code").asString(""));
+        int separator = code.lastIndexOf('-');
+        if (separator <= 0) {
+            return Optional.empty();
+        }
+        String paymentPrefix = code.substring(separator + 1);
+        boolean isCharge = data.path("order").isObject();
+        String gatewayOrderId = (isCharge ? data.path("order") : data).path("id").asString(null);
+        String chargeId = (isCharge ? data : data.path("charges").path(0)).path("id").asString(null);
+        return orderRepository.findByTenantIdAndOrderNumber(tenantId, code.substring(0, separator))
+                .map(order -> findForUpdate(tenantId, order.getId()))
+                .flatMap(order -> order.getPayments().stream()
+                        .filter(p -> p.isUnconfirmed() && paymentPrefix.length() == 8 && p.getId().toString().startsWith(paymentPrefix))
+                        .findFirst().map(p -> {
+                            p.linkGateway(gatewayOrderId, chargeId);
+                            return new PaymentMatch(order, p);
+                        }));
     }
 
     /** Ids do gateway presentes no evento: pedido ou cobrança (data), pedido da cobrança e transações. */
@@ -589,12 +731,58 @@ public class EcommerceService implements EcommerceUseCase {
         return saved;
     }
 
+    /**
+     * Primeiro devolve o dinheiro, depois cancela: se o Pagar.me não aceitar o estorno, o pedido continua como está e a
+     * equipe fica sabendo. Repetir é seguro, porque a cobrança já cancelada não é estornada de novo.
+     *
+     * @param refundedOutside a loja já devolveu o valor por fora: não estorna no Pagar.me
+     */
     @Override
-    @Transactional
-    public Order cancelOrder(UUID tenantId, UUID orderId, String reason) {
-        Order order = getOrder(tenantId, orderId);
+    public Order cancelOrder(UUID tenantId, UUID orderId, String reason, boolean refundedOutside) {
+        Order current = getOrder(tenantId, orderId);
+        current.requireCancelable();
+        Map<UUID, ChargeCancellation> cancelled = new HashMap<>();
+        for (OrderPayment payment : current.getPayments()) {
+            cancelCharge(current, payment, refundedOutside).ifPresent(result -> cancelled.put(payment.getId(), result));
+        }
+        return tx.execute(status -> cancelInDatabase(tenantId, orderId, reason, cancelled));
+    }
+
+    private Optional<ChargeCancellation> cancelCharge(Order order, OrderPayment payment, boolean refundedOutside) {
+        boolean paid = payment.getStatus() == PaymentStatus.PAGO;
+        if (!paid && payment.getStatus() != PaymentStatus.PENDENTE) {
+            return Optional.empty();
+        }
+        String chargeId = payment.getGatewayChargeId();
+        if (payment.isUnconfirmed()) {
+            chargeId = pagarmeGateway.find(order, payment).map(PaymentTransactionResult::gatewayChargeId).orElse(null);
+            if (chargeId == null && pagarmeGateway.mode(order.getTenantId()) != PaymentMode.SIMULADO) {
+                throw new BusinessException("O pagamento deste pedido ainda está sendo conferido com o Pagar.me. Tente de novo em alguns minutos.");
+            }
+        }
+        if (chargeId == null || (paid && refundedOutside)) {
+            return Optional.empty(); // simulado, anterior à integração ou recebido por fora
+        }
+        try {
+            return Optional.of(pagarmeGateway.cancelCharge(order.getTenantId(), chargeId));
+        } catch (BusinessException e) {
+            if (paid) {
+                throw new BusinessException("O pedido não foi cancelado porque o estorno falhou. " + e.getMessage());
+            }
+            log.warn("Pedido {} cancelado, mas a cobrança {} segue aberta no Pagar.me: {}", order.getOrderNumber(), chargeId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private Order cancelInDatabase(UUID tenantId, UUID orderId, String reason, Map<UUID, ChargeCancellation> cancelled) {
+        Order order = findForUpdate(tenantId, orderId);
         OrderStatus oldStatus = order.getStatus();
-        order.cancel(reason);
+        String note = cancelled.containsValue(ChargeCancellation.EM_PROCESSAMENTO)
+                ? reason + " (estorno pedido ao Pagar.me, ainda em processamento)" : reason;
+        order.cancel(note);
+        order.getPayments().stream()
+                .filter(p -> cancelled.get(p.getId()) == ChargeCancellation.ESTORNADA)
+                .forEach(OrderPayment::markAsRefunded);
 
         // Se estava pago ou com estoque reservado, devolver ao estoque
         if (oldStatus == OrderStatus.PAGO || oldStatus == OrderStatus.FATURADO_A_PRAZO) {
@@ -615,11 +803,13 @@ public class EcommerceService implements EcommerceUseCase {
     }
 
     @Override
-    @Transactional
     public Order generateOrderBoleto(UUID tenantId, UUID orderId, Integer dueDays, LocalDate dueDate) {
         Order order = getOrder(tenantId, orderId);
         if (order.getStatus() == OrderStatus.CANCELADO) {
             throw new BusinessException("Não é possível gerar boleto para pedido cancelado.");
+        }
+        if (order.getPaidAt() != null && order.getPayments().stream().noneMatch(p -> p.getStatus() == PaymentStatus.PENDENTE)) {
+            throw new BusinessException("Este pedido já está pago.");
         }
 
         LocalDate today = LocalDate.now();
@@ -630,59 +820,59 @@ public class EcommerceService implements EcommerceUseCase {
             int days = (dueDays != null && dueDays > 0) ? dueDays : 30;
             effectiveDueDate = today.plusDays(days);
         }
-        int effectiveDueDays = Math.max(1, (int) ChronoUnit.DAYS.between(today, effectiveDueDate));
-
-        PaymentTransactionResult txResult = pagarmeGateway.processBoleto(
-                tenantId,
-                order.getOrderNumber(),
-                order.getTotalAmount(),
-                effectiveDueDays,
-                order.getCustomerName(),
-                order.getCustomerEmail(),
-                order.getCustomerDocument()
-        );
-
-        OrderPayment targetPayment = order.getPayments().stream()
+        OrderPayment pending = order.getPayments().stream()
                 .filter(p -> p.getStatus() == PaymentStatus.PENDENTE)
                 .findFirst()
                 .orElse(null);
-
-        if (targetPayment != null) {
-            targetPayment.updateBoleto(
-                    txResult.boletoBarcode(),
-                    txResult.boletoUrl(),
-                    effectiveDueDate,
-                    txResult.gatewayTransactionId()
-            );
-        } else {
-            OrderPayment newPayment = new OrderPayment(
-                    UUID.randomUUID(),
-                    EcommercePaymentMethod.BOLETO,
-                    PaymentGateway.PAGARME,
-                    txResult.gatewayTransactionId(),
-                    PaymentStatus.PENDENTE,
-                    order.getTotalAmount(),
-                    1,
-                    null,
-                    null,
-                    txResult.boletoBarcode(),
-                    txResult.boletoUrl(),
-                    effectiveDueDate,
-                    null,
-                    null,
-                    Instant.now(),
-                    Instant.now(),
-                    null
-            );
-            order.addPayment(newPayment);
+        // Id estável para o mesmo boleto: repetir depois de uma falha não emite dois
+        UUID boletoId = UUID.nameUUIDFromBytes((order.getId() + "|" + effectiveDueDate + "|"
+                + (pending != null ? pending.getGatewayTransactionId() : "")).getBytes(StandardCharsets.UTF_8));
+        OrderPayment boleto = new OrderPayment(boletoId, EcommercePaymentMethod.FATURAMENTO_A_PRAZO, PaymentGateway.PAGARME, null,
+                PaymentStatus.PENDENTE, order.getTotalAmount(), 1, null, null, null, null, effectiveDueDate, null, null,
+                Instant.now(), Instant.now(), null);
+        pagarmeGateway.validate(order, boleto, null);
+        PaymentTransactionResult result = pagarmeGateway.charge(order, boleto, null);
+        if (result.status() == PaymentStatus.RECUSADO) {
+            throw new BusinessException(result.errorMessage());
         }
+        if (result.isUnconfirmed()) {
+            throw new BusinessException("O Pagar.me não respondeu a tempo. Tente gerar de novo com o mesmo vencimento: não sai boleto repetido.");
+        }
+
+        String oldChargeId = pending != null ? pending.getGatewayChargeId() : null;
+        Order saved = tx.execute(status -> saveBoleto(tenantId, orderId, pending != null ? pending.getId() : null, result, effectiveDueDate));
+        if (oldChargeId != null) {
+            try {
+                pagarmeGateway.cancelCharge(tenantId, oldChargeId); // senão o cliente poderia pagar as duas
+            } catch (BusinessException e) {
+                log.warn("Boleto novo do pedido {} emitido, mas a cobrança anterior {} segue aberta no Pagar.me: {}",
+                        order.getOrderNumber(), oldChargeId, e.getMessage());
+            }
+        }
+        return saved;
+    }
+
+    private Order saveBoleto(UUID tenantId, UUID orderId, UUID pendingId, PaymentTransactionResult result, LocalDate effectiveDueDate) {
+        Order order = findForUpdate(tenantId, orderId);
+        OrderPayment payment = order.getPayments().stream().filter(p -> p.getId().equals(pendingId)).findFirst().orElse(null);
+        if (order.getStatus() == OrderStatus.CANCELADO || (payment != null && payment.getStatus() != PaymentStatus.PENDENTE)) {
+            throw new BusinessException("O pedido foi pago ou cancelado enquanto o boleto era gerado. Cancele a cobrança "
+                    + result.gatewayChargeId() + " no painel do Pagar.me.");
+        }
+        if (payment == null) {
+            payment = new OrderPayment(UUID.randomUUID(), EcommercePaymentMethod.BOLETO, PaymentGateway.PAGARME, null,
+                    PaymentStatus.PENDENTE, order.getTotalAmount(), 1, null, null, null, null, null, null, null,
+                    Instant.now(), Instant.now(), null);
+            order.addPayment(payment);
+        }
+        payment.applyGatewayData(result);
 
         Order saved = orderRepository.save(order);
         if (auditUseCase != null) {
             auditUseCase.recordEvent("ORDER_BOLETO_GENERATED", "ORDER", saved.getId().toString(), Map.of(
                     "orderNumber", saved.getOrderNumber(),
                     "dueDate", effectiveDueDate.toString(),
-                    "dueDays", effectiveDueDays
+                    "dueDays", Math.max(1, (int) ChronoUnit.DAYS.between(LocalDate.now(), effectiveDueDate))
             ));
         }
         return saved;
