@@ -339,6 +339,21 @@ class PosServiceTest {
     }
 
     @Test
+    void refusedCancelTouchesNeitherStockNorDrawer() {
+        UUID saleId = UUID.randomUUID();
+        PosSale sale = cashSale(saleId, UUID.randomUUID(), "40.00", "40.00");
+        when(saleRepository.findById(saleId)).thenReturn(Optional.of(sale));
+        when(eventDayService.requireDayOpen(tenantId, companyId, sale.getCreatedAt()))
+                .thenThrow(new BusinessException("Este evento já foi finalizado"));
+
+        assertThrows(BusinessException.class, () -> posService.cancelSale(saleId, "Desistiu", cashierId));
+
+        assertEquals(SaleStatus.CONCLUIDA, sale.getStatus());
+        verify(saleRepository, never()).save(any());
+        verifyNoInteractions(stockRepository, movementRepository, shiftRepository);
+    }
+
+    @Test
     void editedSaleMovesTheMoneyBetweenPaymentMethods() {
         UUID saleId = UUID.randomUUID();
         UUID shiftId = UUID.randomUUID();

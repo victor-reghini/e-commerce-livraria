@@ -16,9 +16,19 @@ public interface SpringDataFairEventRepository extends JpaRepository<FairEventJp
     Optional<FairEventJpaEntity> findByTenantIdAndId(UUID tenantId, UUID id);
     Optional<FairEventJpaEntity> findByTenantIdAndCompanyId(UUID tenantId, UUID companyId);
 
+    /** Consulta o banco, e não o evento já carregado: depois de uma trava, vale o status de quem terminou antes. */
+    boolean existsByIdAndStatus(UUID id, String status);
+
     /** Trava compartilhada: várias vendas ao mesmo tempo, mas nenhuma durante um fechamento do dia. Vazio se a filial não é evento. */
     @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND company_id = :companyId FOR SHARE", nativeQuery = true)
     Optional<UUID> lockForSale(@Param("tenantId") UUID tenantId, @Param("companyId") UUID companyId);
+
+    /**
+     * Trava compartilhada: para mexer em estoque, vendas ou lançamentos do evento. Convive com as vendas, mas não com a finalização.
+     * Quem vai gravar a própria linha do evento usa {@link #lockForClosing}: subir de compartilhada para exclusiva daria deadlock.
+     */
+    @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND id = :eventId FOR SHARE", nativeQuery = true)
+    Optional<UUID> lockForChange(@Param("tenantId") UUID tenantId, @Param("eventId") UUID eventId);
 
     /** Trava exclusiva: espera as vendas em andamento terminarem e segura as próximas até o fim da transação. */
     @Query(value = "SELECT id FROM fair_events WHERE tenant_id = :tenantId AND id = :eventId FOR UPDATE", nativeQuery = true)
