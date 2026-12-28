@@ -14,6 +14,7 @@ import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
 import com.livraria.ecommerce.domain.model.ecommerce.TaxDocument;
 import com.livraria.ecommerce.domain.port.out.CorporateBudgetRepositoryPort;
+import com.livraria.ecommerce.domain.port.out.OrderNumberPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.CompanyJpaEntity;
 import com.livraria.ecommerce.infrastructure.adapters.out.persistence.entity.ProductJpaEntity;
@@ -40,6 +41,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -50,6 +52,7 @@ class CorporateBudgetServiceTest {
 
     @Mock private CorporateBudgetRepositoryPort budgetRepository;
     @Mock private OrderRepositoryPort orderRepository;
+    @Mock private OrderNumberPort orderNumbers;
     @Mock private SpringDataSkuRepository skuRepository;
     @Mock private SpringDataProductRepository productRepository;
     @Mock private SpringDataStockItemRepository stockItemRepository;
@@ -85,8 +88,9 @@ class CorporateBudgetServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(orderNumbers.next(any(), any())).thenAnswer(i -> i.getArgument(1) + "-20261228-00001");
         budgetService = new CorporateBudgetService(
-                budgetRepository, orderRepository, skuRepository, productRepository,
+                budgetRepository, orderRepository, orderNumbers, skuRepository, productRepository,
                 stockItemRepository, stockMovementRepository, companyRepository
         );
     }
@@ -109,6 +113,7 @@ class CorporateBudgetServiceTest {
 
         CorporateBudget budget = budgetService.createBudget(tenantId, request);
 
+        assertThat(budget.getBudgetNumber()).isEqualTo("ORC-20261228-00001");
         assertThat(budget.getCorporateName()).isEqualTo("Tech Corp");
         assertThat(budget.getCnpj()).isEqualTo("11222333000181");
         assertThat(budget.getTotalAmount()).isEqualByComparingTo(new BigDecimal("350.00"));
@@ -178,6 +183,7 @@ class CorporateBudgetServiceTest {
         when(budgetRepository.save(any(CorporateBudget.class))).thenAnswer(i -> i.getArgument(0));
 
         Order order = budgetService.invoiceBudget(tenantId, budgetId);
+        assertThat(order.getOrderNumber()).isEqualTo("PED-FAT-20261228-00001");
 
         assertThat(order.getStatus()).isEqualTo(OrderStatus.FATURADO_A_PRAZO);
         assertThat(stock.getQuantity()).isEqualTo(8); // Baixa no estoque

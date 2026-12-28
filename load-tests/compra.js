@@ -1,4 +1,4 @@
-// Muitos clientes comprando o mesmo livro ao mesmo tempo. CRIA produto, estoque e pedidos: só para banco descartável.
+// Muitos clientes comprando ao mesmo tempo, todos o mesmo livro ou divididos entre LIVROS títulos. CRIA produto, estoque e pedidos: só para banco descartável.
 import http from 'k6/http';
 import { check, fail } from 'k6';
 import { Counter } from 'k6/metrics';
@@ -7,7 +7,11 @@ const BASE = __ENV.BASE_URL || 'http://localhost:8080';
 const TENANT = __ENV.TENANT_ID || '00000000-0000-0000-0000-000000000001';
 const COMPANY = __ENV.COMPANY_ID || '00000000-0000-0000-0000-000000000500';
 const CLIENTES = Number(__ENV.CLIENTES || 200);
-const ESTOQUE = Number(__ENV.ESTOQUE || Math.floor(CLIENTES / 2));
+const LIVROS = Number(__ENV.LIVROS || 1);
+// Exemplares de cada livro
+const ESTOQUE = Number(__ENV.ESTOQUE || Math.floor(CLIENTES / LIVROS / 2));
+if (CLIENTES % LIVROS !== 0) throw new Error('CLIENTES precisa ser múltiplo de LIVROS');
+const POR_LIVRO = CLIENTES / LIVROS;
 
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(BASE)) {
   throw new Error('compra.js grava pedidos e só roda contra um ambiente local');
@@ -27,7 +31,7 @@ export const options = {
     },
   },
   thresholds: {
-    compras_concluidas: [`count==${Math.min(ESTOQUE, CLIENTES)}`],
+    compras_concluidas: [`count==${LIVROS * Math.min(ESTOQUE, POR_LIVRO)}`],
     compras_com_erro: ['count==0'],
     checks: ['rate==1'],
   },
@@ -49,19 +53,21 @@ export function setup() {
   const auth = { 'X-Tenant-ID': TENANT, Authorization: `Bearer ${login.json('accessToken')}` };
 
   const codigo = `CARGA${Date.now()}`;
-  const csv = `titulo,sku,preco,peso,estoque\nTeste de carga ${codigo},${codigo},50.00,300,${ESTOQUE}\n`;
+  const linhas = Array.from({ length: LIVROS }, (_, i) => `Teste de carga ${codigo} ${i},${codigo}-${i},50.00,300,${ESTOQUE}`);
+  const csv = `titulo,sku,preco,peso,estoque\n${linhas.join('\n')}\n`;
   const res = http.post(
     `${BASE}/api/v1/products/import?companyId=${COMPANY}`,
     { file: http.file(csv, 'carga.csv', 'text/csv') },
     { headers: auth }
   );
-  const busca = http.get(`${BASE}/api/v1/store/search?q=${codigo}&limit=1`, { headers: loja });
-  const produto = busca.status === 200 ? busca.json()[0] : null;
-  if (!produto) fail(`importação: ${res.status} ${res.body}`);
-  return { slug: produto.slug, skuId: produto.skus[0].id };
+  const busca = http.get(`${BASE}/api/v1/store/search?q=${codigo}&limit=${LIVROS}`, { headers: loja });
+  const produtos = busca.status === 200 ? busca.json() : [];
+  if (produtos.length !== LIVROS) fail(`importação: ${res.status} ${res.body}`);
+  return produtos.map((p) => ({ slug: p.slug, skuId: p.skus[0].id }));
 }
 
-export default function ({ skuId }) {
+export default function (livros) {
+  const { skuId } = livros[__VU % LIVROS];
   const sessionId = `carga-${__VU}-${Date.now()}`;
   const item = http.post(
     `${BASE}/api/v1/ecommerce/cart/items?sessionId=${sessionId}`,
@@ -101,9 +107,10 @@ export default function ({ skuId }) {
   }
 }
 
-export function teardown({ slug }) {
-  const res = http.get(`${BASE}/api/v1/store/products/${slug}`, { headers: loja });
-  const saldo = res.json('skus.0.availableStock');
-  console.log(`saldo final: ${saldo} (começou com ${ESTOQUE})`);
-  check(saldo, { 'saldo final certo': (s) => s === Math.max(0, ESTOQUE - CLIENTES) });
+export function teardown(livros) {
+  const saldos = livros.map(({ slug }) =>
+    http.get(`${BASE}/api/v1/store/products/${slug}`, { headers: loja }).json('skus.0.availableStock')
+  );
+  console.log(`saldo final somado: ${saldos.reduce((a, b) => a + b, 0)} (começou com ${LIVROS * ESTOQUE})`);
+  check(saldos, { 'saldo final certo': (s) => s.every((n) => n === Math.max(0, ESTOQUE - POR_LIVRO)) });
 }

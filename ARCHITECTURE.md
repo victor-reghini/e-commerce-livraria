@@ -1611,6 +1611,13 @@ Leitura de planilhas: `SpreadsheetReader` (extraído da importação do Catálog
 - `ProductPersistenceAdapter` e `SkuPersistenceAdapter` têm um único caminho para um ou vários registros. O saldo da lista vem de `CatalogUseCase.calculateAvailableStock(..., Collection<Sku>)`, que já soma os componentes dos kits.
 - **Sem cache, de propósito:** preço, promoção, saldo e desativação aparecem na hora. Se a vitrine voltar a pesar, o próximo passo é paginar na tela ou guardar a resposta por alguns segundos.
 
+### 5.4.14. Número de pedido e de orçamento (28/12/2026)
+- Formato `PREFIXO-AAAAMMDD-NNNNN`, com sequência por loja, prefixo (`PED`, `PED-FAT`, `PED-DOA`, `ORC`) e dia de Brasília. `OrderNumberPort` é o único lugar que gera número; o último usado fica em `order_numbering` (migration `V20`, com RLS).
+- **Sem buracos:** o número faz parte da transação do pedido. Se ela é desfeita, ele volta a ficar livre.
+- **Custo:** dois pedidos da mesma loja e do mesmo prefixo não são gravados ao mesmo tempo; um espera o outro confirmar. Uma instância local de 2 núcleos fez cerca de 45 compras por segundo. **Não chame serviço externo depois de pegar um número `PED`**: a loja inteira ficaria esperando. A aprovação de doação com boleto faz isso, mas só segura outras doações.
+- **Cinco dígitos** porque os números sorteados antes tinham quatro: a versão antiga e a nova podem rodar juntas sem coincidir.
+- O número mostra ao cliente quantos pedidos a loja teve no dia. Ele não dá acesso a nada: as consultas usam o id.
+
 ### 5.5. Backup e cópia offsite (modelo "pull")
 ```mermaid
 flowchart LR

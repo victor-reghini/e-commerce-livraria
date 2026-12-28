@@ -7,19 +7,21 @@ Cobertura: **446 testes unitários e de integração (0 falhas, 0 erros, 0 pulad
 
 ---
 
-## [Não lançado] - 2026-12-28 (Vitrine rápida e testes de carga)
+## [Não lançado] - 2026-12-28 (Vitrine rápida, número de pedido e testes de carga)
 
-> Sem migration. Não depende do frontend.
+> Migration `V20` (tabela nova, compatível com a versão anterior). Não depende do frontend.
 
 **Corrigido**
+- Número de pedido e de orçamento era sorteado (4 dígitos por dia) e podia repetir: a compra falhava com erro 500. Agora é a sequência da loja no dia, com 5 dígitos: `PED-20261228-00001`. Vale para `PED`, `PED-FAT`, `PED-DOA` e `ORC`; os números já criados não mudam.
 - A lista de livros da loja fazia cerca de 18 consultas ao banco por livro. Agora são cerca de 20 no total, qualquer que seja a quantidade. Com 366 livros, em teste local, caiu de 2 s para 0,1 s. A busca, a página do livro e a lista do Catálogo usam o mesmo caminho.
 - Variações e itens de kit saem sempre na ordem de cadastro. Antes, a ordem podia mudar depois de uma edição.
 
 **Novo**
-- `load-tests/`: roteiros k6 da navegação na loja, da compra disputada e das telas da equipe, com os resultados e as conclusões no `README.md` da pasta.
+- `load-tests/`: roteiros k6 da navegação na loja, da compra simultânea (um ou vários livros) e das telas da equipe, com os resultados e as conclusões no `README.md` da pasta.
 
 **Verificado**
 - 446 testes unitários, `smoke-api` e `smoke-pagamento`. Respostas da loja e do Catálogo iguais às da versão anterior em 1.276 produtos, incluindo kits, e-books, capas e autores; só mudou a ordem entre itens empatados.
+- 1.000 compras simultâneas de 50 livros: 1.000 pedidos, nenhum erro nem número repetido ou pulado.
 
 **Removido**
 - `dump.rdb`, cópia do Redis local incluída por engano. Arquivos `*.rdb` agora são ignorados.

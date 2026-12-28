@@ -814,7 +814,6 @@ Se o PIX continuar pendente aqui e pago no painel do Pagar.me, o webhook está e
 - CNPJ com letras não é aceito.
 - O despacho exige código de rastreio, inclusive em retirada no balcão e em pedido digital.
 - A lista de Pedidos não separa por filial.
-- O número do orçamento e do pedido usa 4 dígitos aleatórios por dia, como já era, e pode repetir em dias de muito movimento.
 - O PDV e os orçamentos ainda aceitam variação marcada para doação ou download gratuito, pelo preço cadastrado.
 - Solicitações de doação não avisam a equipe por e-mail; é preciso olhar a tela.
 
