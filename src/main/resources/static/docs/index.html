@@ -2602,7 +2602,7 @@ sequenceDiagram
                             <td><span class="method-badge method-get">GET</span></td>
                             <td class="endpoint-path">/api/v1/products/skus/{skuId}/download-ebook-url</td>
                             <td><span class="badge-auth">AUTENTICADO</span></td>
-                            <td>Gera link temporário de 15 minutos para download do e-book por cliente autorizado.</td>
+                            <td>Gera link temporário de 15 minutos para download do e-book por cliente autorizado. Em livro com vários arquivos, <code>s3Key</code> escolhe qual.</td>
                         </tr>
                         <!-- Importação em Lote -->
                         <tr>
@@ -3618,7 +3618,7 @@ systemctl --user stop ecommerce-vigia.timer     # pausar; "start" religa</code><
                 <li>Chamada pública sem a loja responde <code>400</code>; não existe loja padrão.</li>
                 <li>Cliente acessa só os próprios pedidos e e-books comprados. Orçamentos, notas, filiais e métricas são da equipe.</li>
                 <li>Preço de custo e produtos inativos só aparecem para quem gerencia o catálogo.</li>
-                <li>O e-book só é liberado depois do pagamento confirmado, inclusive quando faz parte de um kit.</li>
+                <li>O e-book só é liberado depois do pagamento confirmado, inclusive quando faz parte de um kit. Livro dividido em vários arquivos: a compra libera todos (ADMIN.md §16.7).</li>
                 <li>Ao criar uma rota nova, declare <code>@PreAuthorize</code>: o teste <code>ApiPermissionsTest</code> falha se faltar.</li>
             </ul>
 

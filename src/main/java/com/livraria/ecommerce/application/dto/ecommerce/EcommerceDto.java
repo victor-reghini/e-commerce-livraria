@@ -1,11 +1,15 @@
 package com.livraria.ecommerce.application.dto.ecommerce;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.livraria.ecommerce.domain.model.company.Municipality;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderType;
 import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingCarrier;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -88,7 +92,15 @@ public class EcommerceDto {
 
             @NotBlank(message = "CEP é obrigatório")
             String zipCode
-    ) {}
+    ) {
+        /** A nota fiscal exige o código do IBGE; com a cidade errada, o pedido pago ficaria sem nota. */
+        @JsonIgnore
+        @AssertTrue(message = "Cidade não encontrada nesse estado. Confira o nome da cidade e a sigla do estado.")
+        public boolean isCityInState() {
+            return city == null || city.isBlank() || state == null || state.isBlank()
+                    || Municipality.find(city, state).isPresent();
+        }
+    }
 
     public record CheckoutRequest(
             String sessionId,
@@ -105,6 +117,7 @@ public class EcommerceDto {
             String customerPhone,
 
             @NotNull(message = "Endereço de entrega é obrigatório")
+            @Valid
             ShippingAddressDto shippingAddress,
 
             @NotNull(message = "Transportadora é obrigatória")

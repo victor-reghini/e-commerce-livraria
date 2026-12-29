@@ -1,6 +1,7 @@
 package com.livraria.ecommerce.infrastructure.adapters.in.web;
 
 import tools.jackson.databind.ObjectMapper;
+import com.livraria.ecommerce.infrastructure.adapters.in.web.exception.GlobalExceptionHandler;
 import com.livraria.ecommerce.application.dto.ecommerce.EcommerceDto;
 import com.livraria.ecommerce.domain.model.ecommerce.Cart;
 import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
@@ -28,6 +29,7 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -55,7 +57,7 @@ class EcommerceControllerTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(ecommerceController).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(ecommerceController).setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 
     @Test
@@ -148,14 +150,14 @@ class EcommerceControllerTest {
     @DisplayName("POST /api/v1/ecommerce/checkout - Deve realizar checkout e criar pedido")
     void shouldCheckout() throws Exception {
         OrderItem item = new OrderItem(UUID.randomUUID(), skuId, "SKU-1", "Livro", 1, new BigDecimal("80.00"), BigDecimal.ZERO, new BigDecimal("80.00"), "49019900", "5102");
-        ShippingAddress addr = new ShippingAddress("Rua Teste", "123", null, "Bairro", "SP", "SP", "01001-000");
+        ShippingAddress addr = new ShippingAddress("Rua Teste", "123", null, "Bairro", "São Paulo", "SP", "01001-000");
         Order order = Order.create(tenantId, "PED-20261112-0001", null, "Comprador", "comprador@email.com",
                 "12345678900", null, UUID.randomUUID(), BigDecimal.ZERO, new BigDecimal("20.00"),
                 ShippingCarrier.CORREIOS, ShippingService.SEDEX, addr, List.of(item), null);
 
         when(ecommerceUseCase.checkout(eq(tenantId), any(), any())).thenReturn(order);
 
-        EcommerceDto.ShippingAddressDto addrDto = new EcommerceDto.ShippingAddressDto("Rua Teste", "123", null, "Bairro", "SP", "SP", "01001-000");
+        EcommerceDto.ShippingAddressDto addrDto = new EcommerceDto.ShippingAddressDto("Rua Teste", "123", null, "Bairro", "São Paulo", "SP", "01001-000");
         EcommerceDto.CheckoutRequest req = new EcommerceDto.CheckoutRequest(
                 "sess_1", "Comprador", "comprador@email.com", "123.456.789-00",
                 null, addrDto, ShippingCarrier.CORREIOS, ShippingService.SEDEX,
@@ -168,6 +170,23 @@ class EcommerceControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderNumber").value("PED-20261112-0001"))
                 .andExpect(jsonPath("$.totalAmount").value(100.00));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/ecommerce/checkout - Cidade que não existe no estado é recusada antes da compra")
+    void shouldRejectUnknownCity() throws Exception {
+        EcommerceDto.CheckoutRequest req = new EcommerceDto.CheckoutRequest(
+                "sess_1", "Comprador", "comprador@email.com", "123.456.789-00", null,
+                new EcommerceDto.ShippingAddressDto("Rua Teste", "123", null, "Bairro", "Tauá", "PR", "87000-000"),
+                ShippingCarrier.CORREIOS, ShippingService.SEDEX, EcommercePaymentMethod.PIX, 1, null, null, null);
+
+        mockMvc.perform(post("/api/v1/ecommerce/checkout")
+                        .header("X-Tenant-ID", tenantId.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.validationErrors['shippingAddress.cityInState']").exists());
+        verifyNoInteractions(ecommerceUseCase);
     }
 
     @Test

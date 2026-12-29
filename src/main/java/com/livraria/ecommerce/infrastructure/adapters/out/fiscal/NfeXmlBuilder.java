@@ -6,7 +6,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Component
 public class NfeXmlBuilder {
@@ -39,6 +42,9 @@ public class NfeXmlBuilder {
             String zipCode
     ) {}
 
+    /** @param code tabela da SEFAZ (01 dinheiro, 03 crédito, 04 débito, 15 boleto, 17 PIX, 90 sem pagamento, 99 outros). */
+    public record FiscalPayment(String code, BigDecimal amount, boolean onTerm, String description) {}
+
     public String buildNfeXml(
             String accessKey,
             String model, // "55" or "65"
@@ -53,7 +59,7 @@ public class NfeXmlBuilder {
             BigDecimal shippingAmount,
             BigDecimal totalDiscount,
             BigDecimal totalAmount,
-            String paymentMethodCode
+            List<FiscalPayment> payments
     ) {
         StringBuilder xml = new StringBuilder(4096);
         xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -62,6 +68,7 @@ public class NfeXmlBuilder {
 
         // 1. Identificação da NF-e (ide)
         String ufCode = accessKey.substring(0, 2);
+        boolean interstate = recipient != null && recipient.state() != null && !recipient.state().equalsIgnoreCase(emitter.state());
         String cnf = accessKey.substring(35, 43);
         int cDV = Character.getNumericValue(accessKey.charAt(43));
         String dhEmi = OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
@@ -75,8 +82,8 @@ public class NfeXmlBuilder {
         xml.append("      <nNF>").append(invoiceNumber).append("</nNF>\n");
         xml.append("      <dhEmi>").append(dhEmi).append("</dhEmi>\n");
         xml.append("      <tpNF>1</tpNF>\n"); // 1 = Saída
-        xml.append("      <idDest>1</idDest>\n"); // 1 = Operação interna
-        xml.append("      <cMunFG>").append(emitter.cityCode() != null ? emitter.cityCode() : "3550308").append("</cMunFG>\n");
+        xml.append("      <idDest>").append(interstate ? "2" : "1").append("</idDest>\n"); // 1 = Dentro do estado, 2 = Interestadual
+        xml.append("      <cMunFG>").append(emitter.cityCode()).append("</cMunFG>\n");
         xml.append("      <tpImp>").append("55".equals(model) ? "1" : "4").append("</tpImp>\n"); // 1 = Retrato, 4 = NFC-e
         xml.append("      <tpEmis>").append(emissionType).append("</tpEmis>\n");
         xml.append("      <cDV>").append(cDV).append("</cDV>\n");
@@ -104,10 +111,10 @@ public class NfeXmlBuilder {
             xml.append("        <xCpl>").append(escapeXml(emitter.complement())).append("</xCpl>\n");
         }
         xml.append("        <xBairro>").append(escapeXml(emitter.neighborhood())).append("</xBairro>\n");
-        xml.append("        <cMun>").append(emitter.cityCode() != null ? emitter.cityCode() : "3550308").append("</cMun>\n");
+        xml.append("        <cMun>").append(emitter.cityCode()).append("</cMun>\n");
         xml.append("        <xMun>").append(escapeXml(emitter.city())).append("</xMun>\n");
         xml.append("        <UF>").append(emitter.state()).append("</UF>\n");
-        xml.append("        <CEP>").append(emitter.zipCode() != null ? emitter.zipCode().replaceAll("\\D", "") : "01310100").append("</CEP>\n");
+        xml.append("        <CEP>").append(digits(emitter.zipCode())).append("</CEP>\n");
         xml.append("        <cPais>1058</cPais>\n");
         xml.append("        <xPais>BRASIL</xPais>\n");
         xml.append("      </enderEmit>\n");
@@ -130,10 +137,10 @@ public class NfeXmlBuilder {
                 xml.append("        <xLgr>").append(escapeXml(recipient.street())).append("</xLgr>\n");
                 xml.append("        <nro>").append(escapeXml(recipient.number() != null ? recipient.number() : "S/N")).append("</nro>\n");
                 xml.append("        <xBairro>").append(escapeXml(recipient.neighborhood() != null ? recipient.neighborhood() : "CENTRO")).append("</xBairro>\n");
-                xml.append("        <cMun>").append(recipient.cityCode() != null ? recipient.cityCode() : "3550308").append("</cMun>\n");
-                xml.append("        <xMun>").append(escapeXml(recipient.city() != null ? recipient.city() : "SAO PAULO")).append("</xMun>\n");
-                xml.append("        <UF>").append(recipient.state() != null ? recipient.state() : "SP").append("</UF>\n");
-                xml.append("        <CEP>").append(recipient.zipCode() != null ? recipient.zipCode().replaceAll("\\D", "") : "01001000").append("</CEP>\n");
+                xml.append("        <cMun>").append(recipient.cityCode()).append("</cMun>\n");
+                xml.append("        <xMun>").append(escapeXml(recipient.city())).append("</xMun>\n");
+                xml.append("        <UF>").append(recipient.state()).append("</UF>\n");
+                xml.append("        <CEP>").append(digits(recipient.zipCode())).append("</CEP>\n");
                 xml.append("        <cPais>1058</cPais>\n");
                 xml.append("        <xPais>BRASIL</xPais>\n");
                 xml.append("      </enderDest>\n");
@@ -145,7 +152,12 @@ public class NfeXmlBuilder {
         // 4. Detalhamento de Produtos e Serviços (det)
         BigDecimal totalProd = BigDecimal.ZERO;
         int itemIndex = 1;
+        BigDecimal frete = shippingAmount != null ? shippingAmount : BigDecimal.ZERO;
+        List<BigDecimal> discountShares = shareByItem(totalDiscount, items);
+        List<BigDecimal> shippingShares = shareByItem(frete, items);
+        BigDecimal desc = BigDecimal.ZERO;
         for (FiscalItem item : items) {
+            int position = itemIndex - 1;
             BigDecimal itemTotal = item.unitPrice().multiply(BigDecimal.valueOf(item.quantity())).setScale(2, RoundingMode.HALF_UP);
             totalProd = totalProd.add(itemTotal);
 
@@ -155,17 +167,24 @@ public class NfeXmlBuilder {
             xml.append("        <cEAN>").append(item.ean() != null && !item.ean().isBlank() ? item.ean() : "SEM GTIN").append("</cEAN>\n");
             xml.append("        <xProd>").append(escapeXml(item.description())).append("</xProd>\n");
             xml.append("        <NCM>").append(item.ncm() != null ? item.ncm().replaceAll("\\D", "") : "49019900").append("</NCM>\n"); // NCM 49019900 = Livros
-            xml.append("        <CFOP>").append(item.cfop() != null ? item.cfop() : ("55".equals(model) ? "5102" : "5102")).append("</CFOP>\n");
+            xml.append("        <CFOP>").append(cfopFor(item.cfop(), interstate)).append("</CFOP>\n");
             xml.append("        <uCom>").append(item.unit() != null ? item.unit() : "UN").append("</uCom>\n");
-            xml.append("        <qCom>").append(String.format("%.4f", (double) item.quantity())).append("</qCom>\n");
-            xml.append("        <vUnCom>").append(String.format("%.4f", item.unitPrice().doubleValue())).append("</vUnCom>\n");
-            xml.append("        <vProd>").append(String.format("%.2f", itemTotal.doubleValue())).append("</vProd>\n");
+            xml.append("        <qCom>").append(String.format(Locale.ROOT, "%.4f", (double) item.quantity())).append("</qCom>\n");
+            xml.append("        <vUnCom>").append(String.format(Locale.ROOT, "%.4f", item.unitPrice().doubleValue())).append("</vUnCom>\n");
+            xml.append("        <vProd>").append(String.format(Locale.ROOT, "%.2f", itemTotal.doubleValue())).append("</vProd>\n");
             xml.append("        <cEANTrib>").append(item.ean() != null && !item.ean().isBlank() ? item.ean() : "SEM GTIN").append("</cEANTrib>\n");
             xml.append("        <uTrib>").append(item.unit() != null ? item.unit() : "UN").append("</uTrib>\n");
-            xml.append("        <qTrib>").append(String.format("%.4f", (double) item.quantity())).append("</qTrib>\n");
-            xml.append("        <vUnTrib>").append(String.format("%.4f", item.unitPrice().doubleValue())).append("</vUnTrib>\n");
-            if (item.discount() != null && item.discount().compareTo(BigDecimal.ZERO) > 0) {
-                xml.append("        <vDesc>").append(String.format("%.2f", item.discount().doubleValue())).append("</vDesc>\n");
+            xml.append("        <qTrib>").append(String.format(Locale.ROOT, "%.4f", (double) item.quantity())).append("</qTrib>\n");
+            xml.append("        <vUnTrib>").append(String.format(Locale.ROOT, "%.4f", item.unitPrice().doubleValue())).append("</vUnTrib>\n");
+            // O total da nota precisa ser a soma dos itens: frete e desconto do pedido são divididos entre eles
+            BigDecimal itemShipping = shippingShares.get(position);
+            if (itemShipping.signum() > 0) {
+                xml.append("        <vFrete>").append(itemShipping).append("</vFrete>\n");
+            }
+            BigDecimal itemDiscount = discountOf(item).add(discountShares.get(position));
+            desc = desc.add(itemDiscount);
+            if (itemDiscount.signum() > 0) {
+                xml.append("        <vDesc>").append(itemDiscount).append("</vDesc>\n");
             }
             xml.append("        <indTot>1</indTot>\n");
             xml.append("      </prod>\n");
@@ -193,8 +212,6 @@ public class NfeXmlBuilder {
         }
 
         // 5. Totalizadores (total)
-        BigDecimal frete = shippingAmount != null ? shippingAmount : BigDecimal.ZERO;
-        BigDecimal desc = totalDiscount != null ? totalDiscount : BigDecimal.ZERO;
         BigDecimal finalTotal = totalAmount != null ? totalAmount : totalProd.add(frete).subtract(desc);
 
         xml.append("    <total>\n");
@@ -210,17 +227,17 @@ public class NfeXmlBuilder {
         xml.append("        <vST>0.00</vST>\n");
         xml.append("        <vFCPST>0.00</vFCPST>\n");
         xml.append("        <vFCPSTRet>0.00</vFCPSTRet>\n");
-        xml.append("        <vProd>").append(String.format("%.2f", totalProd.doubleValue())).append("</vProd>\n");
-        xml.append("        <vFrete>").append(String.format("%.2f", frete.doubleValue())).append("</vFrete>\n");
+        xml.append("        <vProd>").append(String.format(Locale.ROOT, "%.2f", totalProd.doubleValue())).append("</vProd>\n");
+        xml.append("        <vFrete>").append(String.format(Locale.ROOT, "%.2f", frete.doubleValue())).append("</vFrete>\n");
         xml.append("        <vSeg>0.00</vSeg>\n");
-        xml.append("        <vDesc>").append(String.format("%.2f", desc.doubleValue())).append("</vDesc>\n");
+        xml.append("        <vDesc>").append(String.format(Locale.ROOT, "%.2f", desc.doubleValue())).append("</vDesc>\n");
         xml.append("        <vII>0.00</vII>\n");
         xml.append("        <vIPI>0.00</vIPI>\n");
         xml.append("        <vIPIDevol>0.00</vIPIDevol>\n");
         xml.append("        <vPIS>0.00</vPIS>\n");
         xml.append("        <vCOFINS>0.00</vCOFINS>\n");
         xml.append("        <vOutro>0.00</vOutro>\n");
-        xml.append("        <vNF>").append(String.format("%.2f", finalTotal.doubleValue())).append("</vNF>\n");
+        xml.append("        <vNF>").append(String.format(Locale.ROOT, "%.2f", finalTotal.doubleValue())).append("</vNF>\n");
         xml.append("      </ICMSTot>\n");
         xml.append("    </total>\n");
 
@@ -230,13 +247,20 @@ public class NfeXmlBuilder {
         xml.append("    </transp>\n");
 
         // 7. Pagamento (pag)
-        String tPag = paymentMethodCode != null ? paymentMethodCode : "01"; // 01 Dinheiro, 03 CC, 15 Boleto, 17 PIX
         xml.append("    <pag>\n");
-        xml.append("      <detPag>\n");
-        xml.append("        <indPag>0</indPag>\n"); // 0 = Pagamento à Vista
-        xml.append("        <tPag>").append(tPag).append("</tPag>\n");
-        xml.append("        <vPag>").append(String.format("%.2f", finalTotal.doubleValue())).append("</vPag>\n");
-        xml.append("      </detPag>\n");
+        for (FiscalPayment payment : payments) {
+            xml.append("      <detPag>\n");
+            xml.append("        <indPag>").append(payment.onTerm() ? "1" : "0").append("</indPag>\n"); // 0 = À vista, 1 = A prazo
+            xml.append("        <tPag>").append(payment.code()).append("</tPag>\n");
+            if (payment.description() != null) {
+                xml.append("        <xPag>").append(escapeXml(payment.description())).append("</xPag>\n");
+            }
+            xml.append("        <vPag>").append(payment.amount().setScale(2, RoundingMode.HALF_UP)).append("</vPag>\n");
+            if (Set.of("03", "04").contains(payment.code())) {
+                xml.append("        <card><tpIntegra>2</tpIntegra></card>\n"); // 2 = Maquininha ou gateway fora do emissor
+            }
+            xml.append("      </detPag>\n");
+        }
         xml.append("    </pag>\n");
 
         // 8. Informações Adicionais (infAdic)
@@ -281,6 +305,50 @@ public class NfeXmlBuilder {
                 "    </infProt>\n" +
                 "  </protNFe>\n" +
                 "</nfeProc>";
+    }
+
+    /** Venda para outro estado troca o CFOP: 6108 e 6107 são as vendas a quem não é contribuinte. */
+    private static String cfopFor(String cfop, boolean interstate) {
+        String code = cfop == null || cfop.isBlank() ? "5102" : digits(cfop);
+        if (!interstate || !code.startsWith("5")) {
+            return code;
+        }
+        return switch (code) {
+            case "5102" -> "6108";
+            case "5101" -> "6107";
+            default -> "6" + code.substring(1);
+        };
+    }
+
+    /** Divide o valor na proporção de cada item; os centavos que sobram do arredondamento não se perdem. */
+    private static List<BigDecimal> shareByItem(BigDecimal amount, List<FiscalItem> items) {
+        BigDecimal total = amount != null ? amount : BigDecimal.ZERO;
+        BigDecimal base = items.stream().map(NfeXmlBuilder::netOf).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<BigDecimal> shares = new ArrayList<>();
+        BigDecimal covered = BigDecimal.ZERO;
+        BigDecimal distributed = BigDecimal.ZERO;
+        for (FiscalItem item : items) {
+            covered = covered.add(netOf(item));
+            // Itens sem valor (doação): tudo no primeiro
+            BigDecimal upToHere = base.signum() > 0
+                    ? total.multiply(covered).divide(base, 2, RoundingMode.HALF_UP)
+                    : total.setScale(2, RoundingMode.HALF_UP);
+            shares.add(upToHere.subtract(distributed));
+            distributed = upToHere;
+        }
+        return shares;
+    }
+
+    private static BigDecimal netOf(FiscalItem item) {
+        return item.unitPrice().multiply(BigDecimal.valueOf(item.quantity())).subtract(discountOf(item));
+    }
+
+    private static BigDecimal discountOf(FiscalItem item) {
+        return item.discount() != null ? item.discount().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+    }
+
+    private static String digits(String value) {
+        return value != null ? value.replaceAll("\\D", "") : "";
     }
 
     private String escapeXml(String input) {

@@ -1667,6 +1667,8 @@ de dentro do cluster: o Ingress público expõe apenas os dois buckets.
 | Backup offsite no **servidor de casa** (pull) | independência do VPS e do Mac; custo zero |
 | Vigia externo no `nuctuc-server`, em shell + systemd, sem serviço de terceiros | custo zero e sem dependência do VPS; o `home-server` passa semanas desligado e tem RAM defeituosa. Aviso só após 3 falhas seguidas, para não alarmar por oscilação |
 | Painel de Operações só reinicia o **backend** | é o único módulo com mais de uma instância; os outros sairiam do ar. Uma `ValidatingAdmissionPolicy` impede que a conta do painel mude qualquer outra coisa |
+| Livro em capítulos é **um só livro com vários arquivos** | não se vende capítulo separado; a compra libera todos os arquivos da variação |
+| Nota de evento sai pela **matriz** | o evento não tem CNPJ; a numeração também é a da matriz, porque pertence ao CNPJ |
 | Alertas: Telegram agora, app próprio depois | rapidez; viabilidade e opções em `DESIGN-SSO-E-ALERTAS.md` |
 | Pagamento simulado **ligado por padrão** para loja sem chave | a loja de hoje é de testes; `APP_PAYMENTS_SIMULATED=false` desliga antes de vender de verdade |
 | Trava de inadimplência vale também para boleto a prazo **ainda não vencido** | regra pedida: novo pedido só depois da quitação; o financeiro libera caso a caso, com motivo |

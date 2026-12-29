@@ -200,7 +200,7 @@ class EcommerceControllerOrderScopeTest {
                                 {"sessionId":"s1","customerId":"%s","customerName":"C","customerEmail":"c@x.com",
                                  "customerDocument":"12345678900","shippingCarrier":"CORREIOS","shippingService":"SEDEX",
                                  "paymentMethod":"PIX","shippingAddress":{"street":"R","number":"1","neighborhood":"B",
-                                 "city":"C","state":"SP","zipCode":"01001000"}}""".formatted(UUID.randomUUID())))
+                                 "city":"Santos","state":"SP","zipCode":"01001000"}}""".formatted(UUID.randomUUID())))
                 .andExpect(status().isCreated());
     }
 }

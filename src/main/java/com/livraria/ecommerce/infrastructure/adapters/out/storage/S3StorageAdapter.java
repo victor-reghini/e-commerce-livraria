@@ -4,6 +4,7 @@ import com.livraria.ecommerce.domain.exception.BusinessException;
 import com.livraria.ecommerce.domain.port.out.StoragePort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.ContentDisposition;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -19,6 +20,7 @@ import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignReques
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 @Component
@@ -73,9 +75,12 @@ public class S3StorageAdapter implements StoragePort {
     @Override
     public String generatePresignedDownloadUrl(String bucket, String key, Duration duration) {
         try {
+            // Baixa com o nome do arquivo, sem o identificador do envio, em vez de abrir no lugar da loja
+            String fileName = key.substring(key.lastIndexOf('/') + 1).replaceFirst("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-", "");
             GetObjectRequest getObjectRequest = GetObjectRequest.builder()
                     .bucket(bucket)
                     .key(key)
+                    .responseContentDisposition(ContentDisposition.attachment().filename(fileName, StandardCharsets.UTF_8).build().toString())
                     .build();
 
             GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()

@@ -3,11 +3,28 @@
 Registro detalhado das entregas, evolução do projeto e roadmap de sprints da **Plataforma de E-commerce, PDV e Gestão Multi-Tenant**.
 
 Status Atual: **Backend Fase 1 Concluído (100% dos testes e regras de negócio homologados)**
-Cobertura: **448 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
+Cobertura: **461 testes unitários e de integração (0 falhas, 0 erros, 0 pulados)** + smoke de API no CI
 
 ---
 
-## [Não lançado] - 2026-12-28 (Painel de Operações e estudo da nota fiscal)
+## [Não lançado] - 2026-12-29 (Dados da nota fiscal e livro em vários arquivos)
+
+> Sem migration. Publique antes do frontend. A nota fiscal continua simulada (`deploy/docs/NOTA-FISCAL.md`).
+
+**Corrigido (nota fiscal)**
+- Cidade do cliente, venda para outro estado, formas de pagamento, ISBN e NCM saem com os dados reais, não com valores fixos.
+- Venda de evento usa o CNPJ e a numeração da matriz, também no recibo. Antes, saía um CNPJ de exemplo.
+- Frete e desconto do pedido são divididos entre os itens; antes, a soma dos itens não batia com o total da nota.
+
+**Corrigido (compra)**
+- O endereço não era conferido no fechamento da compra. Campo vazio ou cidade que não existe no estado agora responde 422. A cidade também é conferida na doação e no orçamento.
+
+**Alterado (livro digital)**
+- O arquivo baixa com o nome original, em vez de abrir no lugar da loja.
+
+---
+
+## [2026-12-28] (Painel de Operações e estudo da nota fiscal)
 
 > Sem migration e sem mudança na API da loja. Não depende do frontend.
 

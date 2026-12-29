@@ -875,3 +875,12 @@ O fechamento não altera o estoque: se um livro sumiu, registre o extravio na ab
 - **Fiscal → Emissão Manual** lista todos os pedidos sem nota ativa, inclusive os antigos. **Selecionar página** marca só a página visível; a seleção continua ao mudar de página, para emitir tudo em um lote.
 - **Nota cancelada:** o pedido volta para a lista de pendentes. Emitir de novo gera outra nota, com outro número.
 - Um traço ("-") no lugar de um total quer dizer que a consulta falhou, não que o valor é zero. Clique em **Tentar novamente**.
+
+### 16.7 Livro digital em vários arquivos
+
+O livro é vendido inteiro, mesmo quando está dividido em capítulos. Em **Admin → Catálogo → editar o produto**, na variação digital:
+
+1. Selecione todos os arquivos de uma vez em **Enviar E-book**. Eles entram na ordem do nome: use `01 - Introdução.pdf`,
+   `02 - Capítulo 1.pdf` e assim por diante.
+2. Para acrescentar um capítulo depois, use **Adicionar Arquivo(s)**: ele vai para o fim da lista.
+3. Quem comprou vê **Baixar (N arquivos)** na conta e baixa cada um. No download gratuito, o botão fica na página do livro.

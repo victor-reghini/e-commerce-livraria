@@ -68,7 +68,7 @@ class NfeXmlBuilderTest {
                 new BigDecimal("15.00"),
                 BigDecimal.ZERO,
                 new BigDecimal("114.80"),
-                "17"
+                List.of(new NfeXmlBuilder.FiscalPayment("17", new BigDecimal("114.80"), false, null))
         );
 
         assertNotNull(xml);

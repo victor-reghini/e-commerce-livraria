@@ -63,6 +63,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 @Service
 @Transactional
@@ -325,12 +326,7 @@ public class PosService implements PosUseCase {
         // 5. Geração da Venda e NFC-e
         String saleNumber = "VD-" + System.currentTimeMillis() % 1000000 + "-" + SALE_SEQ.incrementAndGet();
         long numericSaleNum = System.currentTimeMillis() % 1000000L;
-        String cleanCnpj = (company.getCnpj() != null && !company.getCnpj().isBlank())
-                ? company.getCnpj().replaceAll("\\D", "")
-                : "12345678000195";
-        if (cleanCnpj.isBlank()) {
-            cleanCnpj = "12345678000195";
-        }
+        String cleanCnpj = issuerCnpj(company).map(c -> c.replaceAll("\\D", "")).orElse(null);
         String accessKey = NfceGenerator.generateAccessKey(cleanCnpj, 1, numericSaleNum, false);
 
         PosSale sale = new PosSale(
@@ -657,6 +653,15 @@ public class PosService implements PosUseCase {
                 List.copyOf(failureReasons));
     }
 
+    /** Evento não tem CNPJ próprio: vende em nome da matriz. */
+    private Optional<String> issuerCnpj(CompanyJpaEntity company) {
+        return Stream.concat(Stream.of(company), companyRepository.findAllByTenantId(company.getTenantId()).stream()
+                        .filter(CompanyJpaEntity::isHeadquarters))
+                .map(CompanyJpaEntity::getCnpj)
+                .filter(cnpj -> cnpj != null && !cnpj.isBlank())
+                .findFirst();
+    }
+
     @Override
     @Transactional(readOnly = true)
     public PosDto.ThermalReceiptResponse getThermalReceipt(UUID saleId) {
@@ -669,9 +674,7 @@ public class PosService implements PosUseCase {
                         ? company.getTradeName()
                         : company.getName())
                 : "Livraria & Editora";
-        String compCnpj = (company != null && company.getCnpj() != null && !company.getCnpj().isBlank())
-                ? company.getCnpj()
-                : "00.000.000/0001-00";
+        String compCnpj = Optional.ofNullable(company).flatMap(this::issuerCnpj).orElse("00.000.000/0001-00");
         String operatorName = sale.getCreatedBy() != null
                 ? userRepository.findById(sale.getCreatedBy()).map(UserJpaEntity::getName).orElse("Operador")
                 : "Operador";

@@ -2,11 +2,16 @@ package com.livraria.ecommerce.application;
 
 import com.livraria.ecommerce.application.service.FiscalService;
 import com.livraria.ecommerce.application.service.ObservabilityMetricsService;
+import com.livraria.ecommerce.domain.exception.BusinessException;
+import com.livraria.ecommerce.domain.model.catalog.Sku;
 import com.livraria.ecommerce.domain.model.company.Address;
 import com.livraria.ecommerce.domain.model.company.Company;
+import com.livraria.ecommerce.domain.model.ecommerce.EcommercePaymentMethod;
 import com.livraria.ecommerce.domain.model.ecommerce.Order;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderItem;
+import com.livraria.ecommerce.domain.model.ecommerce.OrderPayment;
 import com.livraria.ecommerce.domain.model.ecommerce.OrderStatus;
+import com.livraria.ecommerce.domain.model.ecommerce.PaymentStatus;
 import com.livraria.ecommerce.domain.model.ecommerce.ShippingAddress;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalCancellationResult;
 import com.livraria.ecommerce.domain.model.fiscal.FiscalInvoice;
@@ -26,6 +31,7 @@ import com.livraria.ecommerce.domain.port.out.FiscalRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.OrderRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.PosSaleRepositoryPort;
 import com.livraria.ecommerce.domain.port.out.SefazGatewayPort;
+import com.livraria.ecommerce.domain.port.out.SkuRepositoryPort;
 import com.livraria.ecommerce.infrastructure.adapters.out.fiscal.DanfeHtmlGenerator;
 import com.livraria.ecommerce.infrastructure.adapters.out.fiscal.NfeXmlBuilder;
 import com.livraria.ecommerce.infrastructure.adapters.out.fiscal.SefazAccessKeyGenerator;
@@ -35,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -69,6 +76,9 @@ class FiscalServiceTest {
     private CompanyRepositoryPort companyRepository;
 
     @Mock
+    private SkuRepositoryPort skuRepository;
+
+    @Mock
     private AuditUseCase auditUseCase;
 
     @Mock
@@ -97,6 +107,7 @@ class FiscalServiceTest {
                 orderRepository,
                 posSaleRepository,
                 companyRepository,
+                skuRepository,
                 auditUseCase,
                 metricsService
         );
@@ -297,7 +308,8 @@ class FiscalServiceTest {
 
         Company company = Company.create(
                 tenantId, "MATRIZ", "Livraria", "Livraria", "12.345.678/0001-90",
-                "123", null, null, true, null
+                "123", null, null, true,
+                new Address("Av. Paulista", "1000", null, "Bela Vista", "São Paulo", "SP", "01310100")
         );
 
         when(posSaleRepository.findById(saleId)).thenReturn(Optional.of(sale));
@@ -314,6 +326,115 @@ class FiscalServiceTest {
         assertEquals(FiscalStatus.CONTINGENCIA, invoice.getStatus());
         assertEquals(NfceStatus.CONTINGENCIA_OFFLINE, sale.getNfceStatus());
         verify(metricsService).recordInvoiceEmitted("65", "CONTINGENCIA");
+    }
+
+    @Test
+    @DisplayName("Venda para outro estado leva a cidade do cliente, CFOP 6108, ISBN, a forma paga e o frete dividido entre os itens")
+    void interstateOrderUsesRealData() {
+        UUID bookId = UUID.randomUUID();
+        OrderItem book = new OrderItem(null, bookId, "LIV-01", "Livro A", 2, new BigDecimal("50.00"),
+                BigDecimal.ZERO, null, "4901.99.00", "5102");
+        OrderItem other = new OrderItem(null, UUID.randomUUID(), "LIV-02", "Livro B", 1, new BigDecimal("33.33"),
+                new BigDecimal("3.33"), null, "4901.99.00", null);
+        Order order = paidOrder("Manaus", "AM", List.of(book, other), List.of(
+                payment(EcommercePaymentMethod.PIX, PaymentStatus.CANCELADO),
+                payment(EcommercePaymentMethod.CREDIT_CARD, PaymentStatus.PAGO)));
+        when(companyRepository.findById(companyId)).thenReturn(Optional.of(headquarters()));
+        when(skuRepository.findAllByIds(anyList())).thenReturn(List.of(sku(bookId, "9788535914849", "4901.99.00")));
+
+        fiscalService.emitNfeForOrder(order.getId(), 1);
+
+        String xml = sentXml("55");
+        assertContains(xml, "<idDest>2</idDest>", "<cMun>1302603</cMun>", "<xMun>Manaus</xMun>", "<CFOP>6108</CFOP>",
+                "<cEAN>9788535914849</cEAN>", "<cEAN>SEM GTIN</cEAN>", "<tPag>03</tPag>", "<vPag>135.00</vPag>",
+                // Frete de 15,00 e desconto de 10,00 divididos por 100,00 e 30,00; o segundo item já tinha 3,33 de desconto
+                "<vFrete>11.54</vFrete>", "<vFrete>3.46</vFrete>", "<vFrete>15.00</vFrete>",
+                "<vDesc>7.69</vDesc>", "<vDesc>5.64</vDesc>", "<vDesc>13.33</vDesc>", "<vNF>135.00</vNF>");
+        assertFalse(xml.contains("<CFOP>5102</CFOP>") || xml.contains("<tPag>17</tPag>"));
+    }
+
+    @Test
+    @DisplayName("Cidade que não existe no estado impede a nota em vez de sair como São Paulo")
+    void unknownCityBlocksInvoice() {
+        Order order = paidOrder("Tauá", "PR", List.of(new OrderItem(null, UUID.randomUUID(), "LIV-01", "Livro A", 1,
+                BigDecimal.TEN, BigDecimal.ZERO, null, null, null)), List.of());
+        when(companyRepository.findById(companyId)).thenReturn(Optional.of(headquarters()));
+
+        BusinessException error = assertThrows(BusinessException.class, () -> fiscalService.emitNfeForOrder(order.getId(), 1));
+
+        assertTrue(error.getMessage().contains("Tauá/PR"));
+        verifyNoInteractions(sefazGateway);
+    }
+
+    @Test
+    @DisplayName("Venda de evento sai pelo CNPJ e pela numeração da matriz, com o NCM do produto e as formas de pagamento sem o troco")
+    void eventSaleIsIssuedByHeadquarters() {
+        UUID mugId = UUID.randomUUID();
+        UUID saleId = UUID.randomUUID();
+        PosSale sale = new PosSale(
+                saleId, tenantId, companyId, UUID.randomUUID(), "VD-0003", UUID.randomUUID(), null, null,
+                null, BigDecimal.ZERO, null, null, null, SaleStatus.CONCLUIDA, null, null, NfceStatus.EMITIDA,
+                List.of(new PosSaleItem(null, tenantId, saleId, mugId, "CANECA", "Caneca", 1, new BigDecimal("40.00"), null, null)),
+                List.of(new PosSalePayment(null, tenantId, saleId, PaymentMethod.CARTAO_DEBITO, new BigDecimal("30.00")),
+                        new PosSalePayment(null, tenantId, saleId, PaymentMethod.DINHEIRO, new BigDecimal("20.00"))),
+                UUID.randomUUID(), Instant.now(), Instant.now());
+        Company matrix = headquarters();
+        when(posSaleRepository.findById(saleId)).thenReturn(Optional.of(sale));
+        when(companyRepository.findById(companyId)).thenReturn(Optional.of(Company.create(
+                tenantId, "EVT-01", "Feira do Livro", null, null, null, null, null, false, null)));
+        when(companyRepository.findAllByTenantId(tenantId)).thenReturn(List.of(matrix));
+        when(skuRepository.findAllByIds(anyList())).thenReturn(List.of(sku(mugId, null, "6912.00.00")));
+        when(sefazGateway.authorizeInvoice(anyString(), anyString(), any(), anyString()))
+                .thenReturn(SefazAuthResult.success("1", "chave", "digest", "<xml/>"));
+        when(fiscalRepository.save(any(FiscalInvoice.class))).thenAnswer(i -> i.getArgument(0));
+
+        FiscalInvoice invoice = fiscalService.emitNfceForSale(saleId, 1);
+
+        assertEquals(matrix.getId(), invoice.getCompanyId());
+        verify(fiscalRepository).getNextInvoiceNumber(tenantId, matrix.getId(), "65", 1);
+        assertContains(sentXml("65"), "<CNPJ>12345678000190</CNPJ>", "<NCM>69120000</NCM>",
+                "<tPag>04</tPag>", "<vPag>30.00</vPag>", "<tPag>01</tPag>", "<vPag>10.00</vPag>", "<vNF>40.00</vNF>");
+    }
+
+    private Order paidOrder(String city, String state, List<OrderItem> items, List<OrderPayment> payments) {
+        Order order = new Order(
+                UUID.randomUUID(), tenantId, "ORD-9", UUID.randomUUID(), "Ana", "ana@example.com", "12345678901", null,
+                companyId, OrderStatus.PAGO, new BigDecimal("130.00"), new BigDecimal("10.00"),
+                new BigDecimal("15.00"), new BigDecimal("135.00"), null, null, null, null,
+                new ShippingAddress("Rua A", "1", null, "Centro", city, state, "69000000"), items, payments, null,
+                Instant.now(), Instant.now(), Instant.now(), null, null, null);
+        when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
+        lenient().when(sefazGateway.authorizeInvoice(anyString(), anyString(), any(), anyString()))
+                .thenReturn(SefazAuthResult.success("1", "chave", "digest", "<xml/>"));
+        lenient().when(fiscalRepository.save(any(FiscalInvoice.class))).thenAnswer(i -> i.getArgument(0));
+        return order;
+    }
+
+    private OrderPayment payment(EcommercePaymentMethod method, PaymentStatus status) {
+        return new OrderPayment(null, method, null, null, status, new BigDecimal("135.00"), 1, null, null, null, null,
+                null, null, null, null, null, null);
+    }
+
+    private Company headquarters() {
+        return Company.create(tenantId, "MATRIZ", "Livraria Matriz", "Livraria", "12.345.678/0001-90", "123456789", null, null,
+                true, new Address("Av. Paulista", "1000", null, "Bela Vista", "São Paulo", "SP", "01310100"));
+    }
+
+    private Sku sku(UUID id, String isbn, String ncm) {
+        return new Sku(id, tenantId, UUID.randomUUID(), "SKU", null, isbn, null, null, null, null, null, 0, null,
+                BigDecimal.TEN, null, null, ncm, null, true, null, null, null, null, null);
+    }
+
+    private String sentXml(String model) {
+        ArgumentCaptor<String> xml = ArgumentCaptor.forClass(String.class);
+        verify(sefazGateway).authorizeInvoice(xml.capture(), anyString(), eq(model), eq("SP"));
+        return xml.getValue();
+    }
+
+    private static void assertContains(String xml, String... parts) {
+        for (String part : parts) {
+            assertTrue(xml.contains(part), () -> "Faltou " + part + " em:\n" + xml);
+        }
     }
 
     @Test

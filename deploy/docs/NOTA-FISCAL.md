@@ -111,14 +111,20 @@ atual que precisam mudar antes da primeira nota real:
 | Autorização, protocolo e assinatura inventados | resposta real do provedor, primeiro no ambiente de teste |
 | Venda do balcão já nasce com chave inventada e situação "emitida" | nasce pendente e só vira "emitida" com a autorização |
 | Falha de comunicação marca a nota como contingência | NF-e fica pendente e tenta de novo; contingência só quando o provedor confirmar |
-| Destinatário sempre com o código da cidade de São Paulo | código da cidade do cliente |
-| Toda operação marcada como dentro do estado, com CFOP 5102 por padrão | CFOP conforme o estado de destino |
-| Pagamento fixo: PIX no site e dinheiro no balcão | forma realmente usada, inclusive mais de uma |
-| Filial sem CNPJ (evento) recebe um CNPJ de exemplo na nota do balcão | CNPJ da matriz, ou bloquear a emissão |
-| Balcão usa sempre o NCM de livro | NCM do cadastro de cada produto |
 | CSOSN 400 em todos os itens | o código que o contador definir (provável 300) |
-| "SEM GTIN" em todos os itens | ISBN-13 do livro |
 | Sem IBS/CBS, sem QR Code da NFC-e, sem nota de devolução | incluir os três |
+
+**Já corrigido (29/12/2026)**, com a nota ainda simulada:
+
+- **Cidade do cliente e da filial:** código do IBGE pelo nome e estado (`Municipality`, tabela em `src/main/resources/fiscal/`).
+  Compra, doação e orçamento recusam cidade que não existe no estado. Pedido antigo com cidade errada não ganha nota: a mensagem
+  mostra a cidade.
+- **Outro estado:** operação interestadual, com CFOP 6108 no lugar do 5102 e 6107 no lugar do 5101. Falta o contador confirmar
+  (pergunta 6).
+- **Pagamento:** as formas realmente usadas, sem o troco. Venda a prazo sai como boleto a prazo.
+- **Código de barras e NCM:** ISBN-13 ou código do cadastro, só quando é válido; kit sai "SEM GTIN". O NCM vem do produto.
+- **Evento sem CNPJ:** a nota sai com o CNPJ e a numeração da matriz, e aparece na lista dela. Falta o contador confirmar (pergunta 16).
+- **Totais:** frete e desconto do pedido são divididos entre os itens, porque a SEFAZ confere a soma.
 
 **Ordem sugerida:** ambiente de teste com NF-e, depois NFC-e, depois contingência e loja sem internet, e só então produção.
 Antes de ligar, apagar as notas simuladas e decidir o que fazer com os pedidos antigos sem nota.
